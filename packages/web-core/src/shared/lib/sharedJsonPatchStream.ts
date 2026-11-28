@@ -152,7 +152,14 @@ class SharedStream<T extends object> {
         if (this.ws === ws) this.ws = null;
         if (this.disposed) return;
         this.set({ isConnected: false });
-        if (this.finished || (evt?.code === 1000 && evt?.wasClean)) return;
+        if (this.finished) return;
+        if (
+          evt?.code === 1000 &&
+          evt?.wasClean &&
+          this.snapshot.isInitialized
+        ) {
+          return;
+        }
         this.retryAttempts += 1;
         if (!this.snapshot.isInitialized && this.retryAttempts > 6) {
           this.set({ error: 'Connection failed' });
