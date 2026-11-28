@@ -18,7 +18,7 @@ import {
   PopoverTrigger,
 } from '@vibe/ui/components/Popover';
 import { ConfirmDialog } from '@vibe/ui/components/ConfirmDialog';
-import { kanbanApi } from '@/shared/lib/api';
+import { kanbanApi, workspacesApi } from '@/shared/lib/api';
 import { useBranchStatus } from '@/shared/hooks/useBranchStatus';
 import { useWorkspaceRepo } from '@/shared/hooks/useWorkspaceRepo';
 import { useMerge } from '@/shared/hooks/useMerge';
@@ -160,10 +160,20 @@ export function InReviewApprovalPopup({
   const headOid = matchingBranchStatus?.head_oid ?? null;
   const proposal = revisionProposal(issue);
   const commitsBehind = matchingBranchStatus?.commits_behind ?? 0;
+  const commitsAhead = matchingBranchStatus?.commits_ahead ?? 0;
+  const isRebaseInProgress = Boolean(
+    matchingBranchStatus?.is_rebase_in_progress
+  );
+  const conflictedFiles = matchingBranchStatus?.conflicted_files ?? [];
+  const hasConflicts = isRebaseInProgress || conflictedFiles.length > 0;
+  const effectiveHasCodeChanges =
+    hasCodeChanges || hasConflicts || commitsAhead > 0;
   const targetBranchName = matchingBranchStatus?.target_branch_name ?? 'target';
 
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState<'approve' | 'merge' | 'push' | null>(null);
+  const [busy, setBusy] = useState<
+    'approve' | 'merge' | 'push' | 'abort' | null
+  >(null);
   const [error, setError] = useState<string | null>(null);
   const popoverId = `in-review-approval-${issue.id}`;
 
@@ -228,7 +238,7 @@ export function InReviewApprovalPopup({
 
   const approve = async () => {
     if (busy) return;
-    if (hasCodeChanges && !headOid) {
+    if (effectiveHasCodeChanges && !headOid) {
       setError(
         t('review.revisionRequired', 'Chưa lấy được commit SHA hiện tại.')
       );
@@ -239,10 +249,10 @@ export function InReviewApprovalPopup({
     try {
       await kanbanApi.approveIssue(issue.id, {
         owner: OWNER,
-        scope: hasCodeChanges ? 'revision' : 'issue',
-        revision: hasCodeChanges ? headOid : null,
+        scope: effectiveHasCodeChanges ? 'revision' : 'issue',
+        revision: effectiveHasCodeChanges ? headOid : null,
       });
-      if (!hasCodeChanges && onApprovedWithoutChanges) {
+      if (!effectiveHasCodeChanges && onApprovedWithoutChanges) {
         await onApprovedWithoutChanges();
         setOpen(false);
       }
@@ -312,11 +322,25 @@ export function InReviewApprovalPopup({
     }
   };
 
-  const isApproved = hasCodeChanges
+  const abortConflicts = async () => {
+    if (!repoId || runningAction !== null) return;
+    setBusy('abort');
+    setError(null);
+    try {
+      await workspacesApi.abortConflicts(workspaceId, { repo_id: repoId });
+      await invalidateProject();
+    } catch (err) {
+      handleGitError(err);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const isApproved = effectiveHasCodeChanges
     ? gitUnlocked
     : Boolean(issue.approval_scope && issue.approval_owner);
 
-  if (!hasCodeChanges) {
+  if (!effectiveHasCodeChanges) {
     return (
       <button
         type="button"
@@ -353,24 +377,30 @@ export function InReviewApprovalPopup({
           onClick={(event) => event.stopPropagation()}
           className={cn(
             'inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded px-2.5 text-xs font-semibold transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-brand',
-            isApproved
-              ? 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
-              : 'bg-brand text-white hover:bg-brand-hover'
+            hasConflicts
+              ? 'border border-amber-500/45 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+              : isApproved
+                ? 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                : 'bg-brand text-white hover:bg-brand-hover'
           )}
           aria-haspopup="dialog"
           aria-expanded={open}
           aria-controls={popoverId}
           aria-label={t('review.openPopup', 'Owner duyệt / merge / push')}
         >
-          {isApproved ? (
+          {hasConflicts ? (
+            <WarningIcon className="size-3.5 shrink-0" weight="bold" />
+          ) : isApproved ? (
             <CheckIcon className="size-3.5 shrink-0" weight="bold" />
           ) : (
             <ShieldCheckIcon className="size-3.5 shrink-0" weight="bold" />
           )}
           <span>
-            {isApproved
-              ? t('review.approvedShort', 'Đã duyệt')
-              : t('review.buttonCompact', 'Duyệt & Ship')}
+            {hasConflicts
+              ? t('review.conflictShort', 'Rebase conflict')
+              : isApproved
+                ? t('review.approvedShort', 'Đã duyệt')
+                : t('review.buttonCompact', 'Duyệt & Ship')}
           </span>
           <CaretDownIcon className="size-3 shrink-0 opacity-80" weight="bold" />
         </button>
@@ -476,12 +506,54 @@ export function InReviewApprovalPopup({
               {t('review.approveThisRevision', 'Duyệt revision này')}
             </button>
           )}
+          {hasConflicts && (
+            <div className="space-y-2 rounded border border-amber-500/35 bg-amber-500/10 p-2.5 text-xs text-amber-200">
+              <div className="flex items-start gap-1.5">
+                <WarningIcon className="mt-0.5 size-3.5 shrink-0" weight="bold" />
+                <div className="min-w-0 space-y-1">
+                  <p className="font-medium">
+                    {t(
+                      'review.rebaseConflictTitle',
+                      'Đang có rebase/conflict chưa xử lý'
+                    )}
+                  </p>
+                  {conflictedFiles.length > 0 && (
+                    <ul className="max-h-20 space-y-0.5 overflow-auto font-mono text-[11px] text-amber-100/90">
+                      {conflictedFiles.map((file) => (
+                        <li key={file} className="truncate">
+                          {file}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+              {repoId && (
+                <button
+                  type="button"
+                  onClick={() => void abortConflicts()}
+                  disabled={runningAction !== null}
+                  aria-busy={runningAction === 'abort'}
+                  className="inline-flex h-7 w-full items-center justify-center gap-1.5 rounded border border-amber-400/40 bg-amber-500/20 px-2.5 text-[11px] font-semibold text-amber-100 transition-colors hover:bg-amber-500/30 disabled:opacity-50"
+                >
+                  {runningAction === 'abort' && (
+                    <SpinnerIcon className="size-3 animate-spin" weight="bold" />
+                  )}
+                  {t('review.abortRebase', 'Huỷ Rebase (Abort)')}
+                </button>
+              )}
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-1.5">
             <button
               type="button"
               onClick={() => void confirmGit('merge')}
               disabled={
-                !gitUnlocked || !repoId || !headOid || runningAction !== null
+                hasConflicts ||
+                !gitUnlocked ||
+                !repoId ||
+                !headOid ||
+                runningAction !== null
               }
               aria-busy={runningAction === 'merge'}
               className={cn(
@@ -505,7 +577,11 @@ export function InReviewApprovalPopup({
               type="button"
               onClick={() => void confirmGit('push')}
               disabled={
-                !gitUnlocked || !repoId || !headOid || runningAction !== null
+                hasConflicts ||
+                !gitUnlocked ||
+                !repoId ||
+                !headOid ||
+                runningAction !== null
               }
               aria-busy={runningAction === 'push'}
               className={cn(
@@ -526,7 +602,7 @@ export function InReviewApprovalPopup({
               {t('review.push', 'Push')}
             </button>
           </div>
-          {commitsBehind > 0 && repoId && (
+          {commitsBehind > 0 && !hasConflicts && repoId && (
             <button
               type="button"
               onClick={() => void rebaseMutation.mutateAsync({ repoId })}
