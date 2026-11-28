@@ -1,4 +1,5 @@
-import { create } from 'zustand';
+import { createContext, useContext } from 'react';
+import { create, useStore } from 'zustand';
 import type { Diff, DiffStats, UnifiedPrComment } from 'shared/types';
 import type { NormalizedGitHubComment } from '@/shared/hooks/useWorkspaceContext';
 
@@ -68,44 +69,50 @@ const DEFAULT_DATA: WorkspaceDiffData = {
 // Store
 // ---------------------------------------------------------------------------
 
-export const useWorkspaceDiffStore = create<WorkspaceDiffState>()((set) => ({
-  ...DEFAULT_DATA,
+export const createWorkspaceDiffStore = () =>
+  create<WorkspaceDiffState>()((set) => ({
+    ...DEFAULT_DATA,
 
-  setWorkspaceDiffData: (data) => set(data),
+    setWorkspaceDiffData: (data) => set(data),
 
-  clearWorkspaceDiffData: () => set(DEFAULT_DATA),
-}));
+    clearWorkspaceDiffData: () => set(DEFAULT_DATA),
+  }));
+
+export const useWorkspaceDiffStore = createWorkspaceDiffStore();
+export const WorkspaceDiffStoreContext = createContext(useWorkspaceDiffStore);
+const useScopedDiffStore = <T>(selector: (state: WorkspaceDiffState) => T) =>
+  useStore(useContext(WorkspaceDiffStoreContext), selector);
 
 // ---------------------------------------------------------------------------
 // Atomic selectors — each subscribes to a single field to minimise rerenders
 // ---------------------------------------------------------------------------
 
-export const useDiffs = () => useWorkspaceDiffStore((s) => s.diffs);
+export const useDiffs = () => useScopedDiffStore((s) => s.diffs);
 
-export const useDiffPaths = () => useWorkspaceDiffStore((s) => s.diffPaths);
+export const useDiffPaths = () => useScopedDiffStore((s) => s.diffPaths);
 
-export const useDiffStats = () => useWorkspaceDiffStore((s) => s.diffStats);
+export const useDiffStats = () => useScopedDiffStore((s) => s.diffStats);
 
 export const useStoreDiffGitHubComments = () =>
-  useWorkspaceDiffStore((s) => s.gitHubComments);
+  useScopedDiffStore((s) => s.gitHubComments);
 
 export const useIsGitHubCommentsLoading = () =>
-  useWorkspaceDiffStore((s) => s.isGitHubCommentsLoading);
+  useScopedDiffStore((s) => s.isGitHubCommentsLoading);
 
 export const useShowGitHubComments = () =>
-  useWorkspaceDiffStore((s) => s.showGitHubComments);
+  useScopedDiffStore((s) => s.showGitHubComments);
 
 export const useSetShowGitHubComments = () =>
-  useWorkspaceDiffStore((s) => s.setShowGitHubComments);
+  useScopedDiffStore((s) => s.setShowGitHubComments);
 
 export const useGetGitHubCommentsForFile = () =>
-  useWorkspaceDiffStore((s) => s.getGitHubCommentsForFile);
+  useScopedDiffStore((s) => s.getGitHubCommentsForFile);
 
 export const useGetGitHubCommentCountForFile = () =>
-  useWorkspaceDiffStore((s) => s.getGitHubCommentCountForFile);
+  useScopedDiffStore((s) => s.getGitHubCommentCountForFile);
 
 export const useGetFilesWithGitHubComments = () =>
-  useWorkspaceDiffStore((s) => s.getFilesWithGitHubComments);
+  useScopedDiffStore((s) => s.getFilesWithGitHubComments);
 
 export const useGetFirstCommentLineForFile = () =>
-  useWorkspaceDiffStore((s) => s.getFirstCommentLineForFile);
+  useScopedDiffStore((s) => s.getFirstCommentLineForFile);

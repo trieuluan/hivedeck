@@ -20,7 +20,10 @@ import {
   ChangesViewContext,
   type ScrollToFileCallback,
 } from '@/shared/hooks/useChangesView';
-import { useWorkspaceDiffStore } from '@/shared/stores/useWorkspaceDiffStore';
+import {
+  createWorkspaceDiffStore,
+  WorkspaceDiffStoreContext,
+} from '@/shared/stores/useWorkspaceDiffStore';
 import { useDiffViewStore } from '@/shared/stores/useDiffViewStore';
 import { useUiPreferencesStore } from '@/shared/stores/useUiPreferencesStore';
 import { useFileInViewStore } from '@/shared/stores/useFileInViewStore';
@@ -64,6 +67,7 @@ export function KanbanDiffDialog({
   onOpenChange,
   onOpenWorkspace,
 }: KanbanDiffDialogProps) {
+  const [diffStore] = useState(createWorkspaceDiffStore);
   const open = Boolean(target);
   const workspaceId = target?.workspaceId ?? null;
   const { diffs, isInitialized, error } = useDiffStream(workspaceId, open);
@@ -140,11 +144,11 @@ export function KanbanDiffDialog({
   useEffect(() => {
     if (!open) {
       setSelectedFile(null);
-      useWorkspaceDiffStore.getState().clearWorkspaceDiffData();
+      diffStore.getState().clearWorkspaceDiffData();
       return;
     }
 
-    useWorkspaceDiffStore.getState().setWorkspaceDiffData({
+    diffStore.getState().setWorkspaceDiffData({
       diffs,
       diffPaths,
       diffStats,
@@ -157,13 +161,13 @@ export function KanbanDiffDialog({
       getFilesWithGitHubComments: noopGetFilesWithComments,
       getFirstCommentLineForFile: noopGetFirstCommentLine,
     });
-  }, [open, diffs, diffPaths, diffStats]);
+  }, [open, diffs, diffPaths, diffStats, diffStore]);
 
   useEffect(() => {
     return () => {
-      useWorkspaceDiffStore.getState().clearWorkspaceDiffData();
+      diffStore.getState().clearWorkspaceDiffData();
     };
-  }, []);
+  }, [diffStore]);
 
   const activePath = fileInView ?? selectedFile;
 
@@ -384,10 +388,12 @@ export function KanbanDiffDialog({
               <div className="min-w-0 flex-1 overflow-hidden">
                 <ChangesViewContext.Provider value={changesViewContextValue}>
                   <ReviewProvider workspaceId={target.workspaceId}>
-                    <ChangesPanelContainer
-                      className="h-full"
-                      workspaceId={target.workspaceId}
-                    />
+                    <WorkspaceDiffStoreContext.Provider value={diffStore}>
+                      <ChangesPanelContainer
+                        className="h-full"
+                        workspaceId={target.workspaceId}
+                      />
+                    </WorkspaceDiffStoreContext.Provider>
                   </ReviewProvider>
                 </ChangesViewContext.Provider>
               </div>
