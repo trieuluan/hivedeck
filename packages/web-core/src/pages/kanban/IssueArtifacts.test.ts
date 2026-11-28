@@ -57,6 +57,10 @@ describe('artifacts', () => {
     expect(
       previewKind({ name: 'vision.swift', mime: 'application/octet-stream' })
     ).toBe('text');
+    expect(
+      previewKind({ name: 'context-0320.srt', mime: 'application/x-subrip' })
+    ).toBe('text');
+    expect(previewKind({ name: 'clip.wav', mime: 'audio/wav' })).toBe('audio');
   });
 
   it('formats minified JSON and JSONL into readable multi-line blocks', () => {

@@ -99,6 +99,12 @@ export function previewKind(file: Pick<Artifact, 'name' | 'mime'>) {
   if (/^image\/(png|jpeg|gif|webp|avif)$/.test(file.mime)) return 'image';
   if (file.mime.startsWith('video/')) return 'video';
   if (
+    file.mime.startsWith('audio/') ||
+    (file.mime === 'application/octet-stream' &&
+      /\.(wav|mp3|m4a|ogg|flac|aac)$/i.test(file.name))
+  )
+    return 'audio';
+  if (
     /\.md(?:own)?$/i.test(file.name) &&
     ['text/markdown', 'text/plain', 'application/octet-stream'].includes(
       file.mime
@@ -115,7 +121,15 @@ export function previewKind(file: Pick<Artifact, 'name' | 'mime'>) {
       file.mime === 'application/x-ndjson' ||
       file.mime === 'application/ndjson' ||
       file.mime === 'application/javascript' ||
+      file.mime === 'application/typescript' ||
       file.mime === 'application/xml' ||
+      file.mime === 'application/x-subrip' ||
+      file.mime === 'application/subrip' ||
+      file.mime === 'application/x-yaml' ||
+      file.mime === 'application/yaml' ||
+      file.mime === 'application/toml' ||
+      file.mime === 'application/x-sh' ||
+      file.mime === 'application/sql' ||
       file.mime === 'application/octet-stream')
   )
     return 'text';
@@ -557,7 +571,9 @@ export function IssueArtifacts({
                   ? 'MD'
                   : fileKind === 'video'
                     ? 'VIDEO'
-                    : 'FILE';
+                    : fileKind === 'audio'
+                      ? 'AUDIO'
+                      : 'FILE';
           const badgeClass =
             fileKind === 'html'
               ? 'border-brand/35 bg-brand/15 text-brand'
@@ -1145,6 +1161,21 @@ export function ArtifactLightbox({
               onError={() => setPreviewError('Không thể tải bản xem trước.')}
               className="max-h-full max-w-full rounded-lg bg-black shadow-2xl"
             />
+          )}
+          {kind === 'audio' && (
+            <div
+              className="flex w-full max-w-lg flex-col items-center gap-3 rounded-xl border border-white/10 bg-zinc-900 p-6 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <p className="text-sm font-medium text-zinc-100">{current.name}</p>
+              <audio
+                controls
+                preload="metadata"
+                src={fileUrl(issueId, current.path)}
+                onError={() => setPreviewError('Không thể tải bản xem trước.')}
+                className="w-full"
+              />
+            </div>
           )}
           {(kind === 'markdown' || kind === 'html' || kind === 'text') && (
             <div
