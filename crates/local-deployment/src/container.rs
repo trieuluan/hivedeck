@@ -3171,6 +3171,20 @@ impl ContainerService for LocalContainerService {
                 prompt.push_str(&mcp_guidance);
             }
         }
+        if workspace.kind == Some(WorkspaceKind::Orchestrator) {
+            let is_follow_up = matches!(
+                artifact_action.typ,
+                ExecutorActionType::CodingAgentFollowUpRequest(_)
+            );
+            if let Some(delta) =
+                captain_on_demand_delta_for_turn(execution_process.session_id, is_follow_up)
+                && let ExecutorActionType::CodingAgentFollowUpRequest(request) =
+                    &mut artifact_action.typ
+                && !request.prompt.trim_start().starts_with('/')
+            {
+                request.prompt.push_str(&delta);
+            }
+        }
         let executor_action = &artifact_action;
 
         // Chain every CLI through HiveDeck's local LLM inspector proxy (preserving
@@ -3838,38 +3852,115 @@ fn success_exit_status() -> std::process::ExitStatus {
     }
 }
 
-fn build_captain_prompt() -> String {
-    let mut captain_prompt = services::services::captain::prompt();
+fn build_captain_on_demand_section() -> String {
+    let mut section = String::new();
     let asset_dir = utils::assets::asset_dir();
     let plugins_for_captain = executors::plugins::read_plugins(&asset_dir).unwrap_or_default();
     let on_demand = executors::plugins::list_on_demand_mcps(&plugins_for_captain, "crew", None);
     if !on_demand.is_empty() {
-        captain_prompt.push_str("\n\n## Available On-Demand MCPs for Crew\nPass `mcp_servers: [\"name\"]` to `start_workspace` when a card needs any of these optional MCPs (bundled plugin skills are attached automatically):\n");
+        section.push_str("\n\n## Available On-Demand MCPs for Crew\nPass `mcp_servers: [\"name\"]` to `start_workspace` when a card needs any of these optional MCPs (bundled plugin skills are attached automatically):\n");
         for item in on_demand {
             if item.summary.is_empty() {
-                captain_prompt.push_str(&format!("- `{}`\n", item.name));
+                section.push_str(&format!("- `{}`\n", item.name));
             } else {
-                captain_prompt.push_str(&format!("- `{}`: {}\n", item.name, item.summary));
+                section.push_str(&format!("- `{}`: {}\n", item.name, item.summary));
             }
         }
     }
     let on_demand_skills =
         executors::plugins::list_on_demand_skills(&asset_dir, &plugins_for_captain, "crew", None);
     if !on_demand_skills.is_empty() {
-        captain_prompt.push_str("\n\n## Available On-Demand Skills for Crew\nPass `skills: [\"name\"]` to `start_workspace` when a card needs any of these optional standalone skills:\n");
+        section.push_str("\n\n## Available On-Demand Skills for Crew\nPass `skills: [\"name\"]` to `start_workspace` when a card needs any of these optional standalone skills:\n");
         for item in on_demand_skills {
             if item.summary.is_empty() {
-                captain_prompt
-                    .push_str(&format!("- `{}` (from `{}`)\n", item.name, item.plugin_name));
+                section.push_str(&format!("- `{}` (from `{}`)\n", item.name, item.plugin_name));
             } else {
-                captain_prompt.push_str(&format!(
+                section.push_str(&format!(
                     "- `{}` (from `{}`): {}\n",
                     item.name, item.plugin_name, item.summary
                 ));
             }
         }
     }
+    section
+}
+
+fn build_captain_prompt() -> String {
+    let mut captain_prompt = services::services::captain::prompt();
+    captain_prompt.push_str(&build_captain_on_demand_section());
     captain_prompt
+}
+
+fn hash_on_demand_section(section: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    section.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn captain_on_demand_delta_for_turn_with_section(
+    cache: &std::sync::Mutex<std::collections::HashMap<Uuid, u64>>,
+    session_id: Uuid,
+    is_follow_up: bool,
+    section: &str,
+) -> Option<String> {
+    let hash = hash_on_demand_section(section);
+    let prev = {
+        let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+        guard.insert(session_id, hash)
+    };
+    if !is_follow_up || prev == Some(hash) {
+        return None;
+    }
+    let body = if section.is_empty() {
+        "\n(none)".to_string()
+    } else {
+        section.to_string()
+    };
+    Some(format!(
+        "\n\n<!-- hivedeck:on-demand-extensions -->\nUpdated On-Demand MCPs/Skills for Crew (replaces any earlier list in this session):{body}"
+    ))
+}
+
+fn captain_on_demand_delta_for_turn(session_id: Uuid, is_follow_up: bool) -> Option<String> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<Uuid, u64>>> =
+        std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let section = build_captain_on_demand_section();
+    captain_on_demand_delta_for_turn_with_section(cache, session_id, is_follow_up, &section)
+}
+
+#[cfg(test)]
+mod captain_on_demand_delta_tests {
+    use super::*;
+
+    #[test]
+    fn emits_delta_only_on_follow_up_when_on_demand_changes() {
+        let cache = std::sync::Mutex::new(std::collections::HashMap::new());
+        let sid = Uuid::new_v4();
+        let initial_section = "\n\n## Available On-Demand Skills for Crew\n- `ui-mockup`\n";
+
+        assert_eq!(
+            captain_on_demand_delta_for_turn_with_section(&cache, sid, false, initial_section),
+            None
+        );
+        assert_eq!(
+            captain_on_demand_delta_for_turn_with_section(&cache, sid, true, initial_section),
+            None
+        );
+
+        let updated_section =
+            "\n\n## Available On-Demand Skills for Crew\n- `ui-mockup`\n- `mobile-app-ui-design`\n";
+        let delta =
+            captain_on_demand_delta_for_turn_with_section(&cache, sid, true, updated_section)
+                .expect("changed on-demand list should emit delta");
+        assert!(delta.contains("mobile-app-ui-design"));
+
+        assert_eq!(
+            captain_on_demand_delta_for_turn_with_section(&cache, sid, true, updated_section),
+            None
+        );
+    }
 }
 
 #[cfg(test)]
