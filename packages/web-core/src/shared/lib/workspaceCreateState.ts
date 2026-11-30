@@ -1,6 +1,6 @@
 import type { CreateModeInitialState } from '@/shared/types/createMode';
-import type { DraftWorkspaceData } from 'shared/types';
-import { ScratchType } from 'shared/types';
+import type { DraftWorkspaceData, ExecutorConfig } from 'shared/types';
+import { BaseCodingAgent, ScratchType } from 'shared/types';
 import type { AppRuntime } from '@/shared/hooks/useAppRuntime';
 import { scratchApi } from '@/shared/lib/api';
 import { localStorageScratchUpdate } from '@/shared/hooks/useLocalStorageScratch';
@@ -46,6 +46,70 @@ export function buildLinkedIssueCreateState(
     simpleId: issue.simple_id,
     title: issue.title,
     remoteProjectId: projectId,
+  };
+}
+
+const AGENT_ALIAS_MAP: Record<string, BaseCodingAgent> = {
+  AGY: BaseCodingAgent.ANTIGRAVITY,
+  MIMO: BaseCodingAgent.MIMO_CODE,
+  QWEN: BaseCodingAgent.QWEN_CODE,
+  CURSOR: BaseCodingAgent.CURSOR_AGENT,
+};
+
+function parseBaseCodingAgent(raw: string | null | undefined): BaseCodingAgent | null {
+  const normalized = raw?.trim().toUpperCase();
+  if (!normalized) return null;
+  if (normalized in AGENT_ALIAS_MAP) {
+    return AGENT_ALIAS_MAP[normalized]!;
+  }
+  const known = Object.values(BaseCodingAgent) as string[];
+  return known.includes(normalized) ? (normalized as BaseCodingAgent) : null;
+}
+
+/**
+ * Resolve initial executor & variant from card description tags
+ * (`Execution agent: ...` / pipeline directive and `Tier: fast|design|strong`).
+ */
+export function resolveExecutorConfigFromDescription(
+  description: string | null | undefined,
+  defaultExecutor?: BaseCodingAgent | null
+): ExecutorConfig | null {
+  const desc = description ?? '';
+  const agentMatch =
+    desc.match(/^\s*Execution agent:\s*([A-Za-z0-9_-]+)/im) ??
+    desc.match(/^- Run this card with the \*\*([A-Za-z0-9_-]+)\*\* execution agent:/im);
+  const tierMatch = desc.match(/^\s*Tier:\s*([A-Za-z0-9_-]+)/im);
+
+  const explicitExecutor = parseBaseCodingAgent(agentMatch?.[1]);
+  const tier = tierMatch?.[1]?.trim().toLowerCase() ?? null;
+
+  let executor = explicitExecutor;
+  if (!executor) {
+    if (tier === 'fast') {
+      executor = BaseCodingAgent.CODEX;
+    } else if (tier === 'design') {
+      executor = BaseCodingAgent.ANTIGRAVITY;
+    } else if (tier === 'strong') {
+      executor = defaultExecutor ?? null;
+    }
+  }
+
+  if (!executor) return null;
+
+  const variant =
+    tier === 'fast'
+      ? 'FAST'
+      : tier === 'design' || tier === 'strong'
+        ? 'DEFAULT'
+        : null;
+
+  return {
+    executor,
+    variant,
+    model_id: null,
+    agent_id: null,
+    reasoning_id: null,
+    permission_policy: null,
   };
 }
 

@@ -49,6 +49,7 @@ import {
   buildLinkedIssueCreateState,
   buildWorkspaceCreateInitialState,
   buildWorkspaceCreatePrompt,
+  resolveExecutorConfigFromDescription,
 } from '@/shared/lib/workspaceCreateState';
 import {
   createBlankCreateFormData,
@@ -1064,6 +1065,9 @@ export function KanbanIssuePanelContainer({
             prompt: initialPrompt,
             defaults,
             linkedIssue: buildLinkedIssueCreateState(syncedIssue, projectId),
+            executorConfig: resolveExecutorConfigFromDescription(
+              syncedIssue.description
+            ),
           });
           const draftId = await openWorkspaceCreateFromState(createState, {
             issueId: syncedIssue.id,

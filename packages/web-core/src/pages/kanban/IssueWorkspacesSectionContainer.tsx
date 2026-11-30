@@ -15,6 +15,7 @@ import {
   buildLocalWorkspaceIdSet,
   buildWorkspaceCreateInitialState,
   buildWorkspaceCreatePrompt,
+  resolveExecutorConfigFromDescription,
 } from '@/shared/lib/workspaceCreateState';
 import { ConfirmDialog } from '@vibe/ui/components/ConfirmDialog';
 import { DeleteWorkspaceDialog } from '@vibe/ui/components/DeleteWorkspaceDialog';
@@ -148,6 +149,7 @@ export function IssueWorkspacesSectionContainer({
       prompt: initialPrompt,
       defaults,
       linkedIssue: buildLinkedIssueCreateState(issue, projectId),
+      executorConfig: resolveExecutorConfigFromDescription(issue?.description),
     });
 
     const draftId = await openWorkspaceCreateFromState(createState, {
