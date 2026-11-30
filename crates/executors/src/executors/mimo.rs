@@ -124,10 +124,42 @@ fn merge_hiverouter_provider_config(
     root.to_string()
 }
 
-fn parse_mimo_models_output(raw: &str) -> (Vec<ModelProvider>, Vec<ModelInfo>) {
+fn configured_mimo_providers() -> std::collections::HashSet<String> {
+    let mut set = std::collections::HashSet::new();
+    let Some(home) = dirs::home_dir() else {
+        return set;
+    };
+    let auth_path = home
+        .join(".local")
+        .join("share")
+        .join("mimocode")
+        .join("auth.json");
+    if let Ok(raw) = std::fs::read_to_string(auth_path)
+        && let Ok(serde_json::Value::Object(map)) = serde_json::from_str(&raw)
+    {
+        set.extend(map.keys().cloned());
+    }
+    let cfg_path = home
+        .join(".config")
+        .join("mimocode")
+        .join("mimocode.json");
+    if let Ok(raw) = std::fs::read_to_string(cfg_path)
+        && let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw)
+        && let Some(providers) = val.get("provider").and_then(|v| v.as_object())
+    {
+        set.extend(providers.keys().cloned());
+    }
+    set
+}
+
+fn parse_mimo_models_output(
+    raw: &str,
+    allowed_providers: &std::collections::HashSet<String>,
+) -> (Vec<ModelProvider>, Vec<ModelInfo>) {
     let mut providers = Vec::new();
     let mut seen_providers = std::collections::HashSet::new();
     let mut models = Vec::new();
+    let filter_by_auth = !allowed_providers.is_empty();
 
     for line in raw.lines() {
         let token = line.split_whitespace().next().unwrap_or("").trim();
@@ -138,6 +170,9 @@ fn parse_mimo_models_output(raw: &str) -> (Vec<ModelProvider>, Vec<ModelInfo>) {
             continue;
         };
         if provider_id.is_empty() || model_name.is_empty() {
+            continue;
+        }
+        if filter_by_auth && !allowed_providers.contains(provider_id) {
             continue;
         }
         if seen_providers.insert(provider_id.to_string()) {
@@ -484,7 +519,8 @@ impl StandardCodingAgentExecutor for MimoCode {
             match tokio::time::timeout(std::time::Duration::from_secs(10), fut).await {
                 Ok(Ok(out)) if out.status.success() => {
                     let stdout = String::from_utf8_lossy(&out.stdout);
-                    let (p, m) = parse_mimo_models_output(&stdout);
+                    let allowed = configured_mimo_providers();
+                    let (p, m) = parse_mimo_models_output(&stdout, &allowed);
                     providers = p;
                     models = m;
                 }
