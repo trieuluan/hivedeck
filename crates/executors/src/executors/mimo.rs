@@ -24,7 +24,7 @@ use crate::{
         },
     },
     logs::utils::patch,
-    model_selector::{ModelSelectorConfig, PermissionPolicy},
+    model_selector::{ModelInfo, ModelProvider, ModelSelectorConfig, PermissionPolicy},
     profile::ExecutorConfig,
     stdout_dup::create_stdout_pipe_writer,
 };
@@ -122,6 +122,39 @@ fn merge_hiverouter_provider_config(
     }
 
     root.to_string()
+}
+
+fn parse_mimo_models_output(raw: &str) -> (Vec<ModelProvider>, Vec<ModelInfo>) {
+    let mut providers = Vec::new();
+    let mut seen_providers = std::collections::HashSet::new();
+    let mut models = Vec::new();
+
+    for line in raw.lines() {
+        let token = line.split_whitespace().next().unwrap_or("").trim();
+        if !token.contains('/') {
+            continue;
+        }
+        let Some((provider_id, model_name)) = token.split_once('/') else {
+            continue;
+        };
+        if provider_id.is_empty() || model_name.is_empty() {
+            continue;
+        }
+        if seen_providers.insert(provider_id.to_string()) {
+            providers.push(ModelProvider {
+                id: provider_id.to_string(),
+                name: provider_id.to_string(),
+            });
+        }
+        models.push(ModelInfo {
+            id: token.to_string(),
+            name: token.to_string(),
+            provider_id: Some(provider_id.to_string()),
+            reasoning_options: Vec::new(),
+        });
+    }
+
+    (providers, models)
 }
 
 impl MimoCode {
@@ -424,15 +457,67 @@ impl StandardCodingAgentExecutor for MimoCode {
         _workdir: Option<&std::path::Path>,
         _repo_path: Option<&std::path::Path>,
     ) -> Result<futures::stream::BoxStream<'static, json_patch::Patch>, ExecutorError> {
-        let options = ExecutorDiscoveredOptions {
+        let initial = ExecutorDiscoveredOptions {
             model_selector: ModelSelectorConfig {
                 permissions: vec![PermissionPolicy::Auto, PermissionPolicy::Supervised],
                 ..Default::default()
             },
             ..Default::default()
+        }
+        .with_loading(true);
+
+        let discovery_stream = async_stream::stream! {
+            yield patch::executor_discovered_options(initial);
+
+            let mut providers = Vec::new();
+            let mut models = Vec::new();
+            let mut error: Option<String> = None;
+
+            let fut = Command::new(resolve_mimo_binary())
+                .arg("models")
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .kill_on_drop(true)
+                .output();
+
+            match tokio::time::timeout(std::time::Duration::from_secs(10), fut).await {
+                Ok(Ok(out)) if out.status.success() => {
+                    let stdout = String::from_utf8_lossy(&out.stdout);
+                    let (p, m) = parse_mimo_models_output(&stdout);
+                    providers = p;
+                    models = m;
+                }
+                Ok(Ok(out)) => {
+                    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    error = Some(if stderr.is_empty() {
+                        format!("mimo models exited with {}", out.status)
+                    } else {
+                        stderr
+                    });
+                }
+                Ok(Err(err)) => {
+                    error = Some(format!("Failed to run mimo models: {err}"));
+                }
+                Err(_) => {
+                    error = Some("Timed out loading MiMo models".to_string());
+                }
+            }
+
+            let final_options = ExecutorDiscoveredOptions {
+                model_selector: ModelSelectorConfig {
+                    providers,
+                    models,
+                    permissions: vec![PermissionPolicy::Auto, PermissionPolicy::Supervised],
+                    ..Default::default()
+                },
+                error,
+                ..Default::default()
+            }
+            .with_loading(false);
+            yield patch::executor_discovered_options(final_options);
         };
-        Ok(Box::pin(futures::stream::once(async move {
-            patch::executor_discovered_options(options)
-        })))
+
+        Ok(Box::pin(discovery_stream))
     }
 }
