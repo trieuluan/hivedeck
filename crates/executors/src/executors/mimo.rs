@@ -129,6 +129,16 @@ impl MimoCode {
         let is_routed = env.get("OPENAI_BASE_URL").is_some();
         match &self.model {
             Some(m) if is_routed && !m.contains('/') => Some(format!("hiverouter/{m}")),
+            Some(m)
+                if !is_routed
+                    && (m.starts_with("hiverouter/")
+                        || matches!(
+                            m.as_str(),
+                            "planner" | "coder" | "reviewer" | "fast"
+                        )) =>
+            {
+                None
+            }
             Some(m) => Some(m.clone()),
             None => None,
         }
