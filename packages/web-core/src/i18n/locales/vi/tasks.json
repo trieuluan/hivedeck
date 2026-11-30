@@ -575,6 +575,51 @@
     "agentLabel": "Agent làm thuyền trưởng",
     "runningOn": "Đang chạy trên {{agent}}.",
     "runningOnLoop": "Đang chạy trên {{agent}}: HiveDeck đánh thức khi thẻ hoặc agent thay đổi, và mỗi {{minutes}} phút khi còn việc.",
+    "executorSelector": {
+      "countChip": "{{shown}} / {{total}} executor",
+      "searchPlaceholder": "Tìm theo tên hoặc enum...",
+      "searchLabel": "Tìm executor",
+      "clearSearch": "Xoá tìm kiếm",
+      "filters": {
+        "all": "Tất cả",
+        "installed": "Đã cài",
+        "notInstalled": "Chưa cài",
+        "unsupported": "Không hỗ trợ"
+      },
+      "status": {
+        "installed": "Đã cài",
+        "notInstalled": "Chưa cài",
+        "unsupported": "Không hỗ trợ"
+      },
+      "captainReady": "Sẵn sàng làm captain",
+      "captainNotInstalled": "Chưa cài CLI",
+      "captainUnsupported": "Không hỗ trợ làm captain",
+      "selected": "Đang chọn",
+      "select": "Chọn",
+      "unavailable": "Không chọn",
+      "empty": "Không tìm thấy executor nào phù hợp.",
+      "resetFilters": "Xoá bộ lọc",
+      "loading": "Đang tải danh sách executor...",
+      "loadError": "Không tải được danh sách executor.",
+      "retry": "Thử lại",
+      "summary": "{{total}} executor · {{supported}} hỗ trợ captain",
+      "descriptions": {
+        "CLAUDE_CODE": "CLI Anthropic chạy nền, đọc project và gọi tool HiveDeck qua MCP.",
+        "CLAUDE_CODE_HEADED": "Claude Code chạy tương tác; không tự đánh thức khi board thay đổi.",
+        "CODEX": "CLI OpenAI chạy nền, dùng định dạng tool Responses của OpenAI.",
+        "OPENCODE": "SST OpenCode với provider OpenAI-compatible, linh hoạt cho local model.",
+        "OPENCODE_HEADED": "OpenCode chạy tương tác; không tự đánh thức khi board thay đổi.",
+        "GEMINI": "Gemini CLI chạy nền; hỗ trợ điều phối qua MCP và 9router.",
+        "QWEN_CODE": "Qwen Code CLI; hỗ trợ endpoint OpenAI-compatible cho model nội bộ.",
+        "COPILOT": "GitHub Copilot CLI; custom model qua BYOK và cấu hình provider.",
+        "DROID": "Factory Droid; custom model nhận model và base URL riêng.",
+        "AMP": "Amp Code; server-side request không chạy trong loopback cục bộ của HiveDeck.",
+        "CURSOR_AGENT": "Cursor Agent CLI; agent riêng, không hỗ trợ chế độ captain.",
+        "ANTIGRAVITY": "Google Antigravity là IDE; không chạy như CLI captain."
+      },
+      "fallbackSupported": "Chạy nền và hỗ trợ chế độ captain của HiveDeck.",
+      "fallbackHeaded": "Hỗ trợ captain nhưng không tự chạy nền."
+    },
     "agents": {
       "claude": {
         "label": "Claude Code",

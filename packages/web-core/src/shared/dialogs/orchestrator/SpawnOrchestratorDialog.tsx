@@ -18,6 +18,7 @@ import { Input } from '@vibe/ui/components/Input';
 import { create, useModal } from '@ebay/nice-modal-react';
 import { defineModal } from '@/shared/lib/modals';
 import { workspacesApi } from '@/shared/lib/api';
+import { getAgentName } from '@/shared/components/AgentIcon';
 import { useAppNavigation } from '@/shared/hooks/useAppNavigation';
 import { workspaceSummaryKeys } from '@/shared/hooks/workspaceSummaryKeys';
 import { workspaceSessionKeys } from '@/shared/hooks/workspaceSessionKeys';
@@ -27,6 +28,7 @@ import {
   loadDirectiveState,
   saveDirectiveState,
 } from '@/shared/lib/orchestrator/orchestratorOptions';
+import { CaptainExecutorSelector } from './CaptainExecutorSelector';
 
 export interface SpawnOrchestratorDialogProps {
   /** ADR-032: manage this project's captain instead of the global one. */
@@ -34,18 +36,15 @@ export interface SpawnOrchestratorDialogProps {
   projectName?: string;
 }
 
-// ADR-031/033: agents that can be the captain. Both run headless in the
-// background and HiveDeck sends them each tick (no terminal window).
-const CAPTAIN_AGENTS: { id: BaseCodingAgent; key: string }[] = [
-  { id: BaseCodingAgent.CLAUDE_CODE, key: 'claude' },
-  { id: BaseCodingAgent.CODEX, key: 'codex' },
-];
 const CAPTAIN_AGENT_STORAGE = 'hivedeck.captainAgent';
 
 function loadCaptainAgent(): BaseCodingAgent {
   try {
     const saved = localStorage.getItem(CAPTAIN_AGENT_STORAGE);
-    if (CAPTAIN_AGENTS.some((a) => a.id === saved)) {
+    if (
+      saved &&
+      Object.values(BaseCodingAgent).includes(saved as BaseCodingAgent)
+    ) {
       return saved as BaseCodingAgent;
     }
   } catch {
@@ -56,6 +55,8 @@ function loadCaptainAgent(): BaseCodingAgent {
 
 export const orchestratorStatusKey = (projectId?: string | null) =>
   ['orchestrator', 'status', projectId ?? 'global'] as const;
+
+export const orchestratorExecutorsKey = ['orchestrator', 'executors'] as const;
 
 const SpawnOrchestratorDialogImpl = create<SpawnOrchestratorDialogProps>(
   ({ projectId, projectName }) => {
@@ -102,30 +103,51 @@ const SpawnOrchestratorDialogImpl = create<SpawnOrchestratorDialogProps>(
       enabled: modal.visible,
       refetchInterval: modal.visible ? 5000 : false,
     });
+    const {
+      data: executors = [],
+      isLoading: executorsLoading,
+      error: executorsError,
+      refetch: refetchExecutors,
+    } = useQuery({
+      queryKey: orchestratorExecutorsKey,
+      queryFn: () => workspacesApi.orchestratorExecutors(),
+      enabled: modal.visible,
+    });
+
     // Restarting a captain defaults to the agent it ran on, not to whatever
-    // this browser last picked for some other captain.
+    // this browser last picked for some other captain. If the saved executor is
+    // unsupported, fall back to the first installed captain-capable executor.
     useEffect(() => {
       if (!modal.visible) {
         agentChosen.current = false;
         return;
       }
       const previous = status?.executor;
-      if (
-        !agentChosen.current &&
-        previous &&
-        CAPTAIN_AGENTS.some((a) => a.id === previous)
-      ) {
+      if (!agentChosen.current && previous) {
         setAgent(previous);
+        return;
       }
-    }, [modal.visible, status?.executor]);
+      if (!agentChosen.current && executors.length > 0) {
+        const currentInfo = executors.find((e) => e.executor === agent);
+        if (!currentInfo || !currentInfo.supports_captain) {
+          const fallback =
+            executors.find((e) => e.supports_captain && e.installed) ??
+            executors.find((e) => e.supports_captain);
+          if (fallback) {
+            setAgent(fallback.executor);
+          }
+        }
+      }
+    }, [modal.visible, status?.executor, executors, agent]);
 
     // The status endpoint knows this scope's captain (project or global).
     const runningOrchestrator =
       status?.active && status.workspace_id
         ? { id: status.workspace_id }
         : null;
-    const runningAgentKey =
-      CAPTAIN_AGENTS.find((a) => a.id === status?.executor)?.key ?? null;
+    const runningAgentLabel = status?.executor
+      ? getAgentName(status.executor)
+      : null;
 
     const idleOrchestrator =
       !status?.active && status?.workspace_id
@@ -213,8 +235,12 @@ const SpawnOrchestratorDialogImpl = create<SpawnOrchestratorDialogProps>(
     const openRunning = () => spawnMutation.mutate(false);
 
     return (
-      <Dialog open={modal.visible} onOpenChange={handleOpenChange}>
-        <DialogContent className="sm:max-w-[500px]">
+      <Dialog
+        open={modal.visible}
+        onOpenChange={handleOpenChange}
+        className="sm:max-w-[740px] max-h-[90vh] overflow-y-auto"
+      >
+        <DialogContent>
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <RobotIcon className="size-5" weight="fill" />
@@ -236,19 +262,15 @@ const SpawnOrchestratorDialogImpl = create<SpawnOrchestratorDialogProps>(
             {runningOrchestrator && (
               <div className="space-y-1 rounded-md border border-border bg-secondary/50 p-3 text-sm text-normal">
                 <p>{t('spawnOrchestrator.existingRunning')}</p>
-                {runningAgentKey && (
+                {runningAgentLabel && (
                   <p className="text-xs text-low">
                     {status?.loop_interval_secs
                       ? t('spawnOrchestrator.runningOnLoop', {
-                          agent: t(
-                            `spawnOrchestrator.agents.${runningAgentKey}.label`
-                          ),
+                          agent: runningAgentLabel,
                           minutes: Math.round(status.loop_interval_secs / 60),
                         })
                       : t('spawnOrchestrator.runningOn', {
-                          agent: t(
-                            `spawnOrchestrator.agents.${runningAgentKey}.label`
-                          ),
+                          agent: runningAgentLabel,
                         })}
                   </p>
                 )}
@@ -316,38 +338,19 @@ const SpawnOrchestratorDialogImpl = create<SpawnOrchestratorDialogProps>(
 
             {!runningOrchestrator && (
               <div className="space-y-2">
-                <Label>{t('spawnOrchestrator.agentLabel')}</Label>
-                <div
-                  role="radiogroup"
-                  aria-label={t('spawnOrchestrator.agentLabel')}
-                  className="grid grid-cols-2 gap-2"
-                >
-                  {CAPTAIN_AGENTS.map((a) => {
-                    const selected = agent === a.id;
-                    return (
-                      <button
-                        key={a.id}
-                        type="button"
-                        role="radio"
-                        aria-checked={selected}
-                        onClick={() => chooseAgent(a.id)}
-                        disabled={busy}
-                        className={`rounded-md border p-2 text-left transition-colors ${
-                          selected
-                            ? 'border-brand bg-brand/10'
-                            : 'border-border hover:bg-secondary/50'
-                        }`}
-                      >
-                        <span className="block text-sm font-medium text-high">
-                          {t(`spawnOrchestrator.agents.${a.key}.label`)}
-                        </span>
-                        <span className="block text-xs text-low">
-                          {t(`spawnOrchestrator.agents.${a.key}.description`)}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
+                <Label id="captain-executor-selector-label">
+                  {t('spawnOrchestrator.agentLabel')}
+                </Label>
+                <CaptainExecutorSelector
+                  executors={executors}
+                  selectedExecutor={agent}
+                  onSelect={chooseAgent}
+                  disabled={busy}
+                  isLoading={executorsLoading}
+                  error={executorsError}
+                  onRetry={() => refetchExecutors()}
+                  labelId="captain-executor-selector-label"
+                />
                 {agent === BaseCodingAgent.CODEX && (
                   <p className="text-xs text-low">
                     {t('spawnOrchestrator.codexModelNote')}

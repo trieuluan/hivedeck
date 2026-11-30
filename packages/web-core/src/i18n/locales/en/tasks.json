@@ -576,6 +576,51 @@
     "agentLabel": "Captain agent",
     "runningOn": "Running on {{agent}}.",
     "runningOnLoop": "Running on {{agent}}: HiveDeck wakes it when a card or an agent changes, and every {{minutes}} min while there is work.",
+    "executorSelector": {
+      "countChip": "{{shown}} / {{total}} executors",
+      "searchPlaceholder": "Search by name or enum...",
+      "searchLabel": "Search executors",
+      "clearSearch": "Clear search",
+      "filters": {
+        "all": "All",
+        "installed": "Installed",
+        "notInstalled": "Not installed",
+        "unsupported": "Unsupported"
+      },
+      "status": {
+        "installed": "Installed",
+        "notInstalled": "Not installed",
+        "unsupported": "Unsupported"
+      },
+      "captainReady": "Captain ready",
+      "captainNotInstalled": "CLI not installed",
+      "captainUnsupported": "Captain unsupported",
+      "selected": "Selected",
+      "select": "Select",
+      "unavailable": "Unavailable",
+      "empty": "No matching executors found.",
+      "resetFilters": "Reset filters",
+      "loading": "Loading executors...",
+      "loadError": "Failed to load executors.",
+      "retry": "Retry",
+      "summary": "{{total}} executors · {{supported}} support captain",
+      "descriptions": {
+        "CLAUDE_CODE": "Anthropic CLI running in background, reading the project and calling HiveDeck tools via MCP.",
+        "CLAUDE_CODE_HEADED": "Interactive Claude Code; does not wake automatically on board changes.",
+        "CODEX": "OpenAI CLI running in background, using OpenAI Responses tool format.",
+        "OPENCODE": "SST OpenCode with OpenAI-compatible providers, flexible for local models.",
+        "OPENCODE_HEADED": "Interactive OpenCode; does not wake automatically on board changes.",
+        "GEMINI": "Gemini CLI running in background; supports orchestration via MCP and 9router.",
+        "QWEN_CODE": "Qwen Code CLI; supports OpenAI-compatible endpoints for local models.",
+        "COPILOT": "GitHub Copilot CLI; custom models via BYOK and provider config.",
+        "DROID": "Factory Droid; custom models accept dedicated model and base URL.",
+        "AMP": "Amp Code; server-side requests do not support HiveDeck local loopback captain mode.",
+        "CURSOR_AGENT": "Cursor Agent CLI; standalone agent that does not support captain mode.",
+        "ANTIGRAVITY": "Google Antigravity is an IDE integration and cannot run as a CLI captain."
+      },
+      "fallbackSupported": "Runs in the background and supports HiveDeck captain mode.",
+      "fallbackHeaded": "Supports captain mode without background wake-ups."
+    },
     "agents": {
       "claude": {
         "label": "Claude Code",

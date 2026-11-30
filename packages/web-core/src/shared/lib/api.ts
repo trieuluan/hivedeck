@@ -82,6 +82,7 @@ import {
   SpawnOrchestratorResponse,
   CloseOrchestratorResponse,
   OrchestratorStatus,
+  CaptainExecutorInfo,
   GenerateSpecRequest,
   GenerateSpecResponse,
   TelegramStatus,
@@ -532,6 +533,14 @@ export const workspacesApi = {
       `/api/workspaces/orchestrator/status${query}`
     );
     return handleApiResponse<OrchestratorStatus>(response);
+  },
+
+  /** List all known executors with captain capability metadata and local install status. */
+  orchestratorExecutors: async (): Promise<CaptainExecutorInfo[]> => {
+    const response = await makeRequest(
+      `/api/workspaces/orchestrator/executors`
+    );
+    return handleApiResponse<CaptainExecutorInfo[]>(response);
   },
 
   getAll: async (taskId: string): Promise<Workspace[]> => {
