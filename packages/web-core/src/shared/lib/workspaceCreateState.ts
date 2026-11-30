@@ -67,45 +67,24 @@ function parseBaseCodingAgent(raw: string | null | undefined): BaseCodingAgent |
 }
 
 /**
- * Resolve initial executor & variant from card description tags
- * (`Execution agent: ...` / pipeline directive and `Tier: fast|design|strong`).
+ * Resolve initial executor from an explicit card execution-agent tag
+ * (`Execution agent: ...` or pipeline directive). Leaves `Tier:` to prompt/captain
+ * policy and falls back to `null` (Settings default) when no agent is pinned.
  */
 export function resolveExecutorConfigFromDescription(
-  description: string | null | undefined,
-  defaultExecutor?: BaseCodingAgent | null
+  description: string | null | undefined
 ): ExecutorConfig | null {
   const desc = description ?? '';
   const agentMatch =
     desc.match(/^\s*Execution agent:\s*([A-Za-z0-9_-]+)/im) ??
     desc.match(/^- Run this card with the \*\*([A-Za-z0-9_-]+)\*\* execution agent:/im);
-  const tierMatch = desc.match(/^\s*Tier:\s*([A-Za-z0-9_-]+)/im);
 
-  const explicitExecutor = parseBaseCodingAgent(agentMatch?.[1]);
-  const tier = tierMatch?.[1]?.trim().toLowerCase() ?? null;
-
-  let executor = explicitExecutor;
-  if (!executor) {
-    if (tier === 'fast') {
-      executor = BaseCodingAgent.CODEX;
-    } else if (tier === 'design') {
-      executor = BaseCodingAgent.ANTIGRAVITY;
-    } else if (tier === 'strong') {
-      executor = defaultExecutor ?? null;
-    }
-  }
-
+  const executor = parseBaseCodingAgent(agentMatch?.[1]);
   if (!executor) return null;
-
-  const variant =
-    tier === 'fast'
-      ? 'FAST'
-      : tier === 'design' || tier === 'strong'
-        ? 'DEFAULT'
-        : null;
 
   return {
     executor,
-    variant,
+    variant: null,
     model_id: null,
     agent_id: null,
     reasoning_id: null,
