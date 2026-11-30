@@ -1278,10 +1278,17 @@ impl ToolCallState {
     fn to_normalized_entry(&self, worktree_path: &Path) -> NormalizedEntry {
         let action_type = self.build_action_type(worktree_path);
         let content = self.build_content(&action_type);
+        let tool_name = match &action_type {
+            ActionType::Tool { tool_name, .. } if self.tool_name == "mcp_tool_use" => {
+                tool_name.clone()
+            }
+            _ if self.tool_name == "mcp_tool_search" => content.clone(),
+            _ => self.tool_name.clone(),
+        };
         NormalizedEntry {
             timestamp: None,
             entry_type: NormalizedEntryType::ToolUse {
-                tool_name: self.tool_name.clone(),
+                tool_name,
                 action_type,
                 status: self.tool_status(),
             },
