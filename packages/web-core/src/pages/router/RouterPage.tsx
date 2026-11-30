@@ -180,7 +180,9 @@ function VersionMenu({
               <DropdownMenuItem
                 icon={CopyIcon}
                 onSelect={() =>
-                  void navigator.clipboard?.writeText('npm i -g @trieuluan/hiverouter@latest')
+                  void navigator.clipboard?.writeText(
+                    'npm i -g @trieuluan/hiverouter@latest'
+                  )
                 }
               >
                 {t('settings.router.update.copyNpm')}

@@ -214,13 +214,82 @@ impl CodingAgent {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct CaptainCapabilities {
+    pub supports_captain: bool,
+    pub runs_in_background: bool,
+    pub wakes_on_board_change: bool,
+    pub mcp_injection: crate::plugins::InjectionSupport,
+    pub skills_injection: crate::plugins::InjectionSupport,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unavailable_reason: Option<String>,
+}
+
 impl BaseCodingAgent {
+    /// All known executor variants in enum declaration order.
+    pub fn all() -> Vec<Self> {
+        use strum::IntoEnumIterator;
+        Self::iter().collect()
+    }
+
     /// Whether this agent runs as an interactive TUI inside a detached tmux
     /// session ("headed"), as opposed to a headless child process driven over
     /// stdio/HTTP. The container uses this to decide between the detached-tmux
     /// launch path and a normal owned-child spawn.
     pub fn is_headed(&self) -> bool {
         matches!(self, Self::ClaudeCodeHeaded | Self::OpencodeHeaded)
+    }
+
+    /// Whether this executor is allowed to run as the HiveDeck captain.
+    pub fn supports_captain(&self) -> bool {
+        matches!(
+            self,
+            Self::ClaudeCode
+                | Self::ClaudeCodeHeaded
+                | Self::Codex
+                | Self::Opencode
+                | Self::OpencodeHeaded
+                | Self::Gemini
+                | Self::QwenCode
+                | Self::Copilot
+                | Self::Droid
+        )
+    }
+
+    /// Captain capability metadata derived from the executor's runtime mode
+    /// and plugin injection compatibility matrix.
+    pub fn captain_capabilities(&self) -> CaptainCapabilities {
+        let compat = crate::plugins::executor_compatibility_for(*self);
+        let supports_captain = self.supports_captain();
+        let runs_in_background = !self.is_headed() && !matches!(self, Self::Antigravity);
+        let wakes_on_board_change = supports_captain && runs_in_background;
+        let unavailable_reason = match self {
+            Self::Amp => Some(
+                "Amp Code server-side requests do not support HiveDeck local loopback captain mode."
+                    .to_string(),
+            ),
+            Self::CursorAgent => Some(
+                "Cursor Agent CLI is a standalone coding agent and does not support captain mode."
+                    .to_string(),
+            ),
+            Self::Antigravity => Some(
+                "Google Antigravity is an IDE integration and cannot run as a CLI captain."
+                    .to_string(),
+            ),
+            #[cfg(feature = "qa-mode")]
+            Self::QaMock => Some("Internal QA mock executor cannot run as captain.".to_string()),
+            _ => None,
+        };
+
+        CaptainCapabilities {
+            supports_captain,
+            runs_in_background,
+            wakes_on_board_change,
+            mcp_injection: compat.mcp,
+            skills_injection: compat.skills,
+            unavailable_reason,
+        }
     }
 }
 
@@ -755,10 +824,7 @@ mod tests {
                             .windows(2)
                             .any(|w| w == ["--add-dir", "/tmp/run-skills"])
                     );
-                    assert_eq!(
-                        compat.skills,
-                        crate::plugins::InjectionSupport::Supported
-                    );
+                    assert_eq!(compat.skills, crate::plugins::InjectionSupport::Supported);
                 }
                 #[cfg(feature = "qa-mode")]
                 BaseCodingAgent::QaMock => {
@@ -793,5 +859,29 @@ mod tests {
         let result: Result<BaseCodingAgent, _> = serde_json::from_str(r#""CURSOR""#);
         assert!(result.is_ok(), "CURSOR should deserialize via serde");
         assert_eq!(result.unwrap(), BaseCodingAgent::CursorAgent);
+    }
+
+    #[test]
+    fn captain_capabilities_cover_all_executors() {
+        use strum::IntoEnumIterator;
+
+        for agent in BaseCodingAgent::iter() {
+            let caps = agent.captain_capabilities();
+            assert_eq!(caps.supports_captain, agent.supports_captain());
+            if caps.supports_captain {
+                assert!(
+                    caps.unavailable_reason.is_none(),
+                    "{agent} supports captain so unavailable_reason must be None"
+                );
+                assert_eq!(caps.wakes_on_board_change, !agent.is_headed());
+                assert_eq!(caps.runs_in_background, !agent.is_headed());
+            } else {
+                assert!(
+                    caps.unavailable_reason.is_some(),
+                    "{agent} does not support captain so unavailable_reason must be set"
+                );
+                assert!(!caps.wakes_on_board_change);
+            }
+        }
     }
 }

@@ -300,11 +300,12 @@ export function WorkspaceMcpSelector({
               </div>
             )}
 
-            {isRunning && (onDemandItems.length > 0 || onDemandSkills.length > 0) && (
-              <p className="border-t border-border/60 pt-2 text-[11px] text-low">
-                Thay đổi MCP/Skill sẽ áp dụng ở lượt chạy tiếp theo.
-              </p>
-            )}
+            {isRunning &&
+              (onDemandItems.length > 0 || onDemandSkills.length > 0) && (
+                <p className="border-t border-border/60 pt-2 text-[11px] text-low">
+                  Thay đổi MCP/Skill sẽ áp dụng ở lượt chạy tiếp theo.
+                </p>
+              )}
           </div>,
           document.body
         )}

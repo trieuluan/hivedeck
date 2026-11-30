@@ -21,8 +21,15 @@ use db::models::{
     workspace::{CreateWorkspace, Workspace, WorkspaceKind},
 };
 use deployment::Deployment;
-use executors::{executors::BaseCodingAgent, profile::ExecutorConfig};
+use executors::{
+    executors::{
+        AvailabilityInfo, BaseCodingAgent, CaptainCapabilities, StandardCodingAgentExecutor,
+    },
+    profile::{ExecutorConfig, ExecutorConfigs, ExecutorProfileId},
+};
+use serde::Serialize;
 use services::services::container::ContainerService;
+use ts_rs::TS;
 use utils::response::ApiResponse;
 use uuid::Uuid;
 use workspace_manager::WorkspaceError;
@@ -282,28 +289,99 @@ pub async fn create_and_start_workspace(
 /// container; it never asks for approval (it only calls HiveDeck's MCP tools)
 /// and the backend drives its loop (`captain_loop`).
 fn orchestrator_executor_config(executor: BaseCodingAgent) -> ExecutorConfig {
-    let is_codex = executor == BaseCodingAgent::Codex;
-    // Headless agents (Codex, headless Claude) never stop to ask: Codex only
-    // calls HiveDeck's tools, and headless Claude pre-approves just those.
+    let is_claude = matches!(
+        executor,
+        BaseCodingAgent::ClaudeCode | BaseCodingAgent::ClaudeCodeHeaded
+    );
+    // Headless agents never stop to ask: they run under auto-approval and
+    // backend-driven `captain_loop`.
     let headless = !executor.is_headed();
     ExecutorConfig {
         executor,
         variant: None,
         model_id: None,
-        agent_id: (!is_codex).then(|| services::services::captain::AGENT_ID.to_string()),
+        agent_id: is_claude.then(|| services::services::captain::AGENT_ID.to_string()),
         reasoning_id: None,
         permission_policy: headless.then_some(executors::model_selector::PermissionPolicy::Auto),
     }
 }
 
-/// Agents that can be the captain: the headed ones (own `/loop`) and Codex
-/// (backend-driven loop).
+/// Agents that can be the captain.
 fn is_captain_executor(executor: &BaseCodingAgent) -> bool {
-    executor.is_headed()
-        || matches!(
-            executor,
-            BaseCodingAgent::Codex | BaseCodingAgent::ClaudeCode
-        )
+    executor.supports_captain()
+}
+
+/// Resolve and validate the requested captain executor at the API boundary.
+fn resolve_captain_executor(
+    executor: Option<BaseCodingAgent>,
+) -> Result<BaseCodingAgent, ApiError> {
+    match executor {
+        None => Ok(BaseCodingAgent::ClaudeCodeHeaded),
+        Some(exec) if is_captain_executor(&exec) => Ok(exec),
+        Some(exec) => Err(ApiError::BadRequest(format!(
+            "Executor {exec} is not supported as captain."
+        ))),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum CaptainExecutorStatus {
+    Installed,
+    NotInstalled,
+    Unsupported,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct CaptainExecutorInfo {
+    pub executor: BaseCodingAgent,
+    #[serde(flatten)]
+    pub capabilities: CaptainCapabilities,
+    pub installed: bool,
+    pub logged_in: bool,
+    pub availability: AvailabilityInfo,
+    pub status: CaptainExecutorStatus,
+}
+
+fn build_captain_executors(npx_available: bool) -> Vec<CaptainExecutorInfo> {
+    let profiles = ExecutorConfigs::get_cached();
+    BaseCodingAgent::all()
+        .into_iter()
+        .map(|executor| {
+            let capabilities = executor.captain_capabilities();
+            let availability = profiles
+                .get_coding_agent(&ExecutorProfileId::new(executor))
+                .map(|a| a.get_availability_info())
+                .unwrap_or(AvailabilityInfo::NotFound);
+            let installed = crate::routes::config::is_cli_installed(executor, npx_available);
+            let logged_in = matches!(availability, AvailabilityInfo::LoginDetected { .. });
+            let status = if !capabilities.supports_captain {
+                CaptainExecutorStatus::Unsupported
+            } else if installed {
+                CaptainExecutorStatus::Installed
+            } else {
+                CaptainExecutorStatus::NotInstalled
+            };
+
+            CaptainExecutorInfo {
+                executor,
+                capabilities,
+                installed,
+                logged_in,
+                availability,
+                status,
+            }
+        })
+        .collect()
+}
+
+/// Return all known executors with their captain capability metadata and
+/// local installation status.
+pub async fn list_captain_executors(
+    State(_deployment): State<DeploymentImpl>,
+) -> ResponseJson<ApiResponse<Vec<CaptainExecutorInfo>>> {
+    let npx_available = crate::routes::config::is_npx_available();
+    ResponseJson(ApiResponse::success(build_captain_executors(npx_available)))
 }
 
 /// Start the backend loop for a captain without its own `/loop`.
@@ -387,12 +465,9 @@ pub async fn spawn_orchestrator(
         .name
         .filter(|n| !n.trim().is_empty())
         .unwrap_or_else(|| "Orchestrator".to_string());
-    // Resolve the captain's agent: Claude Code Headed by default; any agent
-    // that can't be the captain falls back to it.
-    let executor = payload
-        .executor
-        .filter(is_captain_executor)
-        .unwrap_or(BaseCodingAgent::ClaudeCodeHeaded);
+    // Resolve and validate the captain's agent: Claude Code Headed by default;
+    // unsupported executors are rejected at the API boundary.
+    let executor = resolve_captain_executor(payload.executor)?;
     let executor_config = orchestrator_executor_config(executor);
     // Headed agents run the `/loop` themselves; for the others the backend
     // loops, so the agent only ever sees the per-tick body.
@@ -799,5 +874,141 @@ mod tests {
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].repo_id, sibling_id);
         assert_eq!(result[0].target_branch, "main");
+    }
+}
+
+#[cfg(test)]
+mod captain_executor_tests {
+    use super::{
+        CaptainExecutorStatus, build_captain_executors, orchestrator_executor_config,
+        resolve_captain_executor,
+    };
+    use crate::error::ApiError;
+    use db::models::requests::SpawnOrchestratorRequest;
+    use executors::{executors::BaseCodingAgent, model_selector::PermissionPolicy};
+
+    #[test]
+    fn resolve_captain_executor_accepts_supported_and_defaults_to_claude_headed() {
+        assert_eq!(
+            resolve_captain_executor(None).unwrap(),
+            BaseCodingAgent::ClaudeCodeHeaded
+        );
+        for agent in [
+            BaseCodingAgent::ClaudeCode,
+            BaseCodingAgent::ClaudeCodeHeaded,
+            BaseCodingAgent::Codex,
+            BaseCodingAgent::Opencode,
+            BaseCodingAgent::OpencodeHeaded,
+            BaseCodingAgent::Gemini,
+            BaseCodingAgent::QwenCode,
+            BaseCodingAgent::Copilot,
+            BaseCodingAgent::Droid,
+        ] {
+            assert_eq!(
+                resolve_captain_executor(Some(agent)).unwrap(),
+                agent,
+                "{agent} should be allowed as captain"
+            );
+        }
+    }
+
+    #[test]
+    fn resolve_captain_executor_rejects_unsupported_executors() {
+        for agent in [
+            BaseCodingAgent::Amp,
+            BaseCodingAgent::CursorAgent,
+            BaseCodingAgent::Antigravity,
+        ] {
+            let err = resolve_captain_executor(Some(agent)).unwrap_err();
+            assert!(
+                matches!(err, ApiError::BadRequest(_)),
+                "expected BadRequest for {agent}, got {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn spawn_orchestrator_request_rejects_unknown_executor_string() {
+        let parsed: Result<SpawnOrchestratorRequest, _> =
+            serde_json::from_str(r#"{"prompt":"tick","executor":"NOT_A_REAL_EXECUTOR"}"#);
+        assert!(parsed.is_err());
+
+        let valid: SpawnOrchestratorRequest =
+            serde_json::from_str(r#"{"prompt":"tick","executor":"GEMINI"}"#).unwrap();
+        assert_eq!(valid.executor, Some(BaseCodingAgent::Gemini));
+    }
+
+    #[test]
+    fn orchestrator_executor_config_only_sets_claude_agent_id_for_claude() {
+        let claude = orchestrator_executor_config(BaseCodingAgent::ClaudeCode);
+        assert_eq!(
+            claude.agent_id.as_deref(),
+            Some(services::services::captain::AGENT_ID)
+        );
+        assert_eq!(claude.permission_policy, Some(PermissionPolicy::Auto));
+
+        let claude_headed = orchestrator_executor_config(BaseCodingAgent::ClaudeCodeHeaded);
+        assert_eq!(
+            claude_headed.agent_id.as_deref(),
+            Some(services::services::captain::AGENT_ID)
+        );
+        assert_eq!(claude_headed.permission_policy, None);
+
+        for agent in [
+            BaseCodingAgent::Codex,
+            BaseCodingAgent::Opencode,
+            BaseCodingAgent::Gemini,
+            BaseCodingAgent::QwenCode,
+            BaseCodingAgent::Copilot,
+            BaseCodingAgent::Droid,
+        ] {
+            let cfg = orchestrator_executor_config(agent);
+            assert_eq!(
+                cfg.agent_id, None,
+                "{agent} must not receive Claude agent_id"
+            );
+            assert_eq!(cfg.permission_policy, Some(PermissionPolicy::Auto));
+        }
+    }
+
+    #[test]
+    fn build_captain_executors_returns_all_agents_with_capabilities_and_status() {
+        let list = build_captain_executors(false);
+        assert_eq!(list.len(), BaseCodingAgent::all().len());
+
+        for item in &list {
+            if !item.capabilities.supports_captain {
+                assert_eq!(item.status, CaptainExecutorStatus::Unsupported);
+                assert!(item.capabilities.unavailable_reason.is_some());
+                assert!(!item.capabilities.wakes_on_board_change);
+            } else if item.installed {
+                assert_eq!(item.status, CaptainExecutorStatus::Installed);
+                assert!(item.capabilities.unavailable_reason.is_none());
+            } else {
+                assert_eq!(item.status, CaptainExecutorStatus::NotInstalled);
+                assert!(item.capabilities.unavailable_reason.is_none());
+            }
+        }
+
+        let amp = list
+            .iter()
+            .find(|e| e.executor == BaseCodingAgent::Amp)
+            .unwrap();
+        assert_eq!(amp.status, CaptainExecutorStatus::Unsupported);
+
+        let antigravity = list
+            .iter()
+            .find(|e| e.executor == BaseCodingAgent::Antigravity)
+            .unwrap();
+        assert_eq!(antigravity.status, CaptainExecutorStatus::Unsupported);
+        assert!(!antigravity.capabilities.runs_in_background);
+
+        let gemini = list
+            .iter()
+            .find(|e| e.executor == BaseCodingAgent::Gemini)
+            .unwrap();
+        assert!(gemini.capabilities.supports_captain);
+        assert!(gemini.capabilities.runs_in_background);
+        assert!(gemini.capabilities.wakes_on_board_change);
     }
 }

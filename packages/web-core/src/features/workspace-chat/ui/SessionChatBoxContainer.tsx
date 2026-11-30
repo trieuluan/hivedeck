@@ -331,7 +331,10 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
       }
     };
     void loadBreakdown();
-    if (!isAttemptRunning) return () => { cancelled = true; };
+    if (!isAttemptRunning)
+      return () => {
+        cancelled = true;
+      };
     const timer = window.setInterval(() => {
       void loadBreakdown();
     }, 4000);
@@ -1316,173 +1319,175 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
   return (
     <>
       <SessionChatBox<BaseCodingAgent>
-      isCaptain={isCaptain}
-      status={effectiveStatus}
-      activity={agentActivity}
-      animateRunningOutline={animateRunningOutline}
-      disableContentInsert={!!headedLive}
-      onViewCode={disableViewCode ? undefined : handleViewCode}
-      onOpenWorkspace={
-        showOpenWorkspaceButton && workspaceId ? handleOpenWorkspace : undefined
-      }
-      onScrollToPreviousMessage={onScrollToPreviousMessage}
-      userMessageTurns={userMessageTurns}
-      onScrollToUserMessage={onScrollToUserMessage}
-      getActiveTurnPatchKey={getActiveTurnPatchKey}
-      renderEditor={renderEditor}
-      repoIds={repoIds}
-      tokenUsageInfo={tokenUsageInfo}
-      supportsContextUsage={supportsContextUsage}
-      workspaceMcpControl={
-        !isCaptain && workspaceId ? (
-          <WorkspaceMcpSelector
-            workspaceId={workspaceId}
-            isRunning={isAttemptRunning}
-          />
-        ) : undefined
-      }
-      isCompacting={isCompacting}
-      contextPercent={contextPercent}
-      sendShortcut={config?.send_message_shortcut ?? 'ModifierEnter'}
-      formatExecutorLabel={toPrettyCase}
-      formatSessionDate={(createdAt) =>
-        formatDateShortWithTime(
-          createdAt instanceof Date ? createdAt.toISOString() : createdAt
-        )
-      }
-      renderAgentIcon={(executor, className) => (
-        <AgentIcon
-          agent={executor as BaseCodingAgent | null | undefined}
-          className={className}
-        />
-      )}
-      editor={{
-        value: editorValue,
-        onChange: handleEditorChange,
-      }}
-      actions={{
-        // Headed-live: Send types into the live tmux session (idle only); files
-        // are not uploadable for live input, so onPasteFiles is a no-op.
-        onSend: headedLive ? handleSendLive : handleSend,
-        onQueue: handleQueueMessage,
-        onCancelQueue: handleCancelQueue,
-        onStop: stopExecution,
-        onPasteFiles: headedLive ? () => {} : uploadFiles,
-      }}
-      session={{
-        sessions,
-        selectedSessionId: sessionId,
-        onSelectSession: onSelectSession ?? (() => {}),
-        isNewSessionMode: needsExecutorSelection,
-        onNewSession: onStartNewSession,
-        onRenameSession: handleRenameSession,
-      }}
-      toolbarActions={{
-        items: toolbarActionItems,
-      }}
-      onPrCommentClick={
-        headedLive
-          ? undefined
-          : actionCtx.hasOpenPR
-            ? handleInsertPrComments
+        isCaptain={isCaptain}
+        status={effectiveStatus}
+        activity={agentActivity}
+        animateRunningOutline={animateRunningOutline}
+        disableContentInsert={!!headedLive}
+        onViewCode={disableViewCode ? undefined : handleViewCode}
+        onOpenWorkspace={
+          showOpenWorkspaceButton && workspaceId
+            ? handleOpenWorkspace
             : undefined
-      }
-      stats={{
-        filesChanged,
-        linesAdded,
-        linesRemoved,
-        hasConflicts,
-        conflictedFilesCount,
-        onResolveConflicts: handleResolveConflicts,
-      }}
-      error={liveSendError ?? sendError}
-      agent={effectiveExecutor}
-      todos={todos}
-      inProgressTodo={inProgressTodo}
-      executor={
-        needsExecutorSelection
-          ? {
-              selected: effectiveExecutor,
-              options: executorOptions,
-              onChange: handleExecutorChange,
-            }
-          : undefined
-      }
-      feedbackMode={
-        feedbackContext
-          ? {
-              isActive: isInFeedbackMode,
-              onSubmitFeedback: handleSubmitFeedback,
-              onCancel: handleCancelFeedback,
-              isSubmitting: feedbackContext.isSubmitting,
-              error: feedbackContext.error,
-              isTimedOut: feedbackContext.isTimedOut,
-            }
-          : undefined
-      }
-      approvalMode={
-        pendingApproval && !pendingApproval.questions
-          ? {
-              isActive: true,
-              onApprove: handleApprove,
-              onRequestChanges: handleRequestChanges,
-              onDenyGitAction: pendingApproval.gitAction
-                ? handleDenyGitAction
-                : undefined,
-              onViewGitDiff: pendingApproval.gitAction?.workspaceId
-                ? () => {
-                    const ga = pendingApproval.gitAction!;
-                    setGitDiffTarget({
-                      issueId: ga.issueId,
-                      issueKey: ga.issueKey,
-                      issueTitle: `${ga.branch} → ${ga.destination}`,
-                      workspaceId: ga.workspaceId,
-                      workspaceName: ga.branch,
-                    });
-                  }
-                : undefined,
-              gitAction: pendingApproval.gitAction,
-              isSubmitting: isApproving || isDenying,
-              isTimedOut: isApprovalTimedOut,
-              error: denyError?.message ?? null,
-            }
-          : undefined
-      }
-      askQuestionMode={
-        pendingApproval?.questions
-          ? {
-              isActive: true,
-              questions: pendingApproval.questions,
-              onSubmitAnswers: handleAnswerQuestion,
-              isSubmitting: isAnswering,
-              isTimedOut: isApprovalTimedOut,
-              error: answerError?.message ?? null,
-            }
-          : undefined
-      }
-      editMode={{
-        isActive: isInEditMode,
-        onSubmitEdit: handleSubmitEdit,
-        onCancel: handleCancelEdit,
-        isSubmitting: editRetryMutation.isPending,
-      }}
-      reviewComments={
-        // Not supported in headed-live mode (would feed hasContent / banner and
-        // could be re-sent or left staged); gated off there.
-        headedLive
-          ? undefined
-          : hasReviewComments && reviewContext
+        }
+        onScrollToPreviousMessage={onScrollToPreviousMessage}
+        userMessageTurns={userMessageTurns}
+        onScrollToUserMessage={onScrollToUserMessage}
+        getActiveTurnPatchKey={getActiveTurnPatchKey}
+        renderEditor={renderEditor}
+        repoIds={repoIds}
+        tokenUsageInfo={tokenUsageInfo}
+        supportsContextUsage={supportsContextUsage}
+        workspaceMcpControl={
+          !isCaptain && workspaceId ? (
+            <WorkspaceMcpSelector
+              workspaceId={workspaceId}
+              isRunning={isAttemptRunning}
+            />
+          ) : undefined
+        }
+        isCompacting={isCompacting}
+        contextPercent={contextPercent}
+        sendShortcut={config?.send_message_shortcut ?? 'ModifierEnter'}
+        formatExecutorLabel={toPrettyCase}
+        formatSessionDate={(createdAt) =>
+          formatDateShortWithTime(
+            createdAt instanceof Date ? createdAt.toISOString() : createdAt
+          )
+        }
+        renderAgentIcon={(executor, className) => (
+          <AgentIcon
+            agent={executor as BaseCodingAgent | null | undefined}
+            className={className}
+          />
+        )}
+        editor={{
+          value: editorValue,
+          onChange: handleEditorChange,
+        }}
+        actions={{
+          // Headed-live: Send types into the live tmux session (idle only); files
+          // are not uploadable for live input, so onPasteFiles is a no-op.
+          onSend: headedLive ? handleSendLive : handleSend,
+          onQueue: handleQueueMessage,
+          onCancelQueue: handleCancelQueue,
+          onStop: stopExecution,
+          onPasteFiles: headedLive ? () => {} : uploadFiles,
+        }}
+        session={{
+          sessions,
+          selectedSessionId: sessionId,
+          onSelectSession: onSelectSession ?? (() => {}),
+          isNewSessionMode: needsExecutorSelection,
+          onNewSession: onStartNewSession,
+          onRenameSession: handleRenameSession,
+        }}
+        toolbarActions={{
+          items: toolbarActionItems,
+        }}
+        onPrCommentClick={
+          headedLive
+            ? undefined
+            : actionCtx.hasOpenPR
+              ? handleInsertPrComments
+              : undefined
+        }
+        stats={{
+          filesChanged,
+          linesAdded,
+          linesRemoved,
+          hasConflicts,
+          conflictedFilesCount,
+          onResolveConflicts: handleResolveConflicts,
+        }}
+        error={liveSendError ?? sendError}
+        agent={effectiveExecutor}
+        todos={todos}
+        inProgressTodo={inProgressTodo}
+        executor={
+          needsExecutorSelection
             ? {
-                count: reviewContext.comments.length,
-                previewMarkdown: reviewMarkdown,
-                onClear: reviewContext.clearComments,
+                selected: effectiveExecutor,
+                options: executorOptions,
+                onChange: handleExecutorChange,
               }
             : undefined
-      }
-      localAttachments={localAttachments}
-      dropzone={{ getRootProps, getInputProps, isDragActive }}
-      modelSelector={modelSelectorNode}
-    />
+        }
+        feedbackMode={
+          feedbackContext
+            ? {
+                isActive: isInFeedbackMode,
+                onSubmitFeedback: handleSubmitFeedback,
+                onCancel: handleCancelFeedback,
+                isSubmitting: feedbackContext.isSubmitting,
+                error: feedbackContext.error,
+                isTimedOut: feedbackContext.isTimedOut,
+              }
+            : undefined
+        }
+        approvalMode={
+          pendingApproval && !pendingApproval.questions
+            ? {
+                isActive: true,
+                onApprove: handleApprove,
+                onRequestChanges: handleRequestChanges,
+                onDenyGitAction: pendingApproval.gitAction
+                  ? handleDenyGitAction
+                  : undefined,
+                onViewGitDiff: pendingApproval.gitAction?.workspaceId
+                  ? () => {
+                      const ga = pendingApproval.gitAction!;
+                      setGitDiffTarget({
+                        issueId: ga.issueId,
+                        issueKey: ga.issueKey,
+                        issueTitle: `${ga.branch} → ${ga.destination}`,
+                        workspaceId: ga.workspaceId,
+                        workspaceName: ga.branch,
+                      });
+                    }
+                  : undefined,
+                gitAction: pendingApproval.gitAction,
+                isSubmitting: isApproving || isDenying,
+                isTimedOut: isApprovalTimedOut,
+                error: denyError?.message ?? null,
+              }
+            : undefined
+        }
+        askQuestionMode={
+          pendingApproval?.questions
+            ? {
+                isActive: true,
+                questions: pendingApproval.questions,
+                onSubmitAnswers: handleAnswerQuestion,
+                isSubmitting: isAnswering,
+                isTimedOut: isApprovalTimedOut,
+                error: answerError?.message ?? null,
+              }
+            : undefined
+        }
+        editMode={{
+          isActive: isInEditMode,
+          onSubmitEdit: handleSubmitEdit,
+          onCancel: handleCancelEdit,
+          isSubmitting: editRetryMutation.isPending,
+        }}
+        reviewComments={
+          // Not supported in headed-live mode (would feed hasContent / banner and
+          // could be re-sent or left staged); gated off there.
+          headedLive
+            ? undefined
+            : hasReviewComments && reviewContext
+              ? {
+                  count: reviewContext.comments.length,
+                  previewMarkdown: reviewMarkdown,
+                  onClear: reviewContext.clearComments,
+                }
+              : undefined
+        }
+        localAttachments={localAttachments}
+        dropzone={{ getRootProps, getInputProps, isDragActive }}
+        modelSelector={modelSelectorNode}
+      />
       <KanbanDiffDialog
         target={gitDiffTarget}
         onOpenChange={(open) => {

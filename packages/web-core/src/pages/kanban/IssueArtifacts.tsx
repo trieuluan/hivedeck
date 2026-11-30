@@ -253,7 +253,10 @@ export function IssueArtifacts({
   const returnFocus = useRef<HTMLElement | null>(null);
 
   const scopeGroups = useMemo(() => {
-    const map = new Map<string, { id: string; files: Artifact[]; latestTs: number; totalSize: number }>();
+    const map = new Map<
+      string,
+      { id: string; files: Artifact[]; latestTs: number; totalSize: number }
+    >();
     for (const file of sortedFiles) {
       const scopeId = file.execution_id || 'default';
       const ts = Date.parse(file.created_at) || 0;
@@ -285,7 +288,11 @@ export function IssueArtifacts({
     return visible.length > 0 ? visible : files;
   }, [latestGroup, oldGroups, expandedOldGroups, files]);
 
-  async function removeFiles(targetFiles: Artifact[], title: string, message: string) {
+  async function removeFiles(
+    targetFiles: Artifact[],
+    title: string,
+    message: string
+  ) {
     const result = await ConfirmDialog.show({
       title,
       message,
@@ -470,11 +477,9 @@ export function IssueArtifacts({
             <span className="font-mono text-high">
               {latestGroup?.id.slice(0, 8)}
             </span>
-            ). Có{' '}
-            <strong className="text-high">{oldGroups.length}</strong> nhóm cũ
-            hơn (
-            {oldGroups.reduce((acc, g) => acc + g.files.length, 0)} tệp ·{' '}
-            {size(oldGroups.reduce((acc, g) => acc + g.totalSize, 0))}).
+            ). Có <strong className="text-high">{oldGroups.length}</strong> nhóm
+            cũ hơn ({oldGroups.reduce((acc, g) => acc + g.files.length, 0)} tệp
+            · {size(oldGroups.reduce((acc, g) => acc + g.totalSize, 0))}).
           </span>
           <button
             type="button"
@@ -559,177 +564,187 @@ export function IssueArtifacts({
                 )}
               >
                 {group.files.map((file) => {
-          const url = fileUrl(issueId, file.path);
-          const fileKind = previewKind(file);
-          const relTime = formatRelativeTime(file.created_at);
-          const typeLabel =
-            fileKind === 'image'
-              ? 'PNG'
-              : fileKind === 'html'
-                ? 'HTML'
-                : fileKind === 'markdown'
-                  ? 'MD'
-                  : fileKind === 'video'
-                    ? 'VIDEO'
-                    : fileKind === 'audio'
-                      ? 'AUDIO'
-                      : 'FILE';
-          const badgeClass =
-            fileKind === 'html'
-              ? 'border-brand/35 bg-brand/15 text-brand'
-              : fileKind === 'markdown'
-                ? 'border-sky-500/35 bg-sky-500/15 text-sky-400'
-                : 'border-white/15 bg-zinc-900/80 text-zinc-200';
-          return (
-            <article
-              key={file.path}
-              className={cn(
-                'group relative min-w-0',
-                view === 'list'
-                  ? 'flex items-center gap-3 px-3 py-2.5 transition-colors hover:bg-secondary/40'
-                  : 'flex flex-col overflow-hidden rounded-lg border border-border bg-panel/70 transition-colors hover:border-brand/40'
-              )}
-            >
-              <button
-                type="button"
-                aria-label={`Open ${file.name}`}
-                onClick={(event) => {
-                  returnFocus.current = event.currentTarget;
-                  setSelected(file);
-                }}
-                className={cn(
-                  'min-w-0 text-left',
-                  view === 'list'
-                    ? 'flex flex-1 items-center gap-3'
-                    : 'flex flex-1 flex-col'
-                )}
-              >
-                <span
-                  className={cn(
-                    'relative flex shrink-0 items-center justify-center overflow-hidden bg-secondary/40 text-low',
-                    view === 'list'
-                      ? 'h-10 w-14 rounded-md border border-border'
-                      : 'h-36 w-full border-b border-border'
-                  )}
-                >
-                  {view === 'grid' && (
-                    <span
+                  const url = fileUrl(issueId, file.path);
+                  const fileKind = previewKind(file);
+                  const relTime = formatRelativeTime(file.created_at);
+                  const typeLabel =
+                    fileKind === 'image'
+                      ? 'PNG'
+                      : fileKind === 'html'
+                        ? 'HTML'
+                        : fileKind === 'markdown'
+                          ? 'MD'
+                          : fileKind === 'video'
+                            ? 'VIDEO'
+                            : fileKind === 'audio'
+                              ? 'AUDIO'
+                              : 'FILE';
+                  const badgeClass =
+                    fileKind === 'html'
+                      ? 'border-brand/35 bg-brand/15 text-brand'
+                      : fileKind === 'markdown'
+                        ? 'border-sky-500/35 bg-sky-500/15 text-sky-400'
+                        : 'border-white/15 bg-zinc-900/80 text-zinc-200';
+                  return (
+                    <article
+                      key={file.path}
                       className={cn(
-                        'absolute left-2 top-2 z-10 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold backdrop-blur-sm',
-                        badgeClass
+                        'group relative min-w-0',
+                        view === 'list'
+                          ? 'flex items-center gap-3 px-3 py-2.5 transition-colors hover:bg-secondary/40'
+                          : 'flex flex-col overflow-hidden rounded-lg border border-border bg-panel/70 transition-colors hover:border-brand/40'
                       )}
                     >
-                      {typeLabel}
-                    </span>
-                  )}
-                  {fileKind === 'image' ? (
-                    <img
-                      src={url}
-                      alt=""
-                      loading="lazy"
-                      className="h-full w-full object-contain"
-                    />
-                  ) : view === 'list' ? (
-                    <span className="font-mono text-[10px] font-semibold text-high">
-                      {typeLabel}
-                    </span>
-                  ) : (
-                    <span className="flex flex-col items-center gap-1.5 px-3 text-center">
-                      <span
+                      <button
+                        type="button"
+                        aria-label={`Open ${file.name}`}
+                        onClick={(event) => {
+                          returnFocus.current = event.currentTarget;
+                          setSelected(file);
+                        }}
                         className={cn(
-                          'flex h-9 w-9 items-center justify-center rounded-lg border',
-                          badgeClass
+                          'min-w-0 text-left',
+                          view === 'list'
+                            ? 'flex flex-1 items-center gap-3'
+                            : 'flex flex-1 flex-col'
                         )}
                       >
-                        {fileKind === 'html' ? (
-                          <FileHtmlIcon className="size-5" weight="duotone" />
-                        ) : fileKind === 'video' ? (
-                          <VideoCameraIcon
-                            className="size-5"
-                            weight="duotone"
-                          />
-                        ) : (
-                          <FileTextIcon className="size-5" weight="duotone" />
-                        )}
-                      </span>
-                      <span className="text-[11px] text-low">
-                        {fileKind === 'html'
-                          ? 'Nhấn để mở prototype'
-                          : fileKind === 'markdown'
-                            ? 'Tài liệu Markdown'
-                            : 'Nhấn để xem'}
-                      </span>
-                    </span>
-                  )}
-                </span>
-                <span
-                  className={cn(
-                    'block min-w-0',
-                    view === 'grid' ? 'px-3 py-2.5 space-y-1' : 'flex-1'
-                  )}
-                >
-                  <span
-                    title={file.name}
-                    className="block truncate text-xs font-semibold text-high"
-                  >
-                    {file.name}
-                  </span>
-                  <span className="flex items-center justify-between gap-2 text-[11px] text-low tabular-nums">
-                    <span className="truncate">
-                      {relTime.label && (
                         <span
                           className={cn(
-                            relTime.isRecent && 'font-medium text-emerald-400'
+                            'relative flex shrink-0 items-center justify-center overflow-hidden bg-secondary/40 text-low',
+                            view === 'list'
+                              ? 'h-10 w-14 rounded-md border border-border'
+                              : 'h-36 w-full border-b border-border'
                           )}
                         >
-                          {relTime.isRecent
-                            ? `● ${relTime.label}`
-                            : relTime.label}
+                          {view === 'grid' && (
+                            <span
+                              className={cn(
+                                'absolute left-2 top-2 z-10 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold backdrop-blur-sm',
+                                badgeClass
+                              )}
+                            >
+                              {typeLabel}
+                            </span>
+                          )}
+                          {fileKind === 'image' ? (
+                            <img
+                              src={url}
+                              alt=""
+                              loading="lazy"
+                              className="h-full w-full object-contain"
+                            />
+                          ) : view === 'list' ? (
+                            <span className="font-mono text-[10px] font-semibold text-high">
+                              {typeLabel}
+                            </span>
+                          ) : (
+                            <span className="flex flex-col items-center gap-1.5 px-3 text-center">
+                              <span
+                                className={cn(
+                                  'flex h-9 w-9 items-center justify-center rounded-lg border',
+                                  badgeClass
+                                )}
+                              >
+                                {fileKind === 'html' ? (
+                                  <FileHtmlIcon
+                                    className="size-5"
+                                    weight="duotone"
+                                  />
+                                ) : fileKind === 'video' ? (
+                                  <VideoCameraIcon
+                                    className="size-5"
+                                    weight="duotone"
+                                  />
+                                ) : (
+                                  <FileTextIcon
+                                    className="size-5"
+                                    weight="duotone"
+                                  />
+                                )}
+                              </span>
+                              <span className="text-[11px] text-low">
+                                {fileKind === 'html'
+                                  ? 'Nhấn để mở prototype'
+                                  : fileKind === 'markdown'
+                                    ? 'Tài liệu Markdown'
+                                    : 'Nhấn để xem'}
+                              </span>
+                            </span>
+                          )}
                         </span>
-                      )}
-                      {relTime.label ? ' · ' : ''}
-                      {size(file.size)}
-                    </span>
-                    {file.execution_id && (
-                      <span className="shrink-0 font-mono text-[10px] text-low/80">
-                        #{file.execution_id.slice(0, 6)}
-                      </span>
-                    )}
-                  </span>
-                </span>
-              </button>
-              <div
-                className={cn(
-                  'flex shrink-0 items-center gap-1',
-                  view === 'grid' && 'absolute right-2 top-2 z-10'
-                )}
-              >
-                <a
-                  href={url}
-                  download={file.name}
-                  aria-label={`Download ${file.name}`}
-                  title={`Tải ${file.name}`}
-                  onClick={(e) => e.stopPropagation()}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-border bg-panel/90 text-normal backdrop-blur-sm transition-colors hover:bg-secondary hover:text-high"
-                >
-                  <DownloadSimpleIcon className="size-3.5" aria-hidden />
-                </a>
-                <button
-                  type="button"
-                  aria-label={`Delete ${file.name}`}
-                  title={`Xoá ${file.name}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void remove(file);
-                  }}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-border bg-panel/90 text-error backdrop-blur-sm transition-colors hover:border-error/40 hover:bg-error/15"
-                >
-                  <TrashIcon className="size-3.5" aria-hidden />
-                </button>
-              </div>
-            </article>
-          );
-        })}
+                        <span
+                          className={cn(
+                            'block min-w-0',
+                            view === 'grid' ? 'px-3 py-2.5 space-y-1' : 'flex-1'
+                          )}
+                        >
+                          <span
+                            title={file.name}
+                            className="block truncate text-xs font-semibold text-high"
+                          >
+                            {file.name}
+                          </span>
+                          <span className="flex items-center justify-between gap-2 text-[11px] text-low tabular-nums">
+                            <span className="truncate">
+                              {relTime.label && (
+                                <span
+                                  className={cn(
+                                    relTime.isRecent &&
+                                      'font-medium text-emerald-400'
+                                  )}
+                                >
+                                  {relTime.isRecent
+                                    ? `● ${relTime.label}`
+                                    : relTime.label}
+                                </span>
+                              )}
+                              {relTime.label ? ' · ' : ''}
+                              {size(file.size)}
+                            </span>
+                            {file.execution_id && (
+                              <span className="shrink-0 font-mono text-[10px] text-low/80">
+                                #{file.execution_id.slice(0, 6)}
+                              </span>
+                            )}
+                          </span>
+                        </span>
+                      </button>
+                      <div
+                        className={cn(
+                          'flex shrink-0 items-center gap-1',
+                          view === 'grid' && 'absolute right-2 top-2 z-10'
+                        )}
+                      >
+                        <a
+                          href={url}
+                          download={file.name}
+                          aria-label={`Download ${file.name}`}
+                          title={`Tải ${file.name}`}
+                          onClick={(e) => e.stopPropagation()}
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-border bg-panel/90 text-normal backdrop-blur-sm transition-colors hover:bg-secondary hover:text-high"
+                        >
+                          <DownloadSimpleIcon
+                            className="size-3.5"
+                            aria-hidden
+                          />
+                        </a>
+                        <button
+                          type="button"
+                          aria-label={`Delete ${file.name}`}
+                          title={`Xoá ${file.name}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void remove(file);
+                          }}
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-border bg-panel/90 text-error backdrop-blur-sm transition-colors hover:border-error/40 hover:bg-error/15"
+                        >
+                          <TrashIcon className="size-3.5" aria-hidden />
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -984,7 +999,10 @@ export function ArtifactLightbox({
                 >
                   {copied ? (
                     <>
-                      <CheckIcon className="size-3.5 text-emerald-400" weight="bold" />
+                      <CheckIcon
+                        className="size-3.5 text-emerald-400"
+                        weight="bold"
+                      />
                       <span className="text-emerald-400">Đã copy</span>
                     </>
                   ) : (
@@ -1167,7 +1185,9 @@ export function ArtifactLightbox({
               className="flex w-full max-w-lg flex-col items-center gap-3 rounded-xl border border-white/10 bg-zinc-900 p-6 shadow-2xl"
               onClick={(e) => e.stopPropagation()}
             >
-              <p className="text-sm font-medium text-zinc-100">{current.name}</p>
+              <p className="text-sm font-medium text-zinc-100">
+                {current.name}
+              </p>
               <audio
                 controls
                 preload="metadata"
@@ -1213,8 +1233,9 @@ export function ArtifactLightbox({
                   className="min-h-0 w-full flex-1 rounded-lg bg-white"
                 />
               )}
-              {kind === 'text' && displayedText !== null && (
-                isJsonLike && !prettyJson ? (
+              {kind === 'text' &&
+                displayedText !== null &&
+                (isJsonLike && !prettyJson ? (
                   <pre className="min-h-0 flex-1 overflow-auto rounded-lg border border-white/10 bg-zinc-900 p-5 font-mono text-xs leading-relaxed text-zinc-100 whitespace-pre-wrap select-text">
                     {displayedText}
                   </pre>
@@ -1224,7 +1245,10 @@ export function ArtifactLightbox({
                       file={{
                         name:
                           isJsonLike && prettyJson
-                            ? current.name.replace(/\.(jsonl|ndjson)$/i, '.jsonc')
+                            ? current.name.replace(
+                                /\.(jsonl|ndjson)$/i,
+                                '.jsonc'
+                              )
                             : current.name,
                         contents: displayedText,
                       }}
@@ -1239,8 +1263,7 @@ export function ArtifactLightbox({
                       }}
                     />
                   </div>
-                )
-              )}
+                ))}
             </div>
           )}
           {(kind === 'markdown' || kind === 'html' || kind === 'text') &&

@@ -60,7 +60,10 @@ function loadDockX(projectId: string): number {
 
 function saveDockX(projectId: string, x: number) {
   try {
-    localStorage.setItem(`${STORAGE_PREFIX}${projectId}.x`, String(Math.round(x)));
+    localStorage.setItem(
+      `${STORAGE_PREFIX}${projectId}.x`,
+      String(Math.round(x))
+    );
   } catch {
     // not persisted; fine
   }
@@ -259,7 +262,11 @@ export function ProjectCaptainColumn({
   const needsAttentionCount = inReviewCount + (captainBlocked ? 1 : 0);
 
   const onDockDragStart = (event: PointerEvent<HTMLElement>) => {
-    if ((event.target as HTMLElement).closest('button, a, input, select, textarea')) {
+    if (
+      (event.target as HTMLElement).closest(
+        'button, a, input, select, textarea'
+      )
+    ) {
       return;
     }
     event.stopPropagation();
@@ -492,8 +499,12 @@ export function ProjectCaptainColumn({
               ? 'border-brand/50 bg-brand/15 text-brand hover:bg-brand/25'
               : 'border-border text-low hover:bg-primary hover:text-high'
           )}
-          aria-label={isPinned ? 'Bỏ ghim (chuyển về dạng nổi)' : 'Ghim thành cột cố định'}
-          title={isPinned ? 'Bỏ ghim (chuyển về dạng nổi)' : 'Ghim thành cột cố định'}
+          aria-label={
+            isPinned ? 'Bỏ ghim (chuyển về dạng nổi)' : 'Ghim thành cột cố định'
+          }
+          title={
+            isPinned ? 'Bỏ ghim (chuyển về dạng nổi)' : 'Ghim thành cột cố định'
+          }
         >
           <PushPinIcon
             className="size-icon-sm"

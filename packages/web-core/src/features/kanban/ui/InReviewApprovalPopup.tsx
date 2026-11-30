@@ -509,7 +509,10 @@ export function InReviewApprovalPopup({
           {hasConflicts && (
             <div className="space-y-2 rounded border border-amber-500/35 bg-amber-500/10 p-2.5 text-xs text-amber-200">
               <div className="flex items-start gap-1.5">
-                <WarningIcon className="mt-0.5 size-3.5 shrink-0" weight="bold" />
+                <WarningIcon
+                  className="mt-0.5 size-3.5 shrink-0"
+                  weight="bold"
+                />
                 <div className="min-w-0 space-y-1">
                   <p className="font-medium">
                     {t(
@@ -537,7 +540,10 @@ export function InReviewApprovalPopup({
                   className="inline-flex h-7 w-full items-center justify-center gap-1.5 rounded border border-amber-400/40 bg-amber-500/20 px-2.5 text-[11px] font-semibold text-amber-100 transition-colors hover:bg-amber-500/30 disabled:opacity-50"
                 >
                   {runningAction === 'abort' && (
-                    <SpinnerIcon className="size-3 animate-spin" weight="bold" />
+                    <SpinnerIcon
+                      className="size-3 animate-spin"
+                      weight="bold"
+                    />
                   )}
                   {t('review.abortRebase', 'Huỷ Rebase (Abort)')}
                 </button>

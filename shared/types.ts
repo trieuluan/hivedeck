@@ -635,7 +635,7 @@ export type AddWorkspaceRepoRequest = { repo_id: string, target_branch: string, 
 
 export type AddWorkspaceRepoResponse = { workspace: Workspace, repo: RepoWithTargetBranch, };
 
-export type MergeWorkspaceRequest = { repo_id: string, await_approval?: boolean, };
+export type MergeWorkspaceRequest = { repo_id: string, await_approval: boolean, };
 
 export type ShipWorkspaceRequest = { 
 /**
@@ -678,7 +678,7 @@ export type CommitWorkspaceResponse = {
  */
 committed: boolean, };
 
-export type PushWorkspaceRequest = { repo_id: string, await_approval?: boolean, };
+export type PushWorkspaceRequest = { repo_id: string, await_approval: boolean, };
 
 export type RenameBranchRequest = { new_branch_name: string, };
 
@@ -802,6 +802,10 @@ loop_interval_secs: number | null,
  * The captain workspace, if one exists (running or not).
  */
 workspace_id: string | null, };
+
+export type CaptainExecutorStatus = "installed" | "not_installed" | "unsupported";
+
+export type CaptainExecutorInfo = { executor: BaseCodingAgent, installed: boolean, logged_in: boolean, availability: AvailabilityInfo, status: CaptainExecutorStatus, supports_captain: boolean, runs_in_background: boolean, wakes_on_board_change: boolean, mcp_injection: InjectionSupport, skills_injection: InjectionSupport, unavailable_reason?: string, };
 
 export type GenerateSpecRequest = { 
 /**
@@ -1282,6 +1286,8 @@ export type ExecutorProfile = { recently_used_models?: ExecutorRecentModels | nu
 export type ExecutorConfigs = { executors: { [key in BaseCodingAgent]?: ExecutorProfile }, };
 
 export enum BaseAgentCapability { SESSION_FORK = "SESSION_FORK", SETUP_HELPER = "SETUP_HELPER", CONTEXT_USAGE = "CONTEXT_USAGE" }
+
+export type CaptainCapabilities = { supports_captain: boolean, runs_in_background: boolean, wakes_on_board_change: boolean, mcp_injection: InjectionSupport, skills_injection: InjectionSupport, unavailable_reason?: string, };
 
 export type ClaudeEffort = "low" | "medium" | "high" | "xhigh" | "max";
 

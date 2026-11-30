@@ -485,10 +485,9 @@ impl McpServer {
             max_bytes,
         }): Parameters<McpReadArtifactRequest>,
     ) -> Result<CallToolResult, ErrorData> {
-        let mut parsed = reqwest::Url::parse(&self.url(&format!(
-            "/api/issues/{issue_id}/artifacts/file"
-        )))
-        .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+        let mut parsed =
+            reqwest::Url::parse(&self.url(&format!("/api/issues/{issue_id}/artifacts/file")))
+                .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
         parsed.query_pairs_mut().append_pair("path", &path);
 
         let response = match self.client.get(parsed).send().await {

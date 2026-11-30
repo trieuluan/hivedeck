@@ -169,108 +169,111 @@ export function OrchestratorPromptEditor({
   return (
     <div className="h-full w-full overflow-y-auto">
       <section className="mx-auto flex max-w-3xl flex-col gap-base p-double">
-      <header className="flex flex-col gap-1">
-        <h1 className="text-xl font-semibold text-high">
-          {t('orchestratorPromptEditor.title', 'Orchestrator prompt')}
-        </h1>
+        <header className="flex flex-col gap-1">
+          <h1 className="text-xl font-semibold text-high">
+            {t('orchestratorPromptEditor.title', 'Orchestrator prompt')}
+          </h1>
+          <p className="text-sm text-low">
+            {t(
+              'orchestratorPromptEditor.subtitle',
+              'Read by the orchestrator at the start of every tick. Edits apply live — no restart.'
+            )}
+          </p>
+        </header>
         <p className="text-sm text-low">
-          {t(
-            'orchestratorPromptEditor.subtitle',
-            'Read by the orchestrator at the start of every tick. Edits apply live — no restart.'
-          )}
+          {t('orchestratorPromptEditor.globalInheritance')}
         </p>
-      </header>
-      <p className="text-sm text-low">
-        {t('orchestratorPromptEditor.globalInheritance')}
-      </p>
 
-      {showInherited && (
-        <div
-          className="rounded-md border border-brand/40 bg-brand/10 px-base py-2 text-sm text-high"
-          data-testid="orchestrator-prompt-inherited-from"
-        >
-          {resolved?.source_project_id
-            ? t('orchestratorPromptEditor.inheritedFrom')
-            : t('orchestratorPromptEditor.inheritedGlobal')}
-        </div>
-      )}
-      {showDefault && (
-        <div
-          className="rounded-md border border-tertiary bg-secondary px-base py-2 text-sm text-low"
-          data-testid="orchestrator-prompt-using-default"
-        >
-          {t('orchestratorPromptEditor.usingDefault', 'Using default behavior')}
-        </div>
-      )}
-
-      <textarea
-        aria-label={t('orchestratorPromptEditor.title')}
-        value={draft}
-        onChange={(e) => {
-          setDraft(e.target.value);
-          if (saveState === 'saved') setSaveState('idle');
-        }}
-        disabled={isLoading}
-        rows={18}
-        data-testid="orchestrator-prompt-textarea"
-        className="font-ibm-plex-mono w-full resize-y rounded border bg-secondary px-base py-2 text-base text-normal placeholder:text-low focus:outline-none focus:ring-1 focus:ring-brand"
-        placeholder={t(
-          'orchestratorPromptEditor.placeholder',
-          'Be terse. Use sparse commits. Always run the test suite before committing.'
+        {showInherited && (
+          <div
+            className="rounded-md border border-brand/40 bg-brand/10 px-base py-2 text-sm text-high"
+            data-testid="orchestrator-prompt-inherited-from"
+          >
+            {resolved?.source_project_id
+              ? t('orchestratorPromptEditor.inheritedFrom')
+              : t('orchestratorPromptEditor.inheritedGlobal')}
+          </div>
         )}
-      />
+        {showDefault && (
+          <div
+            className="rounded-md border border-tertiary bg-secondary px-base py-2 text-sm text-low"
+            data-testid="orchestrator-prompt-using-default"
+          >
+            {t(
+              'orchestratorPromptEditor.usingDefault',
+              'Using default behavior'
+            )}
+          </div>
+        )}
 
-      <div className="flex items-center gap-2">
-        <button
-          type="button"
-          onClick={save}
-          disabled={!isDirty || saveState === 'saving'}
-          data-testid="orchestrator-prompt-save"
-          className="rounded bg-brand px-base py-1.5 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          {saveState === 'saving'
-            ? t('orchestratorPromptEditor.saving', 'Saving…')
-            : t('orchestratorPromptEditor.save', 'Save')}
-        </button>
-        <button
-          type="button"
-          onClick={clear}
-          disabled={saveState === 'saving' || rawIsEmpty}
-          data-testid="orchestrator-prompt-clear"
-          className="rounded border bg-secondary px-base py-1.5 text-sm text-low transition-colors hover:text-normal disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          {t('orchestratorPromptEditor.clear', 'Clear')}
-        </button>
-        <div
-          className="ml-auto text-2xs text-low"
-          data-testid="orchestrator-prompt-status"
-        >
-          {saveState === 'saved' && (
-            <span className="text-success">
-              {t('orchestratorPromptEditor.saved', 'Saved')}
-            </span>
+        <textarea
+          aria-label={t('orchestratorPromptEditor.title')}
+          value={draft}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            if (saveState === 'saved') setSaveState('idle');
+          }}
+          disabled={isLoading}
+          rows={18}
+          data-testid="orchestrator-prompt-textarea"
+          className="font-ibm-plex-mono w-full resize-y rounded border bg-secondary px-base py-2 text-base text-normal placeholder:text-low focus:outline-none focus:ring-1 focus:ring-brand"
+          placeholder={t(
+            'orchestratorPromptEditor.placeholder',
+            'Be terse. Use sparse commits. Always run the test suite before committing.'
           )}
-          {saveState === 'error' && (
-            <span className="text-error">{errorMessage ?? 'Error'}</span>
-          )}
+        />
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={save}
+            disabled={!isDirty || saveState === 'saving'}
+            data-testid="orchestrator-prompt-save"
+            className="rounded bg-brand px-base py-1.5 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {saveState === 'saving'
+              ? t('orchestratorPromptEditor.saving', 'Saving…')
+              : t('orchestratorPromptEditor.save', 'Save')}
+          </button>
+          <button
+            type="button"
+            onClick={clear}
+            disabled={saveState === 'saving' || rawIsEmpty}
+            data-testid="orchestrator-prompt-clear"
+            className="rounded border bg-secondary px-base py-1.5 text-sm text-low transition-colors hover:text-normal disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {t('orchestratorPromptEditor.clear', 'Clear')}
+          </button>
+          <div
+            className="ml-auto text-2xs text-low"
+            data-testid="orchestrator-prompt-status"
+          >
+            {saveState === 'saved' && (
+              <span className="text-success">
+                {t('orchestratorPromptEditor.saved', 'Saved')}
+              </span>
+            )}
+            {saveState === 'error' && (
+              <span className="text-error">{errorMessage ?? 'Error'}</span>
+            )}
+          </div>
         </div>
-      </div>
-      {errorMessage && saveState !== 'error' && (
-        <p role="alert" className="text-sm text-error">
-          {errorMessage}
-        </p>
-      )}
-      {resolved && (
-        <details>
-          <summary className="cursor-pointer text-sm text-high">
-            {t('orchestratorPromptEditor.preview')}
-          </summary>
-          <pre className="mt-2 whitespace-pre-wrap break-words rounded border bg-secondary p-base text-sm text-normal">
-            {resolved.orchestrator_prompt ||
-              t('orchestratorPromptEditor.usingDefault')}
-          </pre>
-        </details>
-      )}
+        {errorMessage && saveState !== 'error' && (
+          <p role="alert" className="text-sm text-error">
+            {errorMessage}
+          </p>
+        )}
+        {resolved && (
+          <details>
+            <summary className="cursor-pointer text-sm text-high">
+              {t('orchestratorPromptEditor.preview')}
+            </summary>
+            <pre className="mt-2 whitespace-pre-wrap break-words rounded border bg-secondary p-base text-sm text-normal">
+              {resolved.orchestrator_prompt ||
+                t('orchestratorPromptEditor.usingDefault')}
+            </pre>
+          </details>
+        )}
       </section>
     </div>
   );

@@ -250,8 +250,7 @@ export function RoutingView({
                 !entry.directOnly &&
                 settings.route_agents &&
                 !isAgentBypassed(entry.agent, settings.bypassed_agents);
-              const toggleDisabled =
-                entry.directOnly || !settings.route_agents;
+              const toggleDisabled = entry.directOnly || !settings.route_agents;
 
               return (
                 <li

@@ -61,6 +61,10 @@ pub fn router(deployment: &DeploymentImpl) -> Router<DeploymentImpl> {
         .route("/orchestrator", post(create::spawn_orchestrator))
         .route("/orchestrator/close", post(create::close_orchestrator))
         .route("/orchestrator/status", get(create::orchestrator_status))
+        .route(
+            "/orchestrator/executors",
+            get(create::list_captain_executors),
+        )
         .route("/from-pr", post(pr::create_workspace_from_pr))
         .route("/streams/ws", get(streams::stream_workspaces_ws))
         .route("/live-telemetry", get(core::get_live_workspace_telemetry))

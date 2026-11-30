@@ -211,12 +211,10 @@ impl StandardCodingAgentExecutor for Antigravity {
         _workdir: Option<&Path>,
         _repo_path: Option<&Path>,
     ) -> Result<futures::stream::BoxStream<'static, json_patch::Patch>, ExecutorError> {
-        let models = tokio::time::timeout(
-            std::time::Duration::from_secs(10),
-            discover_agy_models(),
-        )
-        .await
-        .unwrap_or_default();
+        let models =
+            tokio::time::timeout(std::time::Duration::from_secs(10), discover_agy_models())
+                .await
+                .unwrap_or_default();
 
         let options = ExecutorDiscoveredOptions {
             model_selector: ModelSelectorConfig {
@@ -236,11 +234,10 @@ impl StandardCodingAgentExecutor for Antigravity {
 
 fn resolve_agy_binary() -> std::path::PathBuf {
     if let Some(home) = dirs::home_dir() {
-        let local_bin = home.join(".local").join("bin").join(if cfg!(windows) {
-            "agy.exe"
-        } else {
-            "agy"
-        });
+        let local_bin =
+            home.join(".local")
+                .join("bin")
+                .join(if cfg!(windows) { "agy.exe" } else { "agy" });
         if local_bin.is_file() {
             return local_bin;
         }
@@ -483,12 +480,9 @@ impl AgyLogState {
                             self.emit_token_usage(msg_store, index_provider);
                         }
                     }
-                    "tool" => self.handle_tool_step(
-                        step_update,
-                        msg_store,
-                        index_provider,
-                        worktree_path,
-                    ),
+                    "tool" => {
+                        self.handle_tool_step(step_update, msg_store, index_provider, worktree_path)
+                    }
                     _ => {}
                 }
             }
@@ -527,7 +521,9 @@ impl AgyLogState {
                         .error
                         .or(result.response)
                         .filter(|s| !s.trim().is_empty())
-                        .unwrap_or_else(|| format!("Antigravity finished with status {}", result.status));
+                        .unwrap_or_else(|| {
+                            format!("Antigravity finished with status {}", result.status)
+                        });
                     add_normalized_entry(
                         msg_store,
                         index_provider,
@@ -602,7 +598,10 @@ impl AgyLogState {
             .or_else(|| info.as_ref().and_then(|i| i.name.clone()))
             .unwrap_or_else(|| "tool".to_string());
         let params = info.as_ref().and_then(|i| i.parameters.clone());
-        let output_str = info.as_ref().and_then(|i| i.output.as_ref()).map(value_to_string);
+        let output_str = info
+            .as_ref()
+            .and_then(|i| i.output.as_ref())
+            .map(value_to_string);
 
         let status = match step.state.as_str() {
             "DONE" => ToolStatus::Success,
@@ -610,7 +609,8 @@ impl AgyLogState {
             _ => ToolStatus::Created,
         };
 
-        let (action_type, content) = build_agy_tool_action(&raw_name, params, output_str, worktree_path);
+        let (action_type, content) =
+            build_agy_tool_action(&raw_name, params, output_str, worktree_path);
         let entry = NormalizedEntry {
             timestamp: None,
             entry_type: NormalizedEntryType::ToolUse {
@@ -686,8 +686,7 @@ fn build_agy_tool_action(
             )
         }
         "run_command" => {
-            let command =
-                extract_str_param(p_ref, &["CommandLine", "command"]).unwrap_or_default();
+            let command = extract_str_param(p_ref, &["CommandLine", "command"]).unwrap_or_default();
             let content = format!("`{command}`");
             let result = output.map(|out| CommandRunResult {
                 exit_status: Some(CommandExitStatus::Success { success: true }),
@@ -703,9 +702,8 @@ fn build_agy_tool_action(
             )
         }
         "grep_search" | "find_by_name" | "search_web" => {
-            let query =
-                extract_str_param(p_ref, &["Query", "query", "Pattern", "pattern"])
-                    .unwrap_or_default();
+            let query = extract_str_param(p_ref, &["Query", "query", "Pattern", "pattern"])
+                .unwrap_or_default();
             let content = format!("`{query}`");
             (ActionType::Search { query }, content)
         }

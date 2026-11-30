@@ -3873,7 +3873,10 @@ fn build_captain_on_demand_section() -> String {
         section.push_str("\n\n## Available On-Demand Skills for Crew\nPass `skills: [\"name\"]` to `start_workspace` when a card needs any of these optional standalone skills:\n");
         for item in on_demand_skills {
             if item.summary.is_empty() {
-                section.push_str(&format!("- `{}` (from `{}`)\n", item.name, item.plugin_name));
+                section.push_str(&format!(
+                    "- `{}` (from `{}`)\n",
+                    item.name, item.plugin_name
+                ));
             } else {
                 section.push_str(&format!(
                     "- `{}` (from `{}`): {}\n",

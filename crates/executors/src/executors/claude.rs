@@ -4203,16 +4203,17 @@ mod captain_args_tests {
         let mut env = ExecutionEnv::new(RepoContext::default(), false, String::new());
         env.insert(CAPTAIN_AGENTS_ENV, "{\"a\":1}");
         env.insert(CAPTAIN_MCP_CONFIG_ENV, "{\"m\":1}");
-        env.mcp_servers.push(crate::mcp_registry::InjectedMcpServer {
-            name: "codemap".to_string(),
-            transport: "stdio".to_string(),
-            command: Some("npx".to_string()),
-            args: vec![],
-            url: None,
-            headers: Default::default(),
-            env: Default::default(),
-            instructions: None,
-        });
+        env.mcp_servers
+            .push(crate::mcp_registry::InjectedMcpServer {
+                name: "codemap".to_string(),
+                transport: "stdio".to_string(),
+                command: Some("npx".to_string()),
+                args: vec![],
+                url: None,
+                headers: Default::default(),
+                env: Default::default(),
+                instructions: None,
+            });
         assert_eq!(
             captain_args(&env),
             vec![

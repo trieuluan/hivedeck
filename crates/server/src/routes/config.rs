@@ -518,7 +518,11 @@ fn find_cli_binary(name: &str) -> Option<String> {
     }
 
     let candidates: Vec<String> = if cfg!(windows) {
-        vec![format!("{name}.exe"), format!("{name}.cmd"), name.to_string()]
+        vec![
+            format!("{name}.exe"),
+            format!("{name}.cmd"),
+            name.to_string(),
+        ]
     } else {
         vec![name.to_string()]
     };
@@ -534,11 +538,34 @@ fn find_cli_binary(name: &str) -> Option<String> {
     None
 }
 
+pub(crate) fn is_npx_available() -> bool {
+    find_cli_binary("npx").is_some()
+}
+
+fn cli_spec_installed(spec: &CliSpec, npx_available: bool) -> (bool, Option<String>) {
+    match spec.install_mode {
+        CliInstallMode::Npx => (npx_available, None),
+        CliInstallMode::Binary => {
+            let path = find_cli_binary(spec.binary_name);
+            (path.is_some(), path)
+        }
+    }
+}
+
+pub(crate) fn is_cli_installed(agent: BaseCodingAgent, npx_available: bool) -> bool {
+    let canonical = canonical_cli_agent(agent);
+    CLI_SPECS
+        .iter()
+        .find(|spec| spec.agent == canonical)
+        .map(|spec| cli_spec_installed(spec, npx_available).0)
+        .unwrap_or(false)
+}
+
 async fn get_cli_statuses(
     State(_deployment): State<DeploymentImpl>,
 ) -> ResponseJson<ApiResponse<Vec<CliStatusInfo>>> {
     let profiles = ExecutorConfigs::get_cached();
-    let npx_available = find_cli_binary("npx").is_some();
+    let npx_available = is_npx_available();
 
     let statuses = CLI_SPECS
         .iter()
@@ -549,13 +576,7 @@ async fn get_cli_statuses(
                 .map(|a| a.get_availability_info())
                 .unwrap_or(AvailabilityInfo::NotFound);
 
-            let (installed, binary_path) = match spec.install_mode {
-                CliInstallMode::Npx => (npx_available, None),
-                CliInstallMode::Binary => {
-                    let path = find_cli_binary(spec.binary_name);
-                    (path.is_some(), path)
-                }
-            };
+            let (installed, binary_path) = cli_spec_installed(spec, npx_available);
 
             let logged_in = matches!(availability, AvailabilityInfo::LoginDetected { .. });
             let install_supported = if cfg!(windows) {
@@ -614,7 +635,10 @@ async fn install_cli(
         let Some(cmd) = spec.install_unix else {
             return ResponseJson(ApiResponse::success(CliActionResult {
                 ok: false,
-                message: format!("{} is managed via npx and does not need installation.", spec.binary_name),
+                message: format!(
+                    "{} is managed via npx and does not need installation.",
+                    spec.binary_name
+                ),
             }));
         };
         tokio::process::Command::new("bash")
@@ -706,7 +730,9 @@ async fn login_cli(
         })),
         Err(err) => ResponseJson(ApiResponse::success(CliActionResult {
             ok: false,
-            message: format!("Could not open Terminal automatically ({err}). Run manually: {full_cmd}"),
+            message: format!(
+                "Could not open Terminal automatically ({err}). Run manually: {full_cmd}"
+            ),
         })),
     }
 }

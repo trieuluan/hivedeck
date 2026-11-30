@@ -270,10 +270,7 @@ async fn ensure_revision_approval(
         );
         let outcome = deployment
             .approvals()
-            .create_and_wait_with_details(
-                request,
-                ApprovalDetails::plan(None, Some(summary)),
-            )
+            .create_and_wait_with_details(request, ApprovalDetails::plan(None, Some(summary)))
             .await
             .map_err(|e| ApiError::BadRequest(format!("approval request failed: {e}")))?;
 
@@ -297,9 +294,7 @@ async fn ensure_revision_approval(
                 ));
             }
             ApprovalOutcome::TimedOut => {
-                return Err(ApiError::BadRequest(format!(
-                    "{action} approval timed out"
-                )));
+                return Err(ApiError::BadRequest(format!("{action} approval timed out")));
             }
             ApprovalOutcome::Answered { .. } => {
                 return Err(ApiError::BadRequest("unexpected approval outcome".into()));

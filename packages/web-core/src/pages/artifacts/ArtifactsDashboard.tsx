@@ -173,12 +173,12 @@ function IssueArtifactCard({
   view: 'grid' | 'list';
   busy: string | null;
   onRemove: (issueId: string, label: string) => void;
-  onPruneOld: (issueId: string, label: string, oldFiles: ArtifactFile[]) => void;
-  onOpenFile: (
+  onPruneOld: (
     issueId: string,
-    file: Artifact,
-    trigger: HTMLElement
+    label: string,
+    oldFiles: ArtifactFile[]
   ) => void;
+  onOpenFile: (issueId: string, file: Artifact, trigger: HTMLElement) => void;
 }) {
   const executions = Array.from(executionGroups(files));
   const [selectedExec, setSelectedExec] = useState<string>(
@@ -373,7 +373,9 @@ function IssueArtifactCard({
                 </span>
                 <span
                   className={
-                    view === 'list' ? 'block min-w-0' : 'block min-w-0 px-2.5 pt-2'
+                    view === 'list'
+                      ? 'block min-w-0'
+                      : 'block min-w-0 px-2.5 pt-2'
                   }
                 >
                   <span

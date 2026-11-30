@@ -61,7 +61,9 @@ const ArtifactPreviewDialogImpl = create<ArtifactPreviewDialogProps>(
 
     useEffect(() => {
       if (modal.visible) {
-        setSelected(files.find((f) => f.path === path) ?? fallbackArtifact(path));
+        setSelected(
+          files.find((f) => f.path === path) ?? fallbackArtifact(path)
+        );
       }
     }, [modal.visible, files, path]);
 

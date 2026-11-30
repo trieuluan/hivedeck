@@ -576,7 +576,10 @@ export function ExecutorConfigForm({
         <div className="rounded-sm border border-emerald-500/35 bg-emerald-500/10 px-3 py-2.5 text-xs text-normal">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 font-medium text-emerald-400">
-              <span className="size-1.5 rounded-full bg-emerald-400" aria-hidden />
+              <span
+                className="size-1.5 rounded-full bg-emerald-400"
+                aria-hidden
+              />
               HiveRouter đang bật cho agent này
             </div>
             <button

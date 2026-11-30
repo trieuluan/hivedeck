@@ -296,7 +296,10 @@ fn secure_artifact_response(mut response: Response, target: Option<&Path>) -> Re
 
     let needs_text_override = is_inline_text_extension(ext)
         && matches!(
-            current_ct.as_deref().map(str::to_ascii_lowercase).as_deref(),
+            current_ct
+                .as_deref()
+                .map(str::to_ascii_lowercase)
+                .as_deref(),
             None | Some("application/octet-stream") | Some("video/mp2t")
         );
 
@@ -503,8 +506,7 @@ mod tests {
         let items = json["data"].as_array().unwrap();
         assert_eq!(items.len(), 2);
         assert!(
-            items[0]["created_at"].as_str().unwrap()
-                >= items[1]["created_at"].as_str().unwrap()
+            items[0]["created_at"].as_str().unwrap() >= items[1]["created_at"].as_str().unwrap()
         );
         let movie = items.iter().find(|item| item["path"] == relative).unwrap();
         assert_eq!(movie["name"], "movie.mp4");

@@ -2059,7 +2059,12 @@ fn stage_single_skill(
 
             if src_root.join("SKILL.md").is_file() {
                 copy_dir_filtered(&src_root, &skill_dir)?;
-            } else if src_root.join("skills").join(&name).join("SKILL.md").is_file() {
+            } else if src_root
+                .join("skills")
+                .join(&name)
+                .join("SKILL.md")
+                .is_file()
+            {
                 copy_dir_filtered(&src_root.join("skills").join(&name), &skill_dir)?;
             } else {
                 let mut found: Option<PathBuf> = None;
@@ -2884,9 +2889,10 @@ pub fn select_skills_for_run_with_on_demand(
         if !plugin.enabled {
             continue;
         }
-        let plugin_mcp_selected = plugin.mcp.iter().any(|m| {
-            m.enabled && selected_on_demand_mcps.iter().any(|sel| sel == &m.name)
-        });
+        let plugin_mcp_selected = plugin
+            .mcp
+            .iter()
+            .any(|m| m.enabled && selected_on_demand_mcps.iter().any(|sel| sel == &m.name));
         let root = plugin_asset_dir(asset_dir, &plugin.name);
         for skill in &plugin.skills {
             if !skill.enabled

@@ -941,14 +941,16 @@ export function PluginDetail({
                   {
                     id: 'always',
                     label: 'Always',
-                    active: skill.enabled && skill.injection_mode !== 'on_demand',
+                    active:
+                      skill.enabled && skill.injection_mode !== 'on_demand',
                     activeClass: 'bg-brand text-black font-medium',
                     patch: { enabled: true, injection_mode: 'always' as const },
                   },
                   {
                     id: 'on_demand',
                     label: 'On-demand',
-                    active: skill.enabled && skill.injection_mode === 'on_demand',
+                    active:
+                      skill.enabled && skill.injection_mode === 'on_demand',
                     activeClass: 'bg-sky-500/20 text-sky-300 font-medium',
                     patch: {
                       enabled: true,
@@ -971,7 +973,11 @@ export function PluginDetail({
                   onClick={() =>
                     void run(
                       () =>
-                        pluginsApi.updateSkill(plugin.name, skill.name, opt.patch),
+                        pluginsApi.updateSkill(
+                          plugin.name,
+                          skill.name,
+                          opt.patch
+                        ),
                       t('settings.plugins.notice.saved')
                     )
                   }
@@ -1109,7 +1115,9 @@ export function PluginDetail({
                     id: 'always' as const,
                     label: 'Always',
                     active:
-                      plugin.mcp.every((m) => m.injection_mode !== 'on_demand') &&
+                      plugin.mcp.every(
+                        (m) => m.injection_mode !== 'on_demand'
+                      ) &&
                       plugin.skills.every(
                         (s) => s.injection_mode !== 'on_demand'
                       ),
@@ -1119,7 +1127,9 @@ export function PluginDetail({
                     id: 'on_demand' as const,
                     label: 'On-demand',
                     active:
-                      plugin.mcp.every((m) => m.injection_mode === 'on_demand') &&
+                      plugin.mcp.every(
+                        (m) => m.injection_mode === 'on_demand'
+                      ) &&
                       plugin.skills.every(
                         (s) => s.injection_mode === 'on_demand'
                       ),
@@ -1271,132 +1281,136 @@ export function PluginDetail({
       >
         <DialogHeader className="border-b border-border bg-secondary/30 px-5 py-3.5">
           <div className="flex flex-wrap items-center justify-between gap-3 pr-8">
-              <div className="flex min-w-0 items-center gap-2.5">
-                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded border border-border bg-panel text-brand">
-                  <CodeIcon className="h-4 w-4" weight="bold" aria-hidden />
-                </span>
-                <div className="min-w-0">
-                  <DialogTitle className="truncate text-sm font-semibold text-high">
-                    {viewingSkill?.name}
-                  </DialogTitle>
-                  <DialogDescription className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-low">
-                    <span>Plugin: {plugin.name}</span>
-                    {viewingSkill && (
-                      <span
-                        className={cn(
-                          'rounded-full border px-2 py-0.5 text-[10px] font-medium',
-                          !viewingSkill.enabled
-                            ? 'border-border bg-secondary text-low'
-                            : viewingSkill.injection_mode === 'on_demand'
-                              ? 'border-sky-500/40 bg-sky-500/15 text-sky-300'
-                              : 'border-brand/40 bg-brand/15 text-brand'
-                        )}
-                      >
-                        {!viewingSkill.enabled
-                          ? 'Off'
-                          : viewingSkill.injection_mode === 'on_demand'
-                            ? 'On-demand'
-                            : 'Always'}
-                      </span>
-                    )}
-                  </DialogDescription>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <div className="inline-flex rounded-md border border-border bg-panel/80 p-0.5 text-xs">
-                  {(
-                    [
-                      { id: 'preview', label: 'Preview' },
-                      { id: 'raw', label: 'Raw MD' },
-                    ] as const
-                  ).map((mode) => (
-                    <button
-                      key={mode.id}
-                      type="button"
-                      onClick={() => setSkillViewMode(mode.id)}
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded border border-border bg-panel text-brand">
+                <CodeIcon className="h-4 w-4" weight="bold" aria-hidden />
+              </span>
+              <div className="min-w-0">
+                <DialogTitle className="truncate text-sm font-semibold text-high">
+                  {viewingSkill?.name}
+                </DialogTitle>
+                <DialogDescription className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-low">
+                  <span>Plugin: {plugin.name}</span>
+                  {viewingSkill && (
+                    <span
                       className={cn(
-                        'rounded px-2.5 py-1 transition-colors',
-                        skillViewMode === mode.id
-                          ? 'bg-secondary font-medium text-high'
-                          : 'text-low hover:text-normal'
+                        'rounded-full border px-2 py-0.5 text-[10px] font-medium',
+                        !viewingSkill.enabled
+                          ? 'border-border bg-secondary text-low'
+                          : viewingSkill.injection_mode === 'on_demand'
+                            ? 'border-sky-500/40 bg-sky-500/15 text-sky-300'
+                            : 'border-brand/40 bg-brand/15 text-brand'
                       )}
                     >
-                      {mode.label}
-                    </button>
-                  ))}
-                </div>
-                {skillContent && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void navigator.clipboard?.writeText(skillContent.content);
-                      setSkillCopied(true);
-                      setTimeout(() => setSkillCopied(false), 1800);
-                    }}
-                    className="inline-flex items-center gap-1 rounded-sm border border-border bg-panel px-2.5 py-1 text-xs font-medium text-normal transition-colors hover:bg-secondary hover:text-high"
-                  >
-                    {skillCopied ? (
-                      <CheckIcon
-                        className="h-3.5 w-3.5 text-success"
-                        weight="bold"
-                        aria-hidden
-                      />
-                    ) : (
-                      <CopyIcon className="h-3.5 w-3.5" aria-hidden />
-                    )}
-                    {skillCopied ? 'Đã copy' : 'Copy'}
-                  </button>
-                )}
+                      {!viewingSkill.enabled
+                        ? 'Off'
+                        : viewingSkill.injection_mode === 'on_demand'
+                          ? 'On-demand'
+                          : 'Always'}
+                    </span>
+                  )}
+                </DialogDescription>
               </div>
             </div>
-          </DialogHeader>
 
-          {skillContent && (
-            <div className="flex items-center justify-between gap-3 border-b border-border/70 bg-panel/60 px-5 py-1.5 font-mono text-[11px] text-low">
-              <span className="truncate">{skillContent.path}</span>
-              <span className="shrink-0">
-                ~{Math.max(1, Math.round(skillContent.content.length / 4)).toLocaleString()}{' '}
-                tokens · {skillContent.content.split('\n').length} lines
-              </span>
+            <div className="flex items-center gap-2">
+              <div className="inline-flex rounded-md border border-border bg-panel/80 p-0.5 text-xs">
+                {(
+                  [
+                    { id: 'preview', label: 'Preview' },
+                    { id: 'raw', label: 'Raw MD' },
+                  ] as const
+                ).map((mode) => (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    onClick={() => setSkillViewMode(mode.id)}
+                    className={cn(
+                      'rounded px-2.5 py-1 transition-colors',
+                      skillViewMode === mode.id
+                        ? 'bg-secondary font-medium text-high'
+                        : 'text-low hover:text-normal'
+                    )}
+                  >
+                    {mode.label}
+                  </button>
+                ))}
+              </div>
+              {skillContent && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(skillContent.content);
+                    setSkillCopied(true);
+                    setTimeout(() => setSkillCopied(false), 1800);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-sm border border-border bg-panel px-2.5 py-1 text-xs font-medium text-normal transition-colors hover:bg-secondary hover:text-high"
+                >
+                  {skillCopied ? (
+                    <CheckIcon
+                      className="h-3.5 w-3.5 text-success"
+                      weight="bold"
+                      aria-hidden
+                    />
+                  ) : (
+                    <CopyIcon className="h-3.5 w-3.5" aria-hidden />
+                  )}
+                  {skillCopied ? 'Đã copy' : 'Copy'}
+                </button>
+              )}
             </div>
-          )}
-
-          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-            {skillContentLoading && (
-              <p className="flex items-center gap-2 py-6 text-xs text-low">
-                <SpinnerIcon className="h-4 w-4 animate-spin" aria-hidden />
-                Đang tải nội dung SKILL.md...
-              </p>
-            )}
-            {skillContentError && (
-              <p className="rounded-sm border border-error/40 bg-error/10 px-3 py-2 text-xs text-error">
-                {skillContentError}
-              </p>
-            )}
-            {skillContent &&
-              !skillContentLoading &&
-              (skillViewMode === 'raw' ? (
-                <pre className="overflow-x-auto rounded-md border border-border bg-panel/80 p-3.5 font-mono text-xs leading-relaxed text-normal whitespace-pre-wrap">
-                  {skillContent.content}
-                </pre>
-              ) : (
-                <MarkdownPreview
-                  content={stripFrontmatter(skillContent.content)}
-                  theme={resolvedTheme}
-                />
-              ))}
           </div>
+        </DialogHeader>
 
-          <DialogFooter className="border-t border-border bg-secondary/20 px-5 py-2.5">
-            <button
-              type="button"
-              onClick={() => setViewingSkill(null)}
-              className={button}
-            >
-              Đóng
-            </button>
-          </DialogFooter>
+        {skillContent && (
+          <div className="flex items-center justify-between gap-3 border-b border-border/70 bg-panel/60 px-5 py-1.5 font-mono text-[11px] text-low">
+            <span className="truncate">{skillContent.path}</span>
+            <span className="shrink-0">
+              ~
+              {Math.max(
+                1,
+                Math.round(skillContent.content.length / 4)
+              ).toLocaleString()}{' '}
+              tokens · {skillContent.content.split('\n').length} lines
+            </span>
+          </div>
+        )}
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+          {skillContentLoading && (
+            <p className="flex items-center gap-2 py-6 text-xs text-low">
+              <SpinnerIcon className="h-4 w-4 animate-spin" aria-hidden />
+              Đang tải nội dung SKILL.md...
+            </p>
+          )}
+          {skillContentError && (
+            <p className="rounded-sm border border-error/40 bg-error/10 px-3 py-2 text-xs text-error">
+              {skillContentError}
+            </p>
+          )}
+          {skillContent &&
+            !skillContentLoading &&
+            (skillViewMode === 'raw' ? (
+              <pre className="overflow-x-auto rounded-md border border-border bg-panel/80 p-3.5 font-mono text-xs leading-relaxed text-normal whitespace-pre-wrap">
+                {skillContent.content}
+              </pre>
+            ) : (
+              <MarkdownPreview
+                content={stripFrontmatter(skillContent.content)}
+                theme={resolvedTheme}
+              />
+            ))}
+        </div>
+
+        <DialogFooter className="border-t border-border bg-secondary/20 px-5 py-2.5">
+          <button
+            type="button"
+            onClick={() => setViewingSkill(null)}
+            className={button}
+          >
+            Đóng
+          </button>
+        </DialogFooter>
       </Dialog>
     </div>
   );

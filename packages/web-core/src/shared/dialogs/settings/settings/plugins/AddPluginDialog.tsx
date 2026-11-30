@@ -221,36 +221,36 @@ export function AddPluginDialog({
         ? {}
         : {
             singleMcp: {
-            name: name.trim(),
-            transport: kind,
-            command: kind === 'stdio' ? source.trim() : null,
-            args: kind === 'stdio' ? parseCliArgs(args) : [],
-            url: kind === 'http' ? source.trim() : null,
-            headers:
-              kind === 'http'
-                ? Object.fromEntries(
-                    secretNames
-                      .split('\n')
-                      .map((key, index) => [key.trim(), `SECRET_${index}`])
-                      .filter(([key]) => key)
-                  )
-                : {},
-            env:
-              kind === 'stdio'
-                ? Object.fromEntries(
-                    secretNames
-                      .split('\n')
-                      .map((key, index) => [key.trim(), `SECRET_${index}`])
-                      .filter(([key]) => key)
-                  )
-                : {},
-            roles: ['crew'],
-            boards: [],
-            oauth,
-            enabled: true,
-            injection_mode: 'always' as const,
-          },
-        }),
+              name: name.trim(),
+              transport: kind,
+              command: kind === 'stdio' ? source.trim() : null,
+              args: kind === 'stdio' ? parseCliArgs(args) : [],
+              url: kind === 'http' ? source.trim() : null,
+              headers:
+                kind === 'http'
+                  ? Object.fromEntries(
+                      secretNames
+                        .split('\n')
+                        .map((key, index) => [key.trim(), `SECRET_${index}`])
+                        .filter(([key]) => key)
+                    )
+                  : {},
+              env:
+                kind === 'stdio'
+                  ? Object.fromEntries(
+                      secretNames
+                        .split('\n')
+                        .map((key, index) => [key.trim(), `SECRET_${index}`])
+                        .filter(([key]) => key)
+                    )
+                  : {},
+              roles: ['crew'],
+              boards: [],
+              oauth,
+              enabled: true,
+              injection_mode: 'always' as const,
+            },
+          }),
   });
   const needsPin =
     kind === 'repo' && isRemote(source.trim()) && !tag.trim() && !commit.trim();
@@ -551,7 +551,9 @@ export function AddPluginDialog({
                   value={skillContent}
                   rows={6}
                   monospace
-                  placeholder={'---\nname: my-skill\ndescription: ...\n---\n\nHướng dẫn skill...'}
+                  placeholder={
+                    '---\nname: my-skill\ndescription: ...\n---\n\nHướng dẫn skill...'
+                  }
                   onChange={(value) => {
                     setSkillContent(value);
                     dirty();
