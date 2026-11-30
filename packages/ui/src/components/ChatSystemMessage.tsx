@@ -58,6 +58,29 @@ export function ChatSystemMessage({
     );
   }
 
+  const isBackgroundWait =
+    /^waiting for \d+ background task/i.test(content.trim()) ||
+    /^đang chờ \d+ tác vụ nền/i.test(content.trim());
+
+  if (isBackgroundWait) {
+    return (
+      <div
+        className={cn(
+          "inline-flex max-w-full items-center gap-2 rounded-md border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-300",
+          className,
+        )}
+        onClick={onToggle}
+        role={onToggle ? "button" : undefined}
+      >
+        <span
+          aria-hidden="true"
+          className="size-2 shrink-0 rounded-full bg-amber-400"
+        />
+        <span className="truncate">{content}</span>
+      </div>
+    );
+  }
+
   return (
     <div
       className={cn(

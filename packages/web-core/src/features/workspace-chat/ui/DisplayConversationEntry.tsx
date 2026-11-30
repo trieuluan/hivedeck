@@ -1240,7 +1240,7 @@ function SubagentEntry({
       subagentType={subagentType}
       result={result}
       expanded={expanded}
-      onToggle={hasResult ? toggle : undefined}
+      onToggle={hasResult || Boolean(description) ? toggle : undefined}
       status={status}
       workspaceId={workspaceId}
       renderMarkdown={({ content, workspaceId }) => (

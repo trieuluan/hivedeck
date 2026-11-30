@@ -11,6 +11,7 @@ const ROUTED_EXECUTORS = new Set<BaseCodingAgent>([
   BaseCodingAgent.OPENCODE,
   BaseCodingAgent.GEMINI,
   BaseCodingAgent.QWEN_CODE,
+  BaseCodingAgent.MIMO_CODE,
   BaseCodingAgent.DROID,
 ]);
 

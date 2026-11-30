@@ -24,7 +24,7 @@ use crate::{
     executors::{
         amp::Amp, antigravity::Antigravity, claude::ClaudeCode, claude::ClaudeCodeHeaded,
         codex::Codex, copilot::Copilot, cursor::CursorAgent, droid::Droid, gemini::Gemini,
-        opencode::Opencode, opencode::OpencodeHeaded, qwen::QwenCode,
+        mimo::MimoCode, opencode::Opencode, opencode::OpencodeHeaded, qwen::QwenCode,
     },
     logs::utils::patch,
     mcp_config::McpConfig,
@@ -40,6 +40,7 @@ pub mod copilot;
 pub mod cursor;
 pub mod droid;
 pub mod gemini;
+pub mod mimo;
 pub mod opencode;
 #[cfg(feature = "qa-mode")]
 pub mod qa_mock;
@@ -133,6 +134,10 @@ pub enum CodingAgent {
     #[strum_discriminants(serde(alias = "AGY"))]
     #[strum_discriminants(strum(serialize = "AGY", serialize = "ANTIGRAVITY"))]
     Antigravity,
+    #[serde(alias = "MIMO")]
+    #[strum_discriminants(serde(alias = "MIMO"))]
+    #[strum_discriminants(strum(serialize = "MIMO", serialize = "MIMO_CODE"))]
+    MimoCode,
     #[cfg(feature = "qa-mode")]
     QaMock(QaMockExecutor),
 }
@@ -156,7 +161,7 @@ impl CodingAgent {
                 self.preconfigured_mcp(),
                 false,
             ),
-            Self::Opencode(_) | Self::OpencodeHeaded(_) => McpConfig::new(
+            Self::Opencode(_) | Self::OpencodeHeaded(_) | Self::MimoCode(_) => McpConfig::new(
                 vec!["mcp".to_string()],
                 serde_json::json!({
                     "mcp": {},
@@ -203,9 +208,13 @@ impl CodingAgent {
                 BaseAgentCapability::SetupHelper,
                 BaseAgentCapability::ContextUsage,
             ],
-            Self::Gemini(_) | Self::QwenCode(_) | Self::Antigravity(_) => {
+            Self::Gemini(_) | Self::QwenCode(_) => {
                 vec![BaseAgentCapability::SessionFork]
             }
+            Self::MimoCode(_) | Self::Antigravity(_) => vec![
+                BaseAgentCapability::SessionFork,
+                BaseAgentCapability::ContextUsage,
+            ],
             Self::CursorAgent(_) => vec![BaseAgentCapability::SetupHelper],
             Self::Amp(_) | Self::Copilot(_) | Self::Droid(_) => vec![],
             #[cfg(feature = "qa-mode")]
@@ -252,6 +261,7 @@ impl BaseCodingAgent {
                 | Self::OpencodeHeaded
                 | Self::Gemini
                 | Self::QwenCode
+                | Self::MimoCode
                 | Self::Copilot
                 | Self::Droid
         )
@@ -824,6 +834,23 @@ mod tests {
                             .windows(2)
                             .any(|w| w == ["--add-dir", "/tmp/run-skills"])
                     );
+                    assert_eq!(compat.skills, crate::plugins::InjectionSupport::Supported);
+                }
+                BaseCodingAgent::MimoCode => {
+                    let exec: MimoCode = serde_json::from_str("{}").unwrap();
+                    let prepared = exec.prepare_env(&env);
+                    assert!(prepared.vars["MIMOCODE_CONFIG_CONTENT"].contains("probe"));
+                    assert!(prepared.vars["MIMOCODE_CONFIG_CONTENT"].contains("/tmp/run-skills"));
+                    let args = exec
+                        .build_command_builder(&prepared)
+                        .unwrap()
+                        .build_initial()
+                        .unwrap();
+                    assert_eq!(
+                        args.args(),
+                        &["serve", "--hostname", "127.0.0.1", "--port", "0"]
+                    );
+                    assert_eq!(compat.mcp, crate::plugins::InjectionSupport::Supported);
                     assert_eq!(compat.skills, crate::plugins::InjectionSupport::Supported);
                 }
                 #[cfg(feature = "qa-mode")]

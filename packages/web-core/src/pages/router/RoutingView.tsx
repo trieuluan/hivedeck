@@ -57,6 +57,13 @@ const CLI_ROUTING_ENTRIES: CliRoutingEntry[] = [
     directHint: 'Direct · Antigravity quota (no proxy)',
   },
   {
+    agent: BaseCodingAgent.MIMO_CODE,
+    label: 'MiMo Code CLI',
+    cmd: 'mimo',
+    isNew: true,
+    directHint: 'Direct · MiMo Code credentials / API Key',
+  },
+  {
     agent: BaseCodingAgent.OPENCODE,
     label: 'OpenCode',
     cmd: 'opencode',

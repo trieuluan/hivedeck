@@ -22,7 +22,7 @@ use crate::{
 
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
-const KNOWN_CLIS: [&str; 10] = [
+const KNOWN_CLIS: [&str; 11] = [
     "claude_code",
     "codex",
     "opencode",
@@ -33,6 +33,7 @@ const KNOWN_CLIS: [&str; 10] = [
     "copilot",
     "droid",
     "antigravity",
+    "mimo_code",
 ];
 
 fn default_true() -> bool {
@@ -257,6 +258,7 @@ pub fn plugin_cli_key(agent: BaseCodingAgent) -> Option<&'static str> {
         BaseCodingAgent::Copilot => Some("copilot"),
         BaseCodingAgent::Droid => Some("droid"),
         BaseCodingAgent::Antigravity => Some("antigravity"),
+        BaseCodingAgent::MimoCode => Some("mimo_code"),
         #[cfg(feature = "qa-mode")]
         BaseCodingAgent::QaMock => None,
     }
@@ -345,6 +347,14 @@ pub fn executor_compatibility_for(agent: BaseCodingAgent) -> ExecutorCompatibili
             skills: InjectionSupport::Supported,
             skills_mechanism: "--add-dir".into(),
         },
+        BaseCodingAgent::MimoCode => ExecutorCompatibility {
+            executor: agent,
+            cli,
+            mcp: InjectionSupport::Supported,
+            mcp_mechanism: "MIMOCODE_CONFIG_CONTENT".into(),
+            skills: InjectionSupport::Supported,
+            skills_mechanism: "MIMOCODE_CONFIG_CONTENT (skills.paths)".into(),
+        },
         #[cfg(feature = "qa-mode")]
         BaseCodingAgent::QaMock => ExecutorCompatibility {
             executor: agent,
@@ -375,6 +385,7 @@ pub fn cli_supports_skills(cli: &str) -> bool {
             | "copilot"
             | "droid"
             | "antigravity"
+            | "mimo_code"
     )
 }
 
@@ -2948,7 +2959,8 @@ pub fn materialize_run_skills(
             let plugin_dir = run_root.join("cursor_plugin");
             (plugin_dir.join("skills"), Some(plugin_dir))
         }
-        "gemini" | "qwen_code" | "amp" | "copilot" | "droid" | "codex" | "antigravity" => {
+        "gemini" | "qwen_code" | "amp" | "copilot" | "droid" | "codex" | "antigravity"
+        | "mimo_code" => {
             let skills_dir = run_root.join("skills");
             (skills_dir.clone(), Some(skills_dir))
         }

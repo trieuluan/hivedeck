@@ -73,6 +73,7 @@ const SAMPLE_EXECUTORS: CaptainExecutorInfo[] = [
   makeExecutor(BaseCodingAgent.QWEN_CODE, { installed: false }),
   makeExecutor(BaseCodingAgent.COPILOT, { installed: false }),
   makeExecutor(BaseCodingAgent.DROID, { installed: false }),
+  makeExecutor(BaseCodingAgent.MIMO_CODE, { installed: false }),
   makeExecutor(BaseCodingAgent.ANTIGRAVITY, {
     supports_captain: false,
     unavailable_reason: 'Antigravity is an IDE integration.',
@@ -116,12 +117,12 @@ afterEach(() => {
 });
 
 describe('CaptainExecutorSelector', () => {
-  it('renders all 10 executors with radio roles and status counts', () => {
+  it('renders all 11 executors with radio roles and status counts', () => {
     const { container } = renderSelector();
     const radios = container.querySelectorAll('[role="radio"]');
-    expect(radios.length).toBe(10);
-    expect(container.textContent).toContain('10 / 10 executor');
-    expect(container.textContent).toContain('10 executor · 7 hỗ trợ captain');
+    expect(radios.length).toBe(11);
+    expect(container.textContent).toContain('11 / 11 executor');
+    expect(container.textContent).toContain('11 executor · 8 hỗ trợ captain');
   });
 
   it('filters by search query (name and enum) and resets cleanly', () => {
@@ -140,15 +141,15 @@ describe('CaptainExecutorSelector', () => {
     });
 
     const radios = container.querySelectorAll('[role="radio"]');
-    // Claude Code, Codex, OpenCode, Qwen (QWEN_CODE)
-    expect(radios.length).toBe(4);
-    expect(container.textContent).toContain('4 / 10 executor');
+    // Claude Code, Codex, OpenCode, Qwen (QWEN_CODE), MiMo Code (MIMO_CODE)
+    expect(radios.length).toBe(5);
+    expect(container.textContent).toContain('5 / 11 executor');
 
     const clearBtn = container.querySelector(
       'button[aria-label="spawnOrchestrator.executorSelector.clearSearch"]'
     ) as HTMLButtonElement;
     act(() => clearBtn.click());
-    expect(container.querySelectorAll('[role="radio"]').length).toBe(10);
+    expect(container.querySelectorAll('[role="radio"]').length).toBe(11);
   });
 
   it('filters by status pills and supports empty-state reset', () => {

@@ -30,6 +30,7 @@ const CLI_LABELS: Record<string, string> = {
   AMP: 'Amp',
   DROID: 'Droid',
   ANTIGRAVITY: 'Antigravity',
+  MIMO_CODE: 'MiMo Code',
 };
 
 const CLI_BADGE_CLASS: Record<string, string> = {
@@ -48,6 +49,8 @@ const CLI_BADGE_CLASS: Record<string, string> = {
   DROID: 'border-teal-500/25 bg-teal-500/10 text-teal-600 dark:text-teal-400',
   ANTIGRAVITY:
     'border-orange-500/25 bg-orange-500/10 text-orange-600 dark:text-orange-400',
+  MIMO_CODE:
+    'border-amber-500/25 bg-amber-500/10 text-amber-600 dark:text-amber-400',
 };
 
 const SKILL_MODES: SkillMode[] = ['on', 'name_only', 'off'];

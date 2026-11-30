@@ -48,7 +48,7 @@ import {
 } from '@/shared/stores/useUiPreferencesStore';
 import { useConversationHistory } from '../model/hooks/useConversationHistory';
 import { summarizeWork, WORK_KIND_ORDER } from '../model/summarizeWork';
-import { hasRunningTool } from '../model/runningTool';
+import { getRunningToolLabel } from '../model/runningTool';
 import { useSetTokenUsageInfo } from '../model/contexts/EntriesContext';
 import type { WorkspaceWithSession } from '@/shared/types/attempt';
 import type { RepoWithTargetBranch } from 'shared/types';
@@ -228,6 +228,9 @@ export const ConversationList = forwardRef<
   const [hasSetupScriptRun, setHasSetupScriptRun] = useState(false);
   const [hasCleanupScriptRun, setHasCleanupScriptRun] = useState(false);
   const [hasRunningProcess, setHasRunningProcess] = useState(false);
+  const [backgroundWaitMessage, setBackgroundWaitMessage] = useState<
+    string | null
+  >(null);
   const lastSettledTailStartIndexRef = useRef<number | null>(null);
   const { setEntries, reset } = useEntriesActions();
   const setTokenUsageInfo = useSetTokenUsageInfo();
@@ -310,6 +313,7 @@ export const ConversationList = forwardRef<
     setHasSetupScriptRun(false);
     setHasCleanupScriptRun(false);
     setHasRunningProcess(false);
+    setBackgroundWaitMessage(null);
     setFilteredEntries([]);
     setDataVersion(0);
     lastSettledTailStartIndexRef.current = null;
@@ -427,6 +431,7 @@ export const ConversationList = forwardRef<
       prevRowsRef.current,
       { collapseLastTurn: !derivedEntries.hasRunningProcess }
     );
+    setBackgroundWaitMessage(derivedTimeline.backgroundWaitMessage);
 
     // History prepends and streaming patches are not new messages.
     if (
@@ -707,10 +712,11 @@ export const ConversationList = forwardRef<
   // retrying a rate limit) hasn't answered yet. Say so instead of "working" —
   // unless a command is still running, which is the agent working, not the
   // model being slow.
-  const toolRunning = useMemo(
-    () => hasRunningTool(conversationRows.map((row) => row.entry)),
+  const runningToolLabel = useMemo(
+    () => getRunningToolLabel(conversationRows.map((row) => row.entry)),
     [conversationRows]
   );
+  const toolRunning = runningToolLabel !== null;
   const [isWaitingForModel, setIsWaitingForModel] = useState(false);
   useEffect(() => {
     setIsWaitingForModel(false);
@@ -1066,23 +1072,36 @@ export const ConversationList = forwardRef<
               className="flex h-10 items-center gap-1.5 px-double text-sm text-low"
               role="status"
             >
-              {hasRunningProcess && (
-                <>
-                  <span
-                    aria-hidden="true"
-                    className="size-1.5 shrink-0 rounded-full bg-brand motion-safe:animate-pulse"
-                  />
-                  <span>
-                    {toolRunning
-                      ? t('tasks:conversation.runningCommand')
-                      : isWaitingForModel
+              {hasRunningProcess &&
+                (toolRunning || backgroundWaitMessage ? (
+                  <div className="inline-flex max-w-full items-center gap-2 rounded-md border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-300">
+                    <span
+                      aria-hidden="true"
+                      className="size-1.5 shrink-0 rounded-full bg-amber-400 motion-safe:animate-pulse"
+                    />
+                    <span className="truncate">
+                      {toolRunning
+                        ? runningToolLabel
+                          ? `${t('tasks:conversation.runningCommand')} ${runningToolLabel}`
+                          : t('tasks:conversation.runningCommand')
+                        : backgroundWaitMessage}
+                    </span>
+                  </div>
+                ) : (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className="size-1.5 shrink-0 rounded-full bg-brand motion-safe:animate-pulse"
+                    />
+                    <span>
+                      {isWaitingForModel
                         ? t('tasks:conversation.waitingForModel')
                         : attempt.kind === 'orchestrator'
                           ? t('tasks:captain.listening')
                           : t('tasks:conversation.agentWorking')}
-                  </span>
-                </>
-              )}
+                    </span>
+                  </>
+                ))}
             </div>
           )}
 

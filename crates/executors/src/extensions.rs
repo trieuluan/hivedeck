@@ -85,7 +85,7 @@ pub struct ExtensionPrefs {
 }
 
 /// The CLIs HiveDeck knows how to inventory and control.
-pub const SUPPORTED_CLIS: [&str; 10] = [
+pub const SUPPORTED_CLIS: [&str; 11] = [
     "CLAUDE_CODE",
     "CODEX",
     "OPENCODE",
@@ -96,6 +96,7 @@ pub const SUPPORTED_CLIS: [&str; 10] = [
     "AMP",
     "DROID",
     "ANTIGRAVITY",
+    "MIMO_CODE",
 ];
 
 static CACHE: RwLock<Option<ExtensionPrefs>> = RwLock::new(None);
@@ -251,6 +252,13 @@ const GENERIC_CLI_SPECS: &[GenericCliSpec] = &[
         config_file: ".gemini/antigravity/mcp_config.json",
         mcp_key: "mcpServers",
         skill_dirs: &[".gemini/antigravity/skills", ".agents/skills"],
+    },
+    GenericCliSpec {
+        cli: "MIMO_CODE",
+        root_dir: ".config/mimocode",
+        config_file: ".config/mimocode/mimocode.json",
+        mcp_key: "mcp",
+        skill_dirs: &[".config/mimocode/skills", ".agents/skills"],
     },
 ];
 

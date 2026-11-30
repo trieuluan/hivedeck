@@ -138,6 +138,7 @@ impl LocalContainerService {
                 | BaseCodingAgent::OpencodeHeaded
                 | BaseCodingAgent::Gemini
                 | BaseCodingAgent::QwenCode
+                | BaseCodingAgent::MimoCode
                 | BaseCodingAgent::Droid
         ) {
             return None;
@@ -3028,7 +3029,7 @@ impl ContainerService for LocalContainerService {
                 Workspace::get_selected_mcp_servers(&self.db().pool, workspace.id)
                     .await
                     .unwrap_or_default();
-            let (servers, secrets) = executors::plugins::select_mcp_for_run_with_on_demand(
+            let (mut servers, secrets) = executors::plugins::select_mcp_for_run_with_on_demand(
                 &dir,
                 vec![],
                 &Default::default(),
@@ -3040,6 +3041,33 @@ impl ContainerService for LocalContainerService {
                 &selected_on_demand,
             )
             .map_err(|error| anyhow!(error))?;
+            if captain
+                && !matches!(cli, "claude_code" | "codex")
+                && !servers
+                    .iter()
+                    .any(|s| s.name == services::services::captain::MCP_SERVER_NAME)
+            {
+                let port = utils::port_file::read_port_file("hivedeck")
+                    .await
+                    .map_err(|e| {
+                        ContainerError::Other(anyhow!(
+                            "cannot start the captain: backend port unknown ({e})"
+                        ))
+                    })?;
+                servers.push(executors::mcp_registry::InjectedMcpServer {
+                    name: services::services::captain::MCP_SERVER_NAME.to_string(),
+                    transport: "http".to_string(),
+                    command: None,
+                    args: vec![],
+                    url: Some(format!(
+                        "http://127.0.0.1:{port}{}",
+                        services::services::captain::MCP_PATH
+                    )),
+                    headers: Default::default(),
+                    env: Default::default(),
+                    instructions: None,
+                });
+            }
             executors::mcp_oauth::spawn_background_instruction_probe(dir.clone(), plugins.clone());
             if matches!(cli, "gemini" | "qwen_code") && !servers.is_empty() {
                 let qwen = cli == "qwen_code";
@@ -3172,6 +3200,20 @@ impl ContainerService for LocalContainerService {
             }
         }
         if workspace.kind == Some(WorkspaceKind::Orchestrator) {
+            if !matches!(
+                artifact_action.base_executor(),
+                Some(
+                    BaseCodingAgent::Codex
+                        | BaseCodingAgent::ClaudeCode
+                        | BaseCodingAgent::ClaudeCodeHeaded
+                )
+            ) && let ExecutorActionType::CodingAgentInitialRequest(request) =
+                &mut artifact_action.typ
+                && !request.prompt.trim_start().starts_with('/')
+            {
+                let captain_instructions = build_captain_prompt();
+                request.prompt = format!("{captain_instructions}\n\n{}", request.prompt);
+            }
             let is_follow_up = matches!(
                 artifact_action.typ,
                 ExecutorActionType::CodingAgentFollowUpRequest(_)

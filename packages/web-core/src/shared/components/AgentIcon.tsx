@@ -35,6 +35,8 @@ export function getAgentName(
       return 'Droid';
     case BaseCodingAgent.ANTIGRAVITY:
       return 'Antigravity';
+    case BaseCodingAgent.MIMO_CODE:
+      return 'MiMo Code';
   }
 }
 
@@ -83,6 +85,9 @@ export function AgentIcon({ agent, className = 'h-4 w-4' }: AgentIconProps) {
       break;
     case BaseCodingAgent.ANTIGRAVITY:
       iconPath = `/agents/antigravity${suffix}.svg`;
+      break;
+    case BaseCodingAgent.MIMO_CODE:
+      iconPath = `/agents/mimo${suffix}.svg`;
       break;
     default:
       return null;

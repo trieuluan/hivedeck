@@ -31,12 +31,12 @@ use crate::{
 };
 
 #[derive(Clone)]
-pub(super) struct LogWriter {
+pub(crate) struct LogWriter {
     writer: Arc<AsyncMutex<BufWriter<Box<dyn AsyncWrite + Send + Unpin>>>>,
 }
 
 impl LogWriter {
-    pub(super) fn new(writer: impl AsyncWrite + Send + Unpin + 'static) -> Self {
+    pub(crate) fn new(writer: impl AsyncWrite + Send + Unpin + 'static) -> Self {
         Self {
             writer: Arc::new(AsyncMutex::new(BufWriter::new(Box::new(writer)))),
         }
@@ -51,7 +51,7 @@ impl LogWriter {
         self.log_raw(&raw).await
     }
 
-    pub(super) async fn log_error(&self, message: String) -> Result<(), ExecutorError> {
+    pub(crate) async fn log_error(&self, message: String) -> Result<(), ExecutorError> {
         self.log_event(&OpencodeExecutorEvent::Error { message })
             .await
     }
@@ -77,7 +77,7 @@ impl LogWriter {
 }
 
 #[derive(Clone)]
-pub(super) struct RunConfig {
+pub(crate) struct RunConfig {
     pub base_url: String,
     pub directory: String,
     pub prompt: String,
@@ -97,7 +97,7 @@ pub(super) struct RunConfig {
 }
 
 /// Generate a cryptographically secure random password for OpenCode server auth.
-pub(super) fn generate_server_password() -> String {
+pub(crate) fn generate_server_password() -> String {
     rand::thread_rng()
         .sample_iter(&Alphanumeric)
         .take(32)
@@ -237,7 +237,7 @@ impl PendingApprovals {
     }
 }
 
-pub(super) async fn run_session(
+pub(crate) async fn run_session(
     config: RunConfig,
     log_writer: LogWriter,
     cancel: CancellationToken,
@@ -247,7 +247,7 @@ pub(super) async fn run_session(
     run_session_inner(config, log_writer, client, cancel).await
 }
 
-pub(super) async fn run_slash_command(
+pub(crate) async fn run_slash_command(
     config: RunConfig,
     log_writer: LogWriter,
     command: slash_commands::OpencodeSlashCommand,

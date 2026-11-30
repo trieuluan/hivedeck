@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DisplayEntry } from '@/shared/hooks/useConversationHistory/types';
-import { hasRunningTool } from './runningTool';
+import { getRunningToolLabel, hasRunningTool } from './runningTool';
 
 const tool = (status: string) =>
   ({
@@ -46,5 +46,7 @@ describe('hasRunningTool', () => {
       executionProcessId: 'p',
     } as unknown as DisplayEntry;
     expect(hasRunningTool([text, group])).toBe(true);
+    expect(getRunningToolLabel([text, group])).toBe('sleep 60');
+    expect(getRunningToolLabel([tool('success')])).toBeNull();
   });
 });

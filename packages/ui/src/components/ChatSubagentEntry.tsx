@@ -108,8 +108,8 @@ export function ChatSubagentEntry({
     return JSON.stringify(result.value, null, 2);
   }, [result]);
 
-  // Determine if we have content to show
-  const hasContent = Boolean(resultContent);
+  // Determine if we have content to show (description while running, or output when finished)
+  const hasContent = Boolean(resultContent || description);
   const isInteractive = Boolean(onToggle && hasContent);
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!isInteractive || event.target !== event.currentTarget) return;
@@ -167,15 +167,24 @@ export function ChatSubagentEntry({
         )}
       </div>
 
-      {/* Expanded content - shows subagent output */}
+      {/* Expanded content - shows prompt/task description and subagent output */}
       {expanded && hasContent && (
-        <div className="border-t p-double bg-panel/50">
-          <div className="text-xs font-medium text-low pb-base uppercase tracking-wide">
-            {t('conversation.output')}
-          </div>
-          <div className="prose prose-sm dark:prose-invert max-w-none">
-            {renderMarkdown({ content: resultContent!, workspaceId })}
-          </div>
+        <div className="border-t p-double bg-panel/50 flex flex-col gap-double">
+          {description && (
+            <div className="text-sm text-normal whitespace-pre-wrap break-words">
+              {description}
+            </div>
+          )}
+          {resultContent && (
+            <div>
+              <div className="text-xs font-medium text-low pb-base uppercase tracking-wide">
+                {t('conversation.output')}
+              </div>
+              <div className="prose prose-sm dark:prose-invert max-w-none">
+                {renderMarkdown({ content: resultContent, workspaceId })}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

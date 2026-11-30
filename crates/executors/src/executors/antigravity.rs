@@ -1,4 +1,4 @@
-use std::{collections::HashMap, path::Path, process::Stdio, sync::Arc};
+use std::{collections::HashMap, path::Path, process::Stdio, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use futures::StreamExt;
@@ -21,7 +21,7 @@ use crate::{
     logs::{
         ActionType, CommandExitStatus, CommandRunResult, NormalizedEntry, NormalizedEntryError,
         NormalizedEntryType, TokenUsageInfo, ToolResult, ToolStatus,
-        stderr_processor::normalize_stderr_logs,
+        plain_text_processor::PlainTextLogProcessor,
         utils::{
             EntryIndexProvider,
             patch::{self, add_normalized_entry, replace_normalized_entry},
@@ -162,7 +162,7 @@ impl StandardCodingAgentExecutor for Antigravity {
             current_dir.to_path_buf(),
             entry_index_provider.clone(),
         );
-        let h2 = normalize_stderr_logs(msg_store, entry_index_provider);
+        let h2 = normalize_agy_stderr_logs(msg_store, entry_index_provider);
 
         vec![h1, h2]
     }
@@ -707,6 +707,29 @@ fn build_agy_tool_action(
             let content = format!("`{query}`");
             (ActionType::Search { query }, content)
         }
+        "invoke_subagent" => {
+            let subagent_type =
+                extract_str_param(p_ref, &["TypeName", "type_name", "Role", "role"]);
+            let role = extract_str_param(p_ref, &["Role", "role"]);
+            let prompt = extract_str_param(p_ref, &["Prompt", "prompt", "description"]);
+            let description = match (role, prompt) {
+                (Some(r), Some(p)) => format!("{r} — {p}"),
+                (Some(r), None) => r,
+                (None, Some(p)) => p,
+                (None, None) => "Subagent task".to_string(),
+            };
+            let content = subagent_type
+                .clone()
+                .unwrap_or_else(|| "Subagent".to_string());
+            (
+                ActionType::TaskCreate {
+                    description,
+                    subagent_type,
+                    result: output.map(ToolResult::markdown),
+                },
+                content,
+            )
+        }
         _ => (
             ActionType::Tool {
                 tool_name: tool_name.to_string(),
@@ -716,6 +739,72 @@ fn build_agy_tool_action(
             tool_name.to_string(),
         ),
     }
+}
+
+fn parse_agy_idle_background_status(line: &str) -> Option<String> {
+    let trimmed = line.trim();
+    let rest = trimmed.strip_prefix("root agent idle; waiting for ")?;
+    let count = rest.split_whitespace().next()?;
+    if count.chars().all(|c| c.is_ascii_digit()) && rest.contains("background task") {
+        Some(format!(
+            "Waiting for {count} background task(s) to finish..."
+        ))
+    } else {
+        None
+    }
+}
+
+fn agy_stderr_entry(content: String) -> NormalizedEntry {
+    let stripped = strip_ansi_escapes::strip_str(&content);
+    let non_empty: Vec<&str> = stripped
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+
+    if !non_empty.is_empty() {
+        let idle_msgs: Vec<String> = non_empty
+            .iter()
+            .filter_map(|l| parse_agy_idle_background_status(l))
+            .collect();
+        if idle_msgs.len() == non_empty.len() {
+            return NormalizedEntry {
+                timestamp: None,
+                entry_type: NormalizedEntryType::SystemMessage,
+                content: idle_msgs.join("\n"),
+                metadata: None,
+            };
+        }
+    }
+
+    NormalizedEntry {
+        timestamp: None,
+        entry_type: NormalizedEntryType::ErrorMessage {
+            error_type: NormalizedEntryError::Other,
+        },
+        content: stripped,
+        metadata: None,
+    }
+}
+
+fn normalize_agy_stderr_logs(
+    msg_store: Arc<MsgStore>,
+    entry_index_provider: EntryIndexProvider,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut stderr = msg_store.stderr_chunked_stream();
+        let mut processor = PlainTextLogProcessor::builder()
+            .normalized_entry_producer(Box::new(agy_stderr_entry))
+            .time_gap(Duration::from_secs(2))
+            .index_provider(entry_index_provider)
+            .build();
+
+        while let Some(Ok(chunk)) = stderr.next().await {
+            for patch in processor.process(chunk) {
+                msg_store.push_patch(patch);
+            }
+        }
+    })
 }
 
 fn normalize_agy_logs(
@@ -801,5 +890,54 @@ mod tests {
             .collect();
         // init (1) + tool active (1) + tool done (1) + text add (1) + text replace (1) + step usage (1) + result usage (1) = 7
         assert_eq!(patches.len(), 7);
+    }
+
+    #[test]
+    fn test_agy_stderr_idle_status_is_system_message() {
+        let entry = agy_stderr_entry(
+            "root agent idle; waiting for 1 background task(s) to finish\n".to_string(),
+        );
+        assert!(matches!(
+            entry.entry_type,
+            NormalizedEntryType::SystemMessage
+        ));
+        assert_eq!(
+            entry.content,
+            "Waiting for 1 background task(s) to finish..."
+        );
+
+        let err_entry = agy_stderr_entry("fatal: permission denied\n".to_string());
+        assert!(matches!(
+            err_entry.entry_type,
+            NormalizedEntryType::ErrorMessage { .. }
+        ));
+    }
+
+    #[test]
+    fn test_agy_invoke_subagent_maps_to_task_create() {
+        let params = serde_json::json!({
+            "TypeName": "research",
+            "Role": "Codebase Researcher",
+            "Prompt": "Inspect executors"
+        });
+        let (action, content) = build_agy_tool_action(
+            "invoke_subagent",
+            Some(params),
+            Some("Done".to_string()),
+            "/repo",
+        );
+        assert_eq!(content, "research");
+        match action {
+            ActionType::TaskCreate {
+                description,
+                subagent_type,
+                result,
+            } => {
+                assert_eq!(subagent_type.as_deref(), Some("research"));
+                assert_eq!(description, "Codebase Researcher — Inspect executors");
+                assert!(result.is_some());
+            }
+            other => panic!("expected TaskCreate, got {other:?}"),
+        }
     }
 }

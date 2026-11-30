@@ -13,6 +13,7 @@ import {
 export interface DerivedConversationTimeline {
   readonly displayEntries: DisplayEntry[];
   readonly rows: ConversationRow[];
+  readonly backgroundWaitMessage: string | null;
 }
 
 function isRenderableConversationEntry(entry: DisplayEntry): boolean {
@@ -42,9 +43,47 @@ function isRenderableConversationEntry(entry: DisplayEntry): boolean {
   );
 }
 
+/** Ephemeral background-wait status lines emitted by agents while live. */
+export function isBackgroundWaitSystemMessage(content: string): boolean {
+  const trimmed = content.trim();
+  return (
+    /^waiting for \d+ background task/i.test(trimmed) ||
+    /^đang chờ \d+ tác vụ nền/i.test(trimmed)
+  );
+}
+
 /** Session bookkeeping some agents print as system messages. */
 export function isNoiseSystemMessage(content: string): boolean {
-  return /^system initialized with model\b/i.test(content.trim());
+  return (
+    /^system initialized with model\b/i.test(content.trim()) ||
+    isBackgroundWaitSystemMessage(content)
+  );
+}
+
+function extractLiveBackgroundWaitMessage(
+  entries: PatchTypeWithKey[]
+): string | null {
+  for (let i = entries.length - 1; i >= 0; i -= 1) {
+    const entry = entries[i];
+    if (
+      entry?.type !== 'NORMALIZED_ENTRY' ||
+      typeof entry.content === 'string' ||
+      !('entry_type' in entry.content)
+    ) {
+      continue;
+    }
+    const { entry_type, content } = entry.content;
+    if (entry_type.type === 'user_message' || entry_type.type === 'assistant_message') {
+      break;
+    }
+    if (
+      entry_type.type === 'system_message' &&
+      isBackgroundWaitSystemMessage(content)
+    ) {
+      return content.trim();
+    }
+  }
+  return null;
 }
 
 // Final UI-facing timeline step: aggregate display entries and build stable rows
@@ -70,8 +109,13 @@ export function deriveConversationTimeline(
     previousRows
   );
 
+  const backgroundWaitMessage = options.collapseLastTurn
+    ? null
+    : extractLiveBackgroundWaitMessage(entries);
+
   return {
     displayEntries,
     rows,
+    backgroundWaitMessage,
   };
 }

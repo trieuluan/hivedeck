@@ -36,6 +36,13 @@
         }
       }
     },
+    "MIMO_CODE": {
+      "DEFAULT": {
+        "MIMO_CODE": {
+          "yolo": true
+        }
+      }
+    },
     "CODEX": {
       "DEFAULT": {
         "CODEX": {

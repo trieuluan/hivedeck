@@ -41,7 +41,7 @@ fn system_message(content: String) -> NormalizedEntry {
     }
 }
 
-pub(super) fn normalize_logs(
+pub(crate) fn normalize_logs(
     msg_store: Arc<MsgStore>,
     worktree_path: &Path,
 ) -> Vec<tokio::task::JoinHandle<()>> {
@@ -335,9 +335,16 @@ impl LogState {
                 );
             }
             SdkEvent::Unknown { type_, properties } => {
-                self.add_normalized_entry(system_message(format!(
-                    "Unrecognized OpenCode SDK event type `{type_}`: {properties}"
-                )));
+                if type_.starts_with("session.inbox.")
+                    || type_.starts_with("session.receipt.")
+                    || type_.starts_with("metrics.")
+                {
+                    tracing::debug!("Ignoring internal SDK event `{type_}`");
+                } else {
+                    self.add_normalized_entry(system_message(format!(
+                        "Unrecognized OpenCode SDK event type `{type_}`: {properties}"
+                    )));
+                }
             }
         }
     }
@@ -1378,16 +1385,42 @@ impl ToolCallState {
                 output,
                 error,
                 ..
-            } => ActionType::Tool {
-                tool_name: self.tool_name.clone(),
-                arguments: input
-                    .as_ref()
-                    .and_then(|v| v.as_object().map(|_| v.clone())),
-                result: output
-                    .as_deref()
-                    .or(error.as_deref())
-                    .map(|o| ToolResult::markdown(o.to_string())),
-            },
+            } => {
+                let (tool_name, arguments) = if self.tool_name == "mcp_tool_use" {
+                    let actual_name = input
+                        .as_ref()
+                        .and_then(|v| v.get("name"))
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| self.tool_name.clone());
+                    let actual_args = input
+                        .as_ref()
+                        .and_then(|v| v.get("arguments"))
+                        .and_then(|v| v.as_object().map(|_| v.clone()))
+                        .or_else(|| {
+                            input
+                                .as_ref()
+                                .and_then(|v| v.as_object().map(|_| v.clone()))
+                        });
+                    (actual_name, actual_args)
+                } else {
+                    (
+                        self.tool_name.clone(),
+                        input
+                            .as_ref()
+                            .and_then(|v| v.as_object().map(|_| v.clone())),
+                    )
+                };
+                ActionType::Tool {
+                    tool_name,
+                    arguments,
+                    result: output
+                        .as_deref()
+                        .or(error.as_deref())
+                        .map(|o| ToolResult::markdown(o.to_string())),
+                }
+            }
         }
     }
 
@@ -1413,6 +1446,18 @@ impl ToolCallState {
                     format!("{} questions", questions.len())
                 }
             }
+            ActionType::Tool {
+                tool_name,
+                arguments,
+                ..
+            } if self.tool_name == "mcp_tool_use" => tool_name.clone(),
+            ActionType::Tool { arguments, .. } if self.tool_name == "mcp_tool_search" => arguments
+                .as_ref()
+                .and_then(|v| v.get("query"))
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(|q| format!("mcp_tool_search: {q}"))
+                .unwrap_or_else(|| self.tool_name.clone()),
             _ => String::new(),
         }
         .trim()

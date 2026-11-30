@@ -459,6 +459,14 @@ const CLI_SPECS: &[CliSpec] = &[
         login_command: "droid",
     },
     CliSpec {
+        agent: BaseCodingAgent::MimoCode,
+        binary_name: "mimo",
+        install_mode: CliInstallMode::Binary,
+        install_unix: Some("curl -fsSL https://mimo.xiaomi.com/install | bash"),
+        install_win: None,
+        login_command: "mimo providers login",
+    },
+    CliSpec {
         agent: BaseCodingAgent::QwenCode,
         binary_name: "qwen",
         install_mode: CliInstallMode::Npx,
@@ -504,6 +512,7 @@ fn find_cli_binary(name: &str) -> Option<String> {
         for rel in [
             ".local/bin",
             ".opencode/bin",
+            ".mimocode/bin",
             ".cursor/bin",
             ".droid/bin",
             "AppData/Local/agy/bin",

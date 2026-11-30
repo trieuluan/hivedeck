@@ -24,7 +24,7 @@ use crate::executors::{
 
 /// OpenCode slash command with known variants and custom fallback.
 #[derive(Debug, Clone)]
-pub(super) enum OpencodeSlashCommand {
+pub(crate) enum OpencodeSlashCommand {
     Compact,
     Commands,
     Models {
@@ -42,7 +42,7 @@ pub(super) enum OpencodeSlashCommand {
 
 impl OpencodeSlashCommand {
     /// Parse a prompt string into a slash command.
-    pub(super) fn parse(prompt: &str) -> Option<Self> {
+    pub(crate) fn parse(prompt: &str) -> Option<Self> {
         parse_slash_command(prompt)
     }
 

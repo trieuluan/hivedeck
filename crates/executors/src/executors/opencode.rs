@@ -28,9 +28,9 @@ use crate::{
 };
 
 mod models;
-mod normalize_logs;
+pub(crate) mod normalize_logs;
 pub(crate) mod sdk;
-mod slash_commands;
+pub(crate) mod slash_commands;
 pub(crate) mod types;
 
 use sdk::{
@@ -336,7 +336,7 @@ fn format_tail(captured: Vec<String>) -> String {
         .join("\n")
 }
 
-async fn wait_for_server_url(
+pub(crate) async fn wait_for_server_url(
     stdout: tokio::process::ChildStdout,
     log_writer: Option<LogWriter>,
 ) -> Result<String, ExecutorError> {
@@ -375,7 +375,11 @@ async fn wait_for_server_url(
             captured.push(line.clone());
         }
 
-        if let Some(url) = line.trim().strip_prefix("opencode server listening on ") {
+        let trimmed = line.trim();
+        if let Some(url) = trimmed
+            .strip_prefix("opencode server listening on ")
+            .or_else(|| trimmed.strip_prefix("mimocode server listening on "))
+        {
             // Keep draining stdout to avoid backpressure on the server, but don't block startup.
             tokio::spawn(async move {
                 let mut lines = tokio::io::BufReader::new(lines.into_inner()).lines();
