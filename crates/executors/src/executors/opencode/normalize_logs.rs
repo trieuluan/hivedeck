@@ -338,6 +338,8 @@ impl LogState {
                 if type_.starts_with("session.inbox.")
                     || type_.starts_with("session.receipt.")
                     || type_.starts_with("metrics.")
+                    || type_.starts_with("writer.")
+                    || type_.starts_with("checkpoint.")
                 {
                     tracing::debug!("Ignoring internal SDK event `{type_}`");
                 } else {
