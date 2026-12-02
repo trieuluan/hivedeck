@@ -105,11 +105,21 @@ pub struct CommitWorkspaceResponse {
     pub committed: bool,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum PushTarget {
+    #[default]
+    Workspace,
+    TargetBranch,
+}
+
 #[derive(Debug, Deserialize, Serialize, TS)]
 pub struct PushWorkspaceRequest {
     pub repo_id: Uuid,
     #[serde(default)]
     pub await_approval: bool,
+    #[serde(default)]
+    pub target: PushTarget,
 }
 
 #[derive(Debug, Serialize, Deserialize, TS)]
@@ -226,6 +236,7 @@ async fn ensure_revision_approval(
     action: &str,
     destination: &str,
     await_approval: bool,
+    push_after: bool,
 ) -> Result<(), ApiError> {
     let Some((issue_id, _)) =
         IssueWorkspace::find_issue_and_project_by_workspace(&deployment.db().pool, workspace_id)
@@ -239,13 +250,19 @@ async fn ensure_revision_approval(
         return Err(ApiError::BadRequest("linked issue not found".into()));
     };
 
-    if let Err(err) = validate_issue_revision_approval(&issue, head_oid) {
+    let requires_explicit_push_approval =
+        await_approval && matches!(action, "push" | "push_force");
+    if requires_explicit_push_approval
+        || validate_issue_revision_approval(&issue, head_oid).is_err()
+    {
         if !await_approval {
-            return Err(err);
+            return validate_issue_revision_approval(&issue, head_oid);
         }
         let Some(exec_id) = find_running_orchestrator_execution(&deployment.db().pool).await?
         else {
-            return Err(err);
+            return Err(ApiError::BadRequest(
+                "no active orchestrator execution to request approval".into(),
+            ));
         };
         let tool_name = if action == "merge" {
             "merge_issue"
@@ -261,6 +278,7 @@ async fn ensure_revision_approval(
             "branch": branch_name,
             "destination": destination,
             "head_sha": head_oid,
+            "push_after": push_after,
         })
         .to_string();
         let request = ApprovalRequest::new_with_timeout(
@@ -446,6 +464,7 @@ pub async fn merge_workspace(
         "merge",
         &workspace_repo.target_branch,
         request.await_approval,
+        false,
     )
     .await?;
 
@@ -477,6 +496,323 @@ pub async fn merge_workspace(
     }
 
     Ok(ResponseJson(ApiResponse::success(())))
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ShipChainMode {
+    #[default]
+    ToRoot,
+    ToParent,
+}
+
+#[derive(Debug, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ShipIssueWorkspacesRequest {
+    #[serde(default)]
+    pub workspace_ids: Vec<Uuid>,
+    #[serde(default)]
+    pub mode: ShipChainMode,
+    #[serde(default)]
+    pub push: bool,
+    #[serde(default)]
+    pub archive_unselected: bool,
+    #[serde(default)]
+    pub await_approval: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ShipFailure {
+    pub workspace_id: Uuid,
+    pub target_branch: String,
+    pub op: ConflictOp,
+    pub conflicted_files: Vec<String>,
+    pub message: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ShipIssueWorkspacesResponse {
+    pub succeeded_workspace_ids: Vec<Uuid>,
+    pub merged_to_root: bool,
+    pub pushed: bool,
+    pub push_error: Option<String>,
+    pub failed_at: Option<ShipFailure>,
+}
+
+/// Build an ordered list of `(workspace_id, target_branch, is_root_merge)` steps
+/// for `ship_issue_workspaces`, merging deeper descendants into their parents first
+/// and deduping shared ancestors so each edge is merged at most once.
+pub fn plan_ship_steps(
+    lineage: &[super::lineage::WorkspaceLineageNode],
+    selected_tips: &[Uuid],
+    mode: ShipChainMode,
+) -> Vec<(Uuid, String, bool)> {
+    use std::collections::{HashMap, HashSet};
+    let by_id: HashMap<Uuid, &super::lineage::WorkspaceLineageNode> =
+        lineage.iter().map(|n| (n.workspace_id, n)).collect();
+    let mut seen_edges: HashSet<(Uuid, String)> = HashSet::new();
+    let mut steps = Vec::new();
+
+    if mode == ShipChainMode::ToParent {
+        for &tip_id in selected_tips {
+            if let Some(node) = by_id.get(&tip_id)
+                && let Some(target) = node.target_branch.clone()
+            {
+                let is_root = node.parent_workspace_id.is_none();
+                if seen_edges.insert((tip_id, target.clone())) {
+                    steps.push((tip_id, target, is_root));
+                }
+            }
+        }
+        return steps;
+    }
+
+    // Collect all nodes along chains from selected_tips up to root, then process
+    // from deepest depth down to 0 so child->parent merges happen before parent->root.
+    let mut active_nodes: HashSet<Uuid> = HashSet::new();
+    for &tip_id in selected_tips {
+        let mut cur = Some(tip_id);
+        while let Some(id) = cur {
+            if !active_nodes.insert(id) {
+                break;
+            }
+            cur = by_id.get(&id).and_then(|n| n.parent_workspace_id);
+        }
+    }
+
+    let mut ordered: Vec<&super::lineage::WorkspaceLineageNode> = active_nodes
+        .into_iter()
+        .filter_map(|id| by_id.get(&id).copied())
+        .collect();
+    ordered.sort_by(|a, b| b.depth.cmp(&a.depth).then_with(|| a.workspace_id.cmp(&b.workspace_id)));
+
+    for node in ordered {
+        let target = node
+            .parent_workspace_id
+            .and_then(|pid| by_id.get(&pid).map(|p| p.branch.clone()))
+            .or_else(|| node.target_branch.clone());
+        if let Some(target) = target {
+            let is_root = node.parent_workspace_id.is_none();
+            if seen_edges.insert((node.workspace_id, target.clone())) {
+                steps.push((node.workspace_id, target, is_root));
+            }
+        }
+    }
+    steps
+}
+
+pub async fn ship_issue_workspaces(
+    deployment: &DeploymentImpl,
+    issue_id: Uuid,
+    request: ShipIssueWorkspacesRequest,
+) -> Result<ApiResponse<ShipIssueWorkspacesResponse, GitOperationError>, ApiError> {
+    let pool = &deployment.db().pool;
+    let git = deployment.git();
+    let lineage = super::lineage::load_issue_lineage(pool, issue_id).await?;
+    if lineage.is_empty() {
+        return Err(ApiError::BadRequest(
+            "Issue has no active linked workspaces".into(),
+        ));
+    }
+
+    let selected_tips: Vec<Uuid> = if request.workspace_ids.is_empty() {
+        let tips: Vec<Uuid> = lineage
+            .iter()
+            .filter(|n| n.is_leaf_tip)
+            .map(|n| n.workspace_id)
+            .collect();
+        if tips.len() == 1 {
+            tips
+        } else {
+            return Err(ApiError::BadRequest(
+                "Issue has multiple independent workspace branches; specify workspace_ids to ship."
+                    .into(),
+            ));
+        }
+    } else {
+        for id in &request.workspace_ids {
+            if !lineage.iter().any(|n| n.workspace_id == *id) {
+                return Err(ApiError::BadRequest(format!(
+                    "Workspace {id} is not an active workspace on issue {issue_id}"
+                )));
+            }
+        }
+        request.workspace_ids.clone()
+    };
+
+    let primary_tip_id = selected_tips[0];
+    let primary_ws = Workspace::find_by_id(pool, primary_tip_id)
+        .await?
+        .ok_or_else(|| ApiError::NotFound("Workspace not found".into()))?;
+    let primary_container = deployment
+        .container()
+        .ensure_container_exists(&primary_ws)
+        .await?;
+    let primary_repos = WorkspaceRepo::find_by_workspace_id(pool, primary_ws.id).await?;
+    let primary_head_oid = if let Some(first_wr) = primary_repos.first()
+        && let Ok(Some(repo)) = Repo::find_by_id(pool, first_wr.repo_id).await
+    {
+        let wt_path = Path::new(&primary_container).join(&repo.name);
+        git.get_head_info(&wt_path).ok().map(|h| h.oid)
+    } else {
+        None
+    };
+
+    let primary_node = lineage.iter().find(|n| n.workspace_id == primary_tip_id);
+    let root_label = primary_node
+        .and_then(|n| n.root_branch.as_deref().or(n.target_branch.as_deref()))
+        .unwrap_or("main");
+    let chain_label = if selected_tips.len() > 1 {
+        format!("{} nhánh", selected_tips.len())
+    } else if primary_node.is_some_and(|n| n.depth > 0) {
+        let mut chain_indices = Vec::new();
+        let mut cur = Some(primary_tip_id);
+        while let Some(id) = cur {
+            if let Some(pos) = lineage.iter().position(|n| n.workspace_id == id) {
+                chain_indices.push(format!("#{}", pos + 1));
+                cur = lineage[pos].parent_workspace_id;
+            } else {
+                break;
+            }
+        }
+        chain_indices.join(" → ")
+    } else {
+        primary_ws.branch.clone()
+    };
+    ensure_revision_approval(
+        deployment,
+        primary_ws.id,
+        &chain_label,
+        primary_head_oid.as_deref(),
+        "merge",
+        root_label,
+        request.await_approval,
+        request.push,
+    )
+    .await?;
+
+    let steps = plan_ship_steps(&lineage, &selected_tips, request.mode);
+    let mut succeeded_workspace_ids = Vec::new();
+    let mut to_push: Vec<(PathBuf, String)> = Vec::new();
+    let mut merged_to_root = false;
+
+    for (ws_id, target, is_root_merge) in steps {
+        let workspace = Workspace::find_by_id(pool, ws_id)
+            .await?
+            .ok_or_else(|| ApiError::NotFound("Workspace not found".into()))?;
+        let container_ref = deployment
+            .container()
+            .ensure_container_exists(&workspace)
+            .await?;
+        let workspace_path = Path::new(&container_ref);
+        let workspace_label = workspace.name.as_deref().unwrap_or(&workspace.branch);
+        let vk_id = resolve_hivedeck_identifier(deployment, workspace.id).await;
+        let commit_message = format!("{} (hivedeck {})", workspace_label, vk_id);
+
+        for workspace_repo in WorkspaceRepo::find_by_workspace_id(pool, workspace.id).await? {
+            let repo = Repo::find_by_id(pool, workspace_repo.repo_id)
+                .await?
+                .ok_or(RepoError::NotFound)?;
+            if git.is_remote_branch(&repo.path, &target)? {
+                return Err(ApiError::BadRequest(format!(
+                    "{}: the target '{target}' is a remote branch; create a pull request instead.",
+                    repo.name
+                )));
+            }
+            let worktree_path = workspace_path.join(&repo.name);
+            git.commit(&worktree_path, &commit_message)?;
+
+            let (_, behind) = git.get_branch_status(&repo.path, &workspace.branch, &target)?;
+            if behind > 0
+                && let Err(e) = git.rebase_branch(
+                    &repo.path,
+                    &worktree_path,
+                    &target,
+                    &target,
+                    &workspace.branch,
+                )
+            {
+                let failure = match e {
+                    GitServiceError::MergeConflicts {
+                        message,
+                        conflicted_files,
+                    } => ShipFailure {
+                        workspace_id: ws_id,
+                        target_branch: target.clone(),
+                        op: ConflictOp::Rebase,
+                        conflicted_files,
+                        message,
+                    },
+                    GitServiceError::RebaseInProgress => ShipFailure {
+                        workspace_id: ws_id,
+                        target_branch: target.clone(),
+                        op: ConflictOp::Rebase,
+                        conflicted_files: Vec::new(),
+                        message: "Rebase already in progress".to_string(),
+                    },
+                    other => return Err(ApiError::GitService(other)),
+                };
+                return Ok(ApiResponse::success(ShipIssueWorkspacesResponse {
+                    succeeded_workspace_ids,
+                    merged_to_root,
+                    pushed: false,
+                    push_error: None,
+                    failed_at: Some(failure),
+                }));
+            }
+
+            let (ahead, _) = git.get_branch_status(&repo.path, &workspace.branch, &target)?;
+            if ahead > 0 {
+                let merge_commit_id = git.merge_changes(
+                    &repo.path,
+                    &worktree_path,
+                    &workspace.branch,
+                    &target,
+                    &commit_message,
+                )?;
+                if is_root_merge {
+                    Merge::create_direct(pool, workspace.id, repo.id, &target, &merge_commit_id)
+                        .await?;
+                    merged_to_root = true;
+                    to_push.push((repo.path.clone(), target.clone()));
+                }
+            }
+        }
+        succeeded_workspace_ids.push(ws_id);
+    }
+
+    let mut pushed = false;
+    let mut push_error = None;
+    if request.push && !to_push.is_empty() {
+        pushed = true;
+        for (repo_path, target) in to_push {
+            if let Err(e) = git.push_to_remote(&repo_path, &target, false) {
+                pushed = false;
+                push_error = Some(e.to_string());
+                break;
+            }
+        }
+    }
+
+    if request.archive_unselected {
+        let selected_set: std::collections::HashSet<Uuid> =
+            succeeded_workspace_ids.iter().copied().collect();
+        for node in lineage.iter().rev() {
+            if !selected_set.contains(&node.workspace_id) {
+                let _ = Workspace::update(pool, node.workspace_id, Some(true), None, None).await;
+            }
+        }
+    }
+
+    Ok(ApiResponse::success(ShipIssueWorkspacesResponse {
+        succeeded_workspace_ids,
+        merged_to_root,
+        pushed,
+        push_error,
+        failed_at: None,
+    }))
 }
 
 pub async fn ship_workspace(
@@ -562,6 +898,7 @@ pub async fn ship_workspace(
             head_oid.as_deref(),
             "ship",
             &target,
+            false,
             false,
         )
         .await?;
@@ -707,25 +1044,40 @@ pub async fn push_workspace_branch(
     let workspace_path = Path::new(&container_ref);
     let worktree_path = workspace_path.join(&repo.name);
 
-    let head_oid = deployment
-        .git()
-        .get_head_info(&worktree_path)
-        .ok()
-        .map(|h| h.oid);
+    let branch_to_push = match request.target {
+        PushTarget::Workspace => workspace.branch.as_str(),
+        PushTarget::TargetBranch => workspace_repo.target_branch.as_str(),
+    };
+    let push_path = match request.target {
+        PushTarget::Workspace => worktree_path.as_path(),
+        PushTarget::TargetBranch => repo.path.as_path(),
+    };
+    let head_oid = match request.target {
+        PushTarget::Workspace => deployment
+            .git()
+            .get_head_info(&worktree_path)
+            .ok()
+            .map(|h| h.oid),
+        PushTarget::TargetBranch => deployment
+            .git()
+            .get_branch_oid(&repo.path, branch_to_push)
+            .ok(),
+    };
     ensure_revision_approval(
         &deployment,
         workspace.id,
         &workspace.branch,
         head_oid.as_deref(),
         "push",
-        &workspace.branch,
+        branch_to_push,
         request.await_approval,
+        false,
     )
     .await?;
 
     match deployment
         .git()
-        .push_to_remote(&worktree_path, &workspace.branch, false)
+        .push_to_remote(push_path, branch_to_push, false)
     {
         Ok(_) => Ok(ResponseJson(ApiResponse::success(()))),
         Err(GitServiceError::GitCLI(GitCliError::PushRejected(_))) => Ok(ResponseJson(
@@ -771,6 +1123,7 @@ pub async fn force_push_workspace_branch(
         "push_force",
         &workspace.branch,
         request.await_approval,
+        false,
     )
     .await?;
 

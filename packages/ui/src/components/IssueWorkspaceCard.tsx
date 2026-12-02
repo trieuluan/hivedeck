@@ -16,6 +16,7 @@ import {
 } from "@phosphor-icons/react";
 import { UserAvatar, type UserAvatarUser } from "./UserAvatar";
 import { PrBadge } from "./PrBadge";
+import { Tooltip } from "./Tooltip";
 import { RunningDots } from "./RunningDots";
 import { useWorkspaceTime } from "./WorkspaceTime";
 import {
@@ -53,6 +54,14 @@ export interface WorkspaceWithStats {
   currentPipelineStage?: number | null;
   executor?: string | null;
   contextPercent?: number | null;
+  branch?: string | null;
+  targetBranch?: string | null;
+  parentWorkspaceId?: string | null;
+  rootBranch?: string | null;
+  depth?: number;
+  relationKind?: "root" | "stacked" | "parallel" | "divergent";
+  isLeafTip?: boolean;
+  childWorkspaceIds?: string[];
 }
 
 export interface IssueWorkspaceCardProps {
@@ -63,6 +72,8 @@ export interface IssueWorkspaceCardProps {
   onDelete?: () => void;
   showOwner?: boolean;
   showStatusBadge?: boolean;
+  showBasePill?: boolean;
+  parentLabel?: string;
   showNoPrText?: boolean;
   compact?: boolean;
   flat?: boolean;
@@ -187,6 +198,8 @@ export function IssueWorkspaceCard({
   onDelete,
   showOwner = true,
   showStatusBadge = true,
+  showBasePill = false,
+  parentLabel,
   showNoPrText = true,
   compact = false,
   flat = false,
@@ -248,14 +261,20 @@ export function IssueWorkspaceCard({
             onClick();
           }
         }}
-        title={workspace.name ?? undefined}
+        style={
+          (workspace.depth ?? 0) > 0
+            ? { marginLeft: `${Math.min(workspace.depth ?? 0, 2) * 12}px` }
+            : undefined
+        }
         className={cn(
           "group/ws min-w-0 rounded border px-2 py-1.5 text-xs transition-colors",
           workspace.archived
             ? "border-border/60 bg-secondary/35 text-low"
-            : workspace.linesAdded > 0 || workspace.linesRemoved > 0
-              ? "border-emerald-500/35 bg-emerald-500/5"
-              : "border-border/70 bg-secondary/45",
+            : (workspace.depth ?? 0) > 0
+              ? "border-sky-500/40 bg-sky-500/5"
+              : workspace.linesAdded > 0 || workspace.linesRemoved > 0
+                ? "border-emerald-500/35 bg-emerald-500/5"
+                : "border-border/70 bg-secondary/45",
           onClick && "cursor-pointer hover:bg-secondary/80",
           className,
         )}
@@ -298,6 +317,14 @@ export function IssueWorkspaceCard({
           </div>
         )}
         <div className="flex items-center gap-1.5 min-w-0">
+          {(workspace.depth ?? 0) > 0 && (
+            <span
+              className="font-ibm-plex-mono text-[10px] text-sky-400/80 shrink-0"
+              aria-hidden="true"
+            >
+              └─
+            </span>
+          )}
           <span className="flex items-center shrink-0 text-low">
             {isRunning ? (
               hasPendingApproval ? (
@@ -320,11 +347,45 @@ export function IssueWorkspaceCard({
             )}
           </span>
           <span className="h-3 w-px bg-border/80 shrink-0" aria-hidden="true" />
-          <span className="min-w-[4rem] flex-1 truncate font-medium text-normal">
-            {workspace.archived
-              ? "Workspace archived"
-              : (workspace.name ?? "Workspace")}
-          </span>
+          <Tooltip
+            content={[
+              workspace.name ?? "Workspace",
+              workspace.branch ? `Branch: ${workspace.branch}` : null,
+              timeAgo ? `Cập nhật: ${timeAgo}` : null,
+            ]
+              .filter(Boolean)
+              .join("\n")}
+            className="max-w-xs whitespace-pre-line border border-border"
+          >
+            <span className="min-w-0 flex-1 truncate font-medium text-normal">
+              {workspace.archived
+                ? "Workspace archived"
+                : (workspace.name ?? "Workspace")}
+            </span>
+          </Tooltip>
+          {showBasePill && (parentLabel || workspace.targetBranch) && (
+            <Tooltip
+              content={
+                (workspace.depth ?? 0) > 0
+                  ? `Kế thừa từ ${parentLabel ?? "nhánh cha"} (${workspace.targetBranch ?? ""}). Khi Merge chuỗi sẽ gộp vào nhánh cha rồi về ${workspace.rootBranch ?? "main"}.`
+                  : (workspace.childWorkspaceIds?.length ?? 0) > 0
+                    ? `Tách từ ${workspace.targetBranch ?? "main"} — đang làm nền cho ${workspace.childWorkspaceIds?.length} workspace con.`
+                    : `Nhánh độc lập tách từ ${workspace.targetBranch ?? "main"}.`
+              }
+              className="max-w-xs whitespace-pre-line border border-border"
+            >
+              <span
+                className={cn(
+                  "shrink-0 rounded px-1 py-0.5 font-ibm-plex-mono text-[9px] font-medium border",
+                  (workspace.depth ?? 0) > 0
+                    ? "border-sky-500/35 bg-sky-500/10 text-sky-300"
+                    : "border-border/70 bg-secondary/60 text-low",
+                )}
+              >
+                ← {parentLabel ?? workspace.targetBranch}
+              </span>
+            </Tooltip>
+          )}
           {workspace.prs.length === 0 &&
             (workspace.linesAdded > 0 || workspace.linesRemoved > 0) && (
               <span className="font-ibm-plex-mono text-[10px] tabular-nums shrink-0">
@@ -332,17 +393,6 @@ export function IssueWorkspaceCard({
                 <span className="text-error">-{workspace.linesRemoved}</span>
               </span>
             )}
-          {!showLiveStrip && timeAgo && (
-            <span
-              title={timeAgo}
-              className={cn(
-                "max-w-[6.5rem] truncate text-[11px] text-low shrink-0",
-                isFailed && "text-error",
-              )}
-            >
-              {timeAgo}
-            </span>
-          )}
           {onClick && (
             <>
               <span

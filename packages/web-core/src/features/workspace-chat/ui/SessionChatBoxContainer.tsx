@@ -13,6 +13,7 @@ import { useHostId } from '@/shared/providers/HostIdProvider';
 import { workspaceSessionKeys } from '@/shared/hooks/workspaceSessionKeys';
 import { useWorkspaceExecution } from '@/shared/hooks/useWorkspaceExecution';
 import { useWorkspaceRepo } from '@/shared/hooks/useWorkspaceRepo';
+import { useWorkspaceLineage } from '@/shared/hooks/useWorkspaceLineage';
 import { useUserSystem } from '@/shared/hooks/useUserSystem';
 import WYSIWYGEditor from '@/shared/components/WYSIWYGEditor';
 import { useApprovalFeedbackOptional } from '../model/contexts/ApprovalFeedbackContext';
@@ -232,6 +233,51 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
   const isCaptain =
     allWorkspaces.find((ws) => ws.id === workspaceId)?.kind === 'orchestrator';
 
+  const [baseGuardUnlocked, setBaseGuardUnlocked] = useState(false);
+  useEffect(() => {
+    setBaseGuardUnlocked(false);
+  }, [workspaceId]);
+
+  const { data: workspaceLineage = [] } = useWorkspaceLineage(
+    !isCaptain ? workspaceId : undefined
+  );
+  const currentLineageNode = workspaceId
+    ? workspaceLineage.find((n) => n.workspaceId === workspaceId)
+    : undefined;
+  const activeChildIds = currentLineageNode?.childWorkspaceIds ?? [];
+  const isBaseLocked = activeChildIds.length > 0 && !baseGuardUnlocked;
+  const primaryChildId = activeChildIds[0];
+  const baseGuardBanner = isBaseLocked ? (
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs">
+      <div className="min-w-0">
+        <span className="font-semibold text-amber-200">
+          Workspace này đang làm nền cho {activeChildIds.length} workspace con
+        </span>
+        <span className="ml-1.5 text-amber-100/80">
+          — sửa code ở đây dễ gây conflict khi merge chuỗi.
+        </span>
+      </div>
+      <div className="flex items-center gap-1.5 shrink-0">
+        {primaryChildId && (
+          <button
+            type="button"
+            onClick={() => appNavigation.goToWorkspace(primaryChildId)}
+            className="rounded bg-brand px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-brand-hover"
+          >
+            Mở workspace con
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => setBaseGuardUnlocked(true)}
+          className="rounded border border-border bg-secondary/70 px-2 py-1 text-[11px] font-medium text-normal hover:bg-secondary hover:text-high"
+        >
+          Vẫn mở khóa chạy tại đây
+        </button>
+      </div>
+    </div>
+  ) : undefined;
+
   // Get entries early to extract pending approval for scratch key
   const { entries } = useEntries();
   const tokenUsageInfo = useTokenUsage();
@@ -422,6 +468,7 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
               branch?: string;
               destination?: string;
               head_sha?: string | null;
+              push_after?: boolean;
             };
             if (parsed.issue_id && parsed.branch && parsed.destination) {
               gitAction = {
@@ -433,6 +480,7 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
                 branch: parsed.branch,
                 destination: parsed.destination,
                 headSha: parsed.head_sha ?? null,
+                pushAfter: Boolean(parsed.push_after),
               };
             }
           } catch {
@@ -1271,6 +1319,8 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     return (
       <SessionChatBox<BaseCodingAgent>
         isCaptain={isCaptain}
+        composerLocked={isBaseLocked}
+        composerLockBanner={baseGuardBanner}
         status="idle"
         renderEditor={renderEditor}
         repoIds={repoIds}
@@ -1320,6 +1370,8 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     <>
       <SessionChatBox<BaseCodingAgent>
         isCaptain={isCaptain}
+        composerLocked={isBaseLocked}
+        composerLockBanner={baseGuardBanner}
         status={effectiveStatus}
         activity={agentActivity}
         animateRunningOutline={animateRunningOutline}

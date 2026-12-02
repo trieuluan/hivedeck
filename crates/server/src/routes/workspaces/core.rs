@@ -25,6 +25,8 @@ use crate::{DeploymentImpl, error::ApiError};
 pub struct DeleteWorkspaceQuery {
     #[serde(default)]
     pub delete_branches: bool,
+    #[serde(default)]
+    pub force: bool,
 }
 
 #[derive(Debug, Deserialize, TS)]
@@ -76,6 +78,15 @@ pub async fn update_workspace(
 ) -> Result<ResponseJson<ApiResponse<Workspace>>, ApiError> {
     let pool = &deployment.db().pool;
     let is_archiving = request.archived == Some(true) && !workspace.archived;
+    if is_archiving {
+        let children = super::lineage::find_active_child_workspaces(pool, workspace.id).await?;
+        if !children.is_empty() {
+            return Err(ApiError::Conflict(format!(
+                "Cannot archive workspace while {} child workspace(s) depend on its branch.",
+                children.len()
+            )));
+        }
+    }
 
     Workspace::update(
         pool,
@@ -110,6 +121,17 @@ pub async fn delete_workspace(
     State(deployment): State<DeploymentImpl>,
     Query(query): Query<DeleteWorkspaceQuery>,
 ) -> Result<(StatusCode, ResponseJson<ApiResponse<()>>), ApiError> {
+    if !query.force {
+        let children =
+            super::lineage::find_active_child_workspaces(&deployment.db().pool, workspace.id)
+                .await?;
+        if !children.is_empty() {
+            return Err(ApiError::Conflict(format!(
+                "Cannot delete workspace while {} child workspace(s) depend on its branch.",
+                children.len()
+            )));
+        }
+    }
     delete_workspace_and_cleanup(&deployment, workspace, query.delete_branches).await?;
     Ok((StatusCode::ACCEPTED, ResponseJson(ApiResponse::success(()))))
 }

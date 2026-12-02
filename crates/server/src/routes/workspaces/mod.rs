@@ -8,6 +8,7 @@ pub mod files;
 pub mod gh_cli_setup;
 pub mod git;
 pub mod integration;
+pub mod lineage;
 pub mod links;
 pub mod pr;
 pub mod repos;
@@ -31,6 +32,7 @@ pub fn router(deployment: &DeploymentImpl) -> Router<DeploymentImpl> {
                 .delete(core::delete_workspace),
         )
         .route("/messages/first", get(core::get_first_user_message))
+        .route("/lineage", get(lineage::get_workspace_lineage))
         .route("/seen", axum::routing::put(core::mark_seen))
         .route(
             "/mcp",

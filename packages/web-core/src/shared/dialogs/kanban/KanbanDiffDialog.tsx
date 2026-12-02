@@ -11,7 +11,9 @@ import {
   XIcon,
 } from '@phosphor-icons/react';
 import type { DiffStats } from 'shared/types';
+import type { WorkspaceWithStats } from '@vibe/ui/components/IssueWorkspaceCard';
 import { Dialog, DialogContent, DialogTitle } from '@vibe/ui/components/Dialog';
+import { Tooltip } from '@vibe/ui/components/Tooltip';
 import { cn } from '@/shared/lib/utils';
 import { sortDiffs } from '@/shared/lib/fileTreeUtils';
 import { useDiffStream } from '@/shared/hooks/useDiffStream';
@@ -35,6 +37,7 @@ export interface KanbanDiffTarget {
   issueTitle: string;
   workspaceId: string;
   workspaceName?: string | null;
+  workspaces?: WorkspaceWithStats[];
 }
 
 interface KanbanDiffDialogProps {
@@ -69,8 +72,37 @@ export function KanbanDiffDialog({
 }: KanbanDiffDialogProps) {
   const [diffStore] = useState(createWorkspaceDiffStore);
   const open = Boolean(target);
-  const workspaceId = target?.workspaceId ?? null;
-  const { diffs, isInitialized, error } = useDiffStream(workspaceId, open);
+  const [selectedWsId, setSelectedWsId] = useState<string | null>(null);
+  const [compareMode, setCompareMode] = useState<'parent' | 'root'>('parent');
+
+  useEffect(() => {
+    setSelectedWsId(target?.workspaceId ?? null);
+    setCompareMode('parent');
+  }, [target?.issueId, target?.workspaceId]);
+
+  const workspaceList = target?.workspaces ?? [];
+  const activeWs =
+    workspaceList.find(
+      (w) => (w.localWorkspaceId ?? w.id) === (selectedWsId ?? target?.workspaceId)
+    ) ?? null;
+  const workspaceId =
+    activeWs?.localWorkspaceId ?? activeWs?.id ?? target?.workspaceId ?? null;
+  const parentWs = activeWs?.parentWorkspaceId
+    ? (workspaceList.find(
+        (w) => (w.localWorkspaceId ?? w.id) === activeWs.parentWorkspaceId
+      ) ?? null)
+    : null;
+  const canCompareRoot =
+    (activeWs?.depth ?? 0) > 0 && Boolean(activeWs?.rootBranch);
+  const baseBranch = canCompareRoot
+    ? compareMode === 'root'
+      ? activeWs?.rootBranch
+      : (parentWs?.branch ?? activeWs?.targetBranch)
+    : null;
+
+  const { diffs, isInitialized, error } = useDiffStream(workspaceId, open, {
+    baseBranch,
+  });
 
   const mode = useDiffViewStore((s) => s.mode);
   const setMode = useDiffViewStore((s) => s.setMode);
@@ -78,12 +110,15 @@ export function KanbanDiffDialog({
   const setWrapText = useDiffViewStore((s) => s.setWrapText);
 
   const expanded = useUiPreferencesStore((s) => s.expanded);
+  const setExpanded = useUiPreferencesStore((s) => s.setExpanded);
   const setExpandedAll = useUiPreferencesStore((s) => s.setExpandedAll);
   const fileInView = useFileInViewStore((s) => s.fileInView);
 
   const [showFileList, setShowFileList] = useState(true);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
+  const [syncedDiffKey, setSyncedDiffKey] = useState<string | null>(null);
   const scrollToFileRef = useRef<ScrollToFileCallback | null>(null);
+  const currentDiffKey = `${workspaceId ?? target?.workspaceId ?? ''}:${baseBranch ?? ''}`;
 
   const sortedDiffs = useMemo(() => sortDiffs(diffs), [diffs]);
 
@@ -142,8 +177,11 @@ export function KanbanDiffDialog({
   );
 
   useEffect(() => {
-    if (!open) {
-      setSelectedFile(null);
+    if (!open || !isInitialized) {
+      if (!open) {
+        setSelectedFile(null);
+      }
+      setSyncedDiffKey(null);
       diffStore.getState().clearWorkspaceDiffData();
       return;
     }
@@ -161,7 +199,26 @@ export function KanbanDiffDialog({
       getFilesWithGitHubComments: noopGetFilesWithComments,
       getFirstCommentLineForFile: noopGetFirstCommentLine,
     });
-  }, [open, diffs, diffPaths, diffStats, diffStore]);
+    setSyncedDiffKey(currentDiffKey);
+  }, [open, isInitialized, currentDiffKey, diffs, diffPaths, diffStats, diffStore]);
+
+  useEffect(() => {
+    setSelectedFile(null);
+  }, [workspaceId, baseBranch]);
+
+  // If every file in this workspace/scope was persisted as collapsed, expand the
+  // first file on initial load so @pierre/diffs initializes its shadow layout
+  // instead of rendering zero-height containers.
+  const autoExpandedKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!open || syncedDiffKey !== currentDiffKey) return;
+    if (diffPathsList.length === 0) return;
+    if (autoExpandedKeyRef.current === currentDiffKey) return;
+    autoExpandedKeyRef.current = currentDiffKey;
+    if (allCollapsed) {
+      setExpanded(`diff:${diffPathsList[0]}`, true);
+    }
+  }, [open, syncedDiffKey, currentDiffKey, diffPathsList, allCollapsed, setExpanded]);
 
   useEffect(() => {
     return () => {
@@ -188,9 +245,9 @@ export function KanbanDiffDialog({
                   <DialogTitle className="truncate text-sm font-semibold text-high">
                     {target.issueTitle}
                   </DialogTitle>
-                  {target.workspaceName && (
+                  {(activeWs?.name ?? target.workspaceName) && (
                     <p className="truncate text-xs text-low">
-                      {target.workspaceName}
+                      {activeWs?.name ?? target.workspaceName}
                     </p>
                   )}
                 </div>
@@ -295,8 +352,9 @@ export function KanbanDiffDialog({
               <button
                 type="button"
                 onClick={() => {
+                  if (!workspaceId) return;
                   onOpenChange(false);
-                  onOpenWorkspace(target.issueId, target.workspaceId);
+                  onOpenWorkspace(target.issueId, workspaceId);
                 }}
                 className="inline-flex h-7 items-center gap-1.5 rounded border border-border/80 bg-secondary/50 px-2.5 text-xs font-medium text-normal transition-colors hover:bg-secondary hover:text-high"
               >
@@ -315,6 +373,88 @@ export function KanbanDiffDialog({
             </button>
           </div>
         </div>
+
+        {workspaceList.length >= 2 && (
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-panel px-4 py-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {workspaceList.map((ws) => {
+                const wsKey = ws.localWorkspaceId ?? ws.id;
+                const isActive = wsKey === workspaceId;
+                return (
+                  <button
+                    key={ws.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedWsId(wsKey);
+                      setCompareMode('parent');
+                    }}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded border px-2 py-1 text-xs transition-colors',
+                      isActive
+                        ? 'border-brand/70 bg-brand/15 font-semibold text-high'
+                        : 'border-border/70 bg-secondary/40 text-normal hover:bg-secondary'
+                    )}
+                  >
+                    {(ws.depth ?? 0) > 0 && (
+                      <span className="font-ibm-plex-mono text-[10px] text-sky-400">
+                        └─
+                      </span>
+                    )}
+                    <span className="max-w-[160px] truncate">
+                      {ws.name ?? ws.branch ?? 'Workspace'}
+                    </span>
+                    <span className="font-ibm-plex-mono text-[10px] tabular-nums">
+                      <span className="text-emerald-400">+{ws.linesAdded}</span>{' '}
+                      <span className="text-rose-400">-{ws.linesRemoved}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {canCompareRoot && (
+              <div className="inline-flex items-center gap-1 rounded border border-border/70 bg-secondary/40 p-0.5 text-xs">
+                <span className="px-1.5 text-[11px] text-low">
+                  Phạm vi diff:
+                </span>
+                <Tooltip
+                  content={`Chỉ xem phần nhánh này làm thêm so với nhánh cha (${parentWs?.branch ?? activeWs?.targetBranch ?? 'cha'})`}
+                  className="max-w-xs border border-border"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setCompareMode('parent')}
+                    className={cn(
+                      'rounded px-2 py-0.5 text-[11px] transition-colors',
+                      compareMode === 'parent'
+                        ? 'bg-secondary font-semibold text-high'
+                        : 'text-low hover:text-normal'
+                    )}
+                  >
+                    Chỉ nhánh này
+                  </button>
+                </Tooltip>
+                <Tooltip
+                  content={`Xem toàn bộ thay đổi gộp của cả chuỗi từ ${activeWs?.rootBranch ?? 'main'} đến nhánh này`}
+                  className="max-w-xs border border-border"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setCompareMode('root')}
+                    className={cn(
+                      'rounded px-2 py-0.5 text-[11px] transition-colors',
+                      compareMode === 'root'
+                        ? 'bg-brand/20 font-semibold text-brand'
+                        : 'text-low hover:text-normal'
+                    )}
+                  >
+                    Gộp cả chuỗi → {activeWs?.rootBranch}
+                  </button>
+                </Tooltip>
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="flex min-h-0 flex-1 overflow-hidden bg-primary">
           {!target ? null : error ? (
@@ -386,16 +526,28 @@ export function KanbanDiffDialog({
               )}
 
               <div className="min-w-0 flex-1 overflow-hidden">
-                <ChangesViewContext.Provider value={changesViewContextValue}>
-                  <ReviewProvider workspaceId={target.workspaceId}>
-                    <WorkspaceDiffStoreContext.Provider value={diffStore}>
-                      <ChangesPanelContainer
-                        className="h-full"
-                        workspaceId={target.workspaceId}
-                      />
-                    </WorkspaceDiffStoreContext.Provider>
-                  </ReviewProvider>
-                </ChangesViewContext.Provider>
+                {syncedDiffKey === currentDiffKey ? (
+                  <ChangesViewContext.Provider value={changesViewContextValue}>
+                    <ReviewProvider
+                      key={workspaceId ?? target.workspaceId}
+                      workspaceId={workspaceId ?? target.workspaceId}
+                    >
+                      <WorkspaceDiffStoreContext.Provider value={diffStore}>
+                        <ChangesPanelContainer
+                          key={currentDiffKey}
+                          className="h-full"
+                          workspaceId={workspaceId ?? target.workspaceId}
+                          disableVirtualizer
+                        />
+                      </WorkspaceDiffStoreContext.Provider>
+                    </ReviewProvider>
+                  </ChangesViewContext.Provider>
+                ) : (
+                  <div className="flex h-full items-center justify-center gap-2 text-sm text-low">
+                    <SpinnerIcon className="size-4 animate-spin" />
+                    <span>Đang tải diff...</span>
+                  </div>
+                )}
               </div>
             </>
           )}

@@ -18,7 +18,12 @@ import {
   PopoverTrigger,
 } from '@vibe/ui/components/Popover';
 import { ConfirmDialog } from '@vibe/ui/components/ConfirmDialog';
-import { kanbanApi, workspacesApi } from '@/shared/lib/api';
+import {
+  kanbanApi,
+  workspacesApi,
+  type ShipIssueWorkspacesResponse,
+} from '@/shared/lib/api';
+import type { WorkspaceWithStats } from '@vibe/ui/components/IssueWorkspaceCard';
 import { useBranchStatus } from '@/shared/hooks/useBranchStatus';
 import { useWorkspaceRepo } from '@/shared/hooks/useWorkspaceRepo';
 import { useMerge } from '@/shared/hooks/useMerge';
@@ -131,6 +136,8 @@ export interface InReviewApprovalPopupProps {
   workspaceId: string;
   branch: string;
   hasCodeChanges?: boolean;
+  workspaces?: WorkspaceWithStats[];
+  onOpenWorkspace?: (workspaceId: string) => void;
   onApprovedWithoutChanges?: () => Promise<void> | void;
   onMerged?: () => Promise<void> | void;
 }
@@ -141,6 +148,8 @@ export function InReviewApprovalPopup({
   workspaceId,
   branch,
   hasCodeChanges = true,
+  workspaces = [],
+  onOpenWorkspace,
   onApprovedWithoutChanges,
   onMerged,
 }: InReviewApprovalPopupProps) {
@@ -175,12 +184,31 @@ export function InReviewApprovalPopup({
     'approve' | 'merge' | 'push' | 'abort' | null
   >(null);
   const [error, setError] = useState<string | null>(null);
+  const [chainMode, setChainMode] = useState<'to_root' | 'to_parent'>('to_root');
+  const [selectedTipIds, setSelectedTipIds] = useState<string[]>([]);
+  const [shipOutcome, setShipOutcome] =
+    useState<ShipIssueWorkspacesResponse | null>(null);
   const popoverId = `in-review-approval-${issue.id}`;
+
+  const leafTips = useMemo(
+    () => workspaces.filter((w) => w.isLeafTip !== false),
+    [workspaces]
+  );
+  const isMultiWorkspace = workspaces.length >= 2;
+  const isSingleStackedChain =
+    isMultiWorkspace && leafTips.length === 1 && (leafTips[0]?.depth ?? 0) > 0;
+  const isMultiTipForest = isMultiWorkspace && leafTips.length > 1;
+  const rootBranchName =
+    leafTips[0]?.rootBranch ?? targetBranchName;
 
   useEffect(() => {
     if (!open) return;
     setError(null);
-  }, [open]);
+    setShipOutcome(null);
+    setChainMode('to_root');
+    const defaultTip = leafTips[0]?.localWorkspaceId ?? leafTips[0]?.id ?? workspaceId;
+    setSelectedTipIds(defaultTip ? [defaultTip] : []);
+  }, [open, leafTips, workspaceId]);
 
   const invalidateProject = useCallback(async () => {
     await refreshShapeSource(PROJECT_ISSUES_SHAPE, {
@@ -282,30 +310,46 @@ export function InReviewApprovalPopup({
     }
   };
 
-  const confirmGit = async (action: 'merge' | 'push') => {
+  const confirmGit = async (
+    action: 'merge' | 'push' | 'push_ws'
+  ) => {
     if (!repoId || !headOid) return;
+    const destLabel =
+      action === 'push_ws' ? branch : rootBranchName;
     const title =
       action === 'merge'
-        ? t('review.mergeConfirmTitle', 'Merge branch')
-        : t('review.pushConfirmTitle', 'Push branch');
+        ? isMultiWorkspace
+          ? t('review.mergeMultiConfirmTitle', 'Merge workspace đã chọn')
+          : t('review.mergeConfirmTitle', 'Merge branch')
+        : action === 'push_ws'
+          ? t('review.pushWsConfirmTitle', 'Push nhánh workspace')
+          : t('review.pushMainConfirmTitle', 'Push nhánh gốc');
     const confirmText =
       action === 'merge'
         ? t('review.merge', 'Merge')
-        : t('review.push', 'Push');
+        : action === 'push_ws'
+          ? t('review.pushWs', 'Push nhánh WS')
+          : t('review.pushMain', 'Push {{branch}}', { branch: destLabel });
     const result = await ConfirmDialog.show({
       title,
       message:
         action === 'merge'
-          ? t(
-              'review.mergeConfirmMessage',
-              'Merge branch vào target. Hành động này sẽ không push.'
-            )
-          : t('review.pushConfirmMessage', 'Push branch lên remote.'),
+          ? isSingleStackedChain && chainMode === 'to_root'
+            ? `Merge cả chuỗi vào ${destLabel}. Hành động này sẽ không push.`
+            : isMultiTipForest
+              ? `Merge ${selectedTipIds.length} nhánh đã chọn vào ${destLabel}.`
+              : t(
+                  'review.mergeConfirmMessage',
+                  'Merge branch vào target. Hành động này sẽ không push.'
+                )
+          : action === 'push_ws'
+            ? `Push nhánh workspace (${branch}) lên remote để mở PR.`
+            : `Push nhánh ${destLabel} lên remote.`,
       confirmText,
       cancelText: t('common:buttons.cancel'),
       variant: action === 'merge' ? 'merge' : 'info',
       target: {
-        label: branch,
+        label: destLabel,
         branch: headOid,
       },
     });
@@ -313,12 +357,57 @@ export function InReviewApprovalPopup({
 
     try {
       if (action === 'merge') {
+        if (isMultiWorkspace) {
+          setBusy('merge');
+          setError(null);
+          const ids = isSingleStackedChain
+            ? [leafTips[0].localWorkspaceId ?? leafTips[0].id]
+            : selectedTipIds;
+          const res = await kanbanApi.shipIssueWorkspaces(issue.id, {
+            workspaceIds: ids,
+            mode: isSingleStackedChain ? chainMode : 'to_root',
+            push: false,
+          });
+          setShipOutcome(res);
+          if (res.failedAt) {
+            setError(
+              `Conflict ở workspace ${res.failedAt.workspaceId.slice(0, 8)} → ${res.failedAt.targetBranch}: ${res.failedAt.conflictedFiles.join(', ') || res.failedAt.message}`
+            );
+            await invalidateProject();
+            return;
+          }
+          if (res.mergedToRoot) {
+            await handleMergeSuccess();
+          } else {
+            setOpen(false);
+            await invalidateProject();
+          }
+          return;
+        }
         await mergeMutation.mutateAsync({ repoId });
+      } else if (action === 'push_ws') {
+        await pushMutation.mutateAsync({
+          repo_id: repoId,
+          await_approval: false,
+        });
       } else {
-        await pushMutation.mutateAsync({ repo_id: repoId });
+        setBusy('push');
+        setError(null);
+        const pushRes = await workspacesApi.push(workspaceId, {
+          repo_id: repoId,
+          await_approval: false,
+          target: 'target_branch',
+        });
+        if (!pushRes.success) {
+          setError(pushRes.message ?? `Push ${destLabel} thất bại.`);
+          return;
+        }
+        handleGitSuccess();
       }
     } catch (err) {
       handleGitError(err);
+    } finally {
+      setBusy(null);
     }
   };
 
@@ -550,6 +639,121 @@ export function InReviewApprovalPopup({
               )}
             </div>
           )}
+          {isSingleStackedChain && (
+            <div className="space-y-1.5 rounded border border-border/70 bg-panel p-2 text-xs">
+              <div className="flex flex-wrap items-center gap-1 text-[11px] text-normal">
+                <span className="font-semibold text-sky-300">
+                  Chuỗi {workspaces.length} tầng
+                </span>
+                <span className="text-low">→ {rootBranchName}</span>
+              </div>
+              <label className="flex cursor-pointer items-start gap-2 rounded border border-border/60 p-1.5 hover:bg-secondary/40">
+                <input
+                  type="radio"
+                  name={`chain-mode-${issue.id}`}
+                  checked={chainMode === 'to_root'}
+                  onChange={() => setChainMode('to_root')}
+                  className="mt-0.5"
+                />
+                <span>
+                  <span className="block font-medium text-high">
+                    Merge cả chuỗi về {rootBranchName}
+                  </span>
+                  <span className="block text-[10px] text-low">
+                    Gộp tuần tự từ ngọn về gốc rồi chuyển Done
+                  </span>
+                </span>
+              </label>
+              <label className="flex cursor-pointer items-start gap-2 rounded border border-border/60 p-1.5 hover:bg-secondary/40">
+                <input
+                  type="radio"
+                  name={`chain-mode-${issue.id}`}
+                  checked={chainMode === 'to_parent'}
+                  onChange={() => setChainMode('to_parent')}
+                  className="mt-0.5"
+                />
+                <span>
+                  <span className="block font-medium text-normal">
+                    Chỉ merge vào nhánh cha
+                  </span>
+                  <span className="block text-[10px] text-low">
+                    Gộp nội bộ, giữ card ở In Review
+                  </span>
+                </span>
+              </label>
+            </div>
+          )}
+
+          {isMultiTipForest && (
+            <div className="space-y-1.5 rounded border border-border/70 bg-panel p-2 text-xs">
+              <div className="text-[11px] font-semibold text-normal">
+                Chọn nhánh đích cần Ship → {rootBranchName}
+              </div>
+              {leafTips.map((tip) => {
+                const tipId = tip.localWorkspaceId ?? tip.id;
+                const checked = selectedTipIds.includes(tipId);
+                const mergedOk =
+                  shipOutcome?.succeededWorkspaceIds.includes(tipId) ?? false;
+                const failedHere = shipOutcome?.failedAt?.workspaceId === tipId;
+                return (
+                  <label
+                    key={tip.id}
+                    className={cn(
+                      'flex cursor-pointer items-start gap-2 rounded border p-1.5 transition-colors',
+                      failedHere
+                        ? 'border-rose-500/50 bg-rose-500/10'
+                        : mergedOk
+                          ? 'border-emerald-500/40 bg-emerald-500/10'
+                          : checked
+                            ? 'border-brand/50 bg-brand/10'
+                            : 'border-border/60 hover:bg-secondary/40'
+                    )}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={mergedOk}
+                      onChange={() =>
+                        setSelectedTipIds((prev) =>
+                          prev.includes(tipId)
+                            ? prev.filter((id) => id !== tipId)
+                            : [...prev, tipId]
+                        )
+                      }
+                      className="mt-0.5"
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-medium text-high">
+                        {tip.name ?? tip.branch ?? 'Workspace'}
+                      </span>
+                      <span className="block text-[10px] text-low">
+                        +{tip.linesAdded} -{tip.linesRemoved}
+                        {(tip.depth ?? 0) > 0 ? ' · kèm nhánh nền' : ''}
+                        {mergedOk ? ' · ✓ Đã merge' : ''}
+                      </span>
+                    </span>
+                  </label>
+                );
+              })}
+              <p className="text-[10px] text-low">
+                Tự rebase sạch giữ nguyên quyền duyệt; nếu có conflict sẽ dừng tại nhánh đó.
+              </p>
+            </div>
+          )}
+
+          {shipOutcome?.failedAt && onOpenWorkspace && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onOpenWorkspace(shipOutcome.failedAt!.workspaceId);
+              }}
+              className="inline-flex h-7 w-full items-center justify-center rounded border border-rose-500/50 bg-rose-500/15 px-2.5 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/25"
+            >
+              Mở workspace bị conflict để xử lý
+            </button>
+          )}
+
           <div className="grid grid-cols-2 gap-1.5">
             <button
               type="button"
@@ -559,6 +763,7 @@ export function InReviewApprovalPopup({
                 !gitUnlocked ||
                 !repoId ||
                 !headOid ||
+                (isMultiTipForest && selectedTipIds.length === 0) ||
                 runningAction !== null
               }
               aria-busy={runningAction === 'merge'}
@@ -577,7 +782,13 @@ export function InReviewApprovalPopup({
               ) : (
                 <GitMergeIcon className="size-3.5" weight="bold" />
               )}
-              {t('review.merge', 'Merge')}
+              {isSingleStackedChain
+                ? chainMode === 'to_root'
+                  ? 'Merge chuỗi'
+                  : 'Merge vào cha'
+                : isMultiTipForest
+                  ? `Merge (${selectedTipIds.length})`
+                  : t('review.merge', 'Merge')}
             </button>
             <button
               type="button"
@@ -605,9 +816,24 @@ export function InReviewApprovalPopup({
               ) : (
                 <PaperPlaneTiltIcon className="size-3.5" weight="bold" />
               )}
-              {t('review.push', 'Push')}
+              {t('review.pushMainLabel', 'Push {{branch}}', {
+                branch: rootBranchName,
+              })}
             </button>
           </div>
+          {gitUnlocked && (
+            <div className="flex items-center justify-between text-[10px] text-low">
+              <span>Hoặc đẩy nhánh riêng mở PR:</span>
+              <button
+                type="button"
+                disabled={runningAction !== null || !repoId || !headOid}
+                onClick={() => void confirmGit('push_ws')}
+                className="font-medium text-sky-400 hover:underline disabled:opacity-50"
+              >
+                ↗ Push nhánh WS
+              </button>
+            </div>
+          )}
           {commitsBehind > 0 && !hasConflicts && repoId && (
             <button
               type="button"

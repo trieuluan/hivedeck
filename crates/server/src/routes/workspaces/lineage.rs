@@ -1,0 +1,440 @@
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    process::Command,
+};
+
+use chrono::{DateTime, Utc};
+use deployment::Deployment;
+use serde::{Deserialize, Serialize};
+use sqlx::{FromRow, SqlitePool};
+use ts_rs::TS;
+use uuid::Uuid;
+
+use crate::error::ApiError;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkspaceRelationKind {
+    Root,
+    Stacked,
+    Parallel,
+    Divergent,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceLineageNode {
+    pub workspace_id: Uuid,
+    pub issue_id: Uuid,
+    pub branch: String,
+    pub target_branch: Option<String>,
+    pub parent_workspace_id: Option<Uuid>,
+    pub root_branch: Option<String>,
+    pub depth: usize,
+    pub relation_kind: WorkspaceRelationKind,
+    pub is_leaf_tip: bool,
+    pub child_workspace_ids: Vec<Uuid>,
+}
+
+#[derive(Debug, Clone)]
+pub struct LineageInput {
+    pub workspace_id: Uuid,
+    pub issue_id: Uuid,
+    pub branch: String,
+    pub target_branch: Option<String>,
+    pub repo_id: Option<Uuid>,
+    pub repo_path: Option<PathBuf>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, FromRow)]
+struct LineageDbRow {
+    workspace_id: Uuid,
+    issue_id: Uuid,
+    branch: String,
+    target_branch: Option<String>,
+    repo_id: Option<Uuid>,
+    repo_path: Option<String>,
+    created_at: DateTime<Utc>,
+}
+
+impl From<LineageDbRow> for LineageInput {
+    fn from(r: LineageDbRow) -> Self {
+        Self {
+            workspace_id: r.workspace_id,
+            issue_id: r.issue_id,
+            branch: r.branch,
+            target_branch: r.target_branch,
+            repo_id: r.repo_id,
+            repo_path: r.repo_path.map(PathBuf::from),
+            created_at: r.created_at,
+        }
+    }
+}
+
+fn git_is_ancestor(parent: &LineageInput, child: &LineageInput) -> bool {
+    if parent.repo_id != child.repo_id {
+        return false;
+    }
+    let Some(repo_path) = &child.repo_path else {
+        return false;
+    };
+    if parent.branch == child.branch {
+        return false;
+    }
+    Command::new("git")
+        .args(["merge-base", "--is-ancestor", &parent.branch, &child.branch])
+        .current_dir(repo_path)
+        .output()
+        .is_ok_and(|out| out.status.success())
+}
+
+/// Build an ordered DFS forest of workspace lineage for a single issue.
+pub fn compute_issue_lineage(
+    inputs: &[LineageInput],
+    is_ancestor: impl Fn(&LineageInput, &LineageInput) -> bool,
+) -> Vec<WorkspaceLineageNode> {
+    if inputs.is_empty() {
+        return Vec::new();
+    }
+
+    let mut sorted: Vec<&LineageInput> = inputs.iter().collect();
+    sorted.sort_by_key(|w| (w.created_at, w.workspace_id));
+    let by_id: HashMap<Uuid, &LineageInput> =
+        sorted.iter().map(|w| (w.workspace_id, *w)).collect();
+
+    let mut parent_of: HashMap<Uuid, Uuid> = HashMap::new();
+
+    for w in &sorted {
+        // 1. Explicit target_branch match against another workspace's branch on the same card.
+        let explicit_parent = w.target_branch.as_deref().and_then(|tb| {
+            sorted
+                .iter()
+                .filter(|p| p.workspace_id != w.workspace_id && p.branch == tb)
+                .min_by_key(|p| {
+                    let older_bias = i32::from(p.created_at > w.created_at);
+                    (older_bias, p.created_at, p.workspace_id)
+                })
+                .map(|p| p.workspace_id)
+        });
+
+        if let Some(pid) = explicit_parent {
+            parent_of.insert(w.workspace_id, pid);
+            continue;
+        }
+
+        // 2. Git ancestor fallback with transitive reduction.
+        let ancestors: Vec<&LineageInput> = sorted
+            .iter()
+            .copied()
+            .filter(|p| {
+                p.workspace_id != w.workspace_id
+                    && p.branch != w.branch
+                    && is_ancestor(p, w)
+                    && (!is_ancestor(w, p)
+                        || (p.created_at, p.workspace_id) < (w.created_at, w.workspace_id))
+            })
+            .collect();
+
+        if !ancestors.is_empty() {
+            let nearest = ancestors
+                .iter()
+                .copied()
+                .filter(|a| {
+                    !ancestors.iter().any(|b| {
+                        b.workspace_id != a.workspace_id
+                            && is_ancestor(a, b)
+                            && !is_ancestor(b, a)
+                    })
+                })
+                .max_by_key(|p| (p.created_at, p.workspace_id));
+
+            if let Some(pid) = nearest {
+                parent_of.insert(w.workspace_id, pid.workspace_id);
+            }
+        }
+    }
+
+    // 3. Cycle guard.
+    let ids: Vec<Uuid> = sorted.iter().map(|w| w.workspace_id).collect();
+    for id in &ids {
+        let mut seen = HashSet::new();
+        let mut cur = *id;
+        while let Some(&pid) = parent_of.get(&cur) {
+            if !seen.insert(cur) {
+                parent_of.remove(&cur);
+                break;
+            }
+            cur = pid;
+        }
+    }
+
+    // 4. Children map & root metadata.
+    let mut children_of: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
+    for w in &sorted {
+        if let Some(&pid) = parent_of.get(&w.workspace_id) {
+            children_of.entry(pid).or_default().push(w.workspace_id);
+        }
+    }
+
+    let roots: Vec<Uuid> = sorted
+        .iter()
+        .filter(|w| !parent_of.contains_key(&w.workspace_id))
+        .map(|w| w.workspace_id)
+        .collect();
+
+    let root_targets: HashSet<Option<&str>> = roots
+        .iter()
+        .map(|rid| by_id[rid].target_branch.as_deref())
+        .collect();
+
+    let root_relation = if roots.len() <= 1 {
+        WorkspaceRelationKind::Root
+    } else if root_targets.len() <= 1 {
+        WorkspaceRelationKind::Parallel
+    } else {
+        WorkspaceRelationKind::Divergent
+    };
+
+    let mut out = Vec::with_capacity(sorted.len());
+
+    fn push_dfs(
+        id: Uuid,
+        depth: usize,
+        root_branch: Option<String>,
+        by_id: &HashMap<Uuid, &LineageInput>,
+        parent_of: &HashMap<Uuid, Uuid>,
+        children_of: &HashMap<Uuid, Vec<Uuid>>,
+        root_relation: WorkspaceRelationKind,
+        out: &mut Vec<WorkspaceLineageNode>,
+    ) {
+        let w = by_id[&id];
+        let children = children_of.get(&id).cloned().unwrap_or_default();
+        let parent_id = parent_of.get(&id).copied();
+        let relation_kind = if parent_id.is_some() {
+            WorkspaceRelationKind::Stacked
+        } else {
+            root_relation
+        };
+        let resolved_root_branch = root_branch.or_else(|| w.target_branch.clone());
+
+        out.push(WorkspaceLineageNode {
+            workspace_id: id,
+            issue_id: w.issue_id,
+            branch: w.branch.clone(),
+            target_branch: w.target_branch.clone(),
+            parent_workspace_id: parent_id,
+            root_branch: resolved_root_branch.clone(),
+            depth,
+            relation_kind,
+            is_leaf_tip: children.is_empty(),
+            child_workspace_ids: children.clone(),
+        });
+
+        for cid in children {
+            push_dfs(
+                cid,
+                depth + 1,
+                resolved_root_branch.clone(),
+                by_id,
+                parent_of,
+                children_of,
+                root_relation,
+                out,
+            );
+        }
+    }
+
+    for rid in roots {
+        push_dfs(
+            rid,
+            0,
+            None,
+            &by_id,
+            &parent_of,
+            &children_of,
+            root_relation,
+            &mut out,
+        );
+    }
+
+    out
+}
+
+pub async fn load_issue_lineage(
+    pool: &SqlitePool,
+    issue_id: Uuid,
+) -> Result<Vec<WorkspaceLineageNode>, ApiError> {
+    let rows: Vec<LineageDbRow> = sqlx::query_as(
+        r#"SELECT iw.workspace_id,
+                  iw.issue_id,
+                  w.branch,
+                  (SELECT wr.target_branch FROM workspace_repos wr WHERE wr.workspace_id = w.id LIMIT 1) AS target_branch,
+                  (SELECT wr.repo_id FROM workspace_repos wr WHERE wr.workspace_id = w.id LIMIT 1) AS repo_id,
+                  (SELECT r.path FROM workspace_repos wr JOIN repos r ON r.id = wr.repo_id WHERE wr.workspace_id = w.id LIMIT 1) AS repo_path,
+                  w.created_at
+           FROM issue_workspaces iw
+           JOIN workspaces w ON w.id = iw.workspace_id
+           WHERE iw.issue_id = ? AND w.archived = 0
+           ORDER BY w.created_at ASC"#,
+    )
+    .bind(issue_id)
+    .fetch_all(pool)
+    .await?;
+
+    let inputs: Vec<LineageInput> = rows.into_iter().map(Into::into).collect();
+    Ok(compute_issue_lineage(&inputs, git_is_ancestor))
+}
+
+pub async fn load_project_lineage(
+    pool: &SqlitePool,
+    project_id: Uuid,
+) -> Result<Vec<WorkspaceLineageNode>, ApiError> {
+    let rows: Vec<LineageDbRow> = sqlx::query_as(
+        r#"SELECT iw.workspace_id,
+                  iw.issue_id,
+                  w.branch,
+                  (SELECT wr.target_branch FROM workspace_repos wr WHERE wr.workspace_id = w.id LIMIT 1) AS target_branch,
+                  (SELECT wr.repo_id FROM workspace_repos wr WHERE wr.workspace_id = w.id LIMIT 1) AS repo_id,
+                  (SELECT r.path FROM workspace_repos wr JOIN repos r ON r.id = wr.repo_id WHERE wr.workspace_id = w.id LIMIT 1) AS repo_path,
+                  w.created_at
+           FROM issue_workspaces iw
+           JOIN issues i ON i.id = iw.issue_id
+           JOIN workspaces w ON w.id = iw.workspace_id
+           WHERE i.project_id = ? AND w.archived = 0
+           ORDER BY w.created_at ASC"#,
+    )
+    .bind(project_id)
+    .fetch_all(pool)
+    .await?;
+
+    let mut by_issue: HashMap<Uuid, Vec<LineageInput>> = HashMap::new();
+    for row in rows {
+        by_issue.entry(row.issue_id).or_default().push(row.into());
+    }
+
+    let mut all_nodes = Vec::new();
+    for (_, inputs) in by_issue {
+        all_nodes.extend(compute_issue_lineage(&inputs, git_is_ancestor));
+    }
+    Ok(all_nodes)
+}
+
+/// Returns active child workspaces on the same issue that depend on `workspace_id`'s branch.
+pub async fn find_active_child_workspaces(
+    pool: &SqlitePool,
+    workspace_id: Uuid,
+) -> Result<Vec<Uuid>, ApiError> {
+    let issue_id: Option<Uuid> =
+        sqlx::query_scalar("SELECT issue_id FROM issue_workspaces WHERE workspace_id = ?")
+            .bind(workspace_id)
+            .fetch_optional(pool)
+            .await?;
+
+    let Some(issue_id) = issue_id else {
+        return Ok(Vec::new());
+    };
+
+    let nodes = load_issue_lineage(pool, issue_id).await?;
+    Ok(nodes
+        .into_iter()
+        .find(|n| n.workspace_id == workspace_id)
+        .map(|n| n.child_workspace_ids)
+        .unwrap_or_default())
+}
+
+pub async fn get_workspace_lineage(
+    axum::Extension(workspace): axum::Extension<db::models::workspace::Workspace>,
+    axum::extract::State(deployment): axum::extract::State<crate::DeploymentImpl>,
+) -> Result<axum::response::Json<utils::response::ApiResponse<Vec<WorkspaceLineageNode>>>, ApiError> {
+    let pool = &deployment.db().pool;
+    let issue_id: Option<Uuid> =
+        sqlx::query_scalar("SELECT issue_id FROM issue_workspaces WHERE workspace_id = ?")
+            .bind(workspace.id)
+            .fetch_optional(pool)
+            .await?;
+    let nodes = match issue_id {
+        Some(iid) => load_issue_lineage(pool, iid).await?,
+        None => Vec::new(),
+    };
+    Ok(axum::response::Json(utils::response::ApiResponse::success(nodes)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Duration;
+
+    fn mk_input(id_byte: u8, mins: i64, branch: &str, target: &str) -> LineageInput {
+        LineageInput {
+            workspace_id: Uuid::from_bytes([id_byte; 16]),
+            issue_id: Uuid::from_bytes([99; 16]),
+            branch: branch.to_string(),
+            target_branch: Some(target.to_string()),
+            repo_id: Some(Uuid::from_bytes([1; 16])),
+            repo_path: None,
+            created_at: DateTime::UNIX_EPOCH + Duration::minutes(mins),
+        }
+    }
+
+    #[test]
+    fn stacked_chain_with_transitive_reduction() {
+        let ws1 = mk_input(1, 0, "vk/ws1", "main");
+        let ws2 = mk_input(2, 10, "vk/ws2", "vk/ws1");
+        let ws3 = mk_input(3, 20, "vk/ws3", "main"); // fallback via git ancestor
+        let inputs = vec![ws1.clone(), ws2.clone(), ws3.clone()];
+
+        let nodes = compute_issue_lineage(&inputs, |a, b| {
+            matches!(
+                (a.branch.as_str(), b.branch.as_str()),
+                ("vk/ws1", "vk/ws2") | ("vk/ws1", "vk/ws3") | ("vk/ws2", "vk/ws3")
+            )
+        });
+
+        assert_eq!(nodes.len(), 3);
+        assert_eq!(nodes[0].workspace_id, ws1.workspace_id);
+        assert_eq!(nodes[0].depth, 0);
+        assert_eq!(nodes[0].relation_kind, WorkspaceRelationKind::Root);
+        assert!(!nodes[0].is_leaf_tip);
+
+        assert_eq!(nodes[1].workspace_id, ws2.workspace_id);
+        assert_eq!(nodes[1].parent_workspace_id, Some(ws1.workspace_id));
+        assert_eq!(nodes[1].depth, 1);
+        assert_eq!(nodes[1].relation_kind, WorkspaceRelationKind::Stacked);
+
+        assert_eq!(nodes[2].workspace_id, ws3.workspace_id);
+        assert_eq!(nodes[2].parent_workspace_id, Some(ws2.workspace_id));
+        assert_eq!(nodes[2].depth, 2);
+        assert_eq!(nodes[2].root_branch.as_deref(), Some("main"));
+        assert!(nodes[2].is_leaf_tip);
+    }
+
+    #[test]
+    fn forest_fork_and_parallel_root() {
+        let ws1 = mk_input(1, 0, "vk/ws1", "main");
+        let ws2 = mk_input(2, 10, "vk/ws2", "vk/ws1");
+        let ws3 = mk_input(3, 20, "vk/ws3", "vk/ws1");
+        let ws4 = mk_input(4, 30, "vk/ws4", "main");
+        let inputs = vec![ws1.clone(), ws2.clone(), ws3.clone(), ws4.clone()];
+
+        let nodes = compute_issue_lineage(&inputs, |_, _| false);
+        assert_eq!(nodes.len(), 4);
+        assert_eq!(nodes[0].workspace_id, ws1.workspace_id);
+        assert_eq!(nodes[0].relation_kind, WorkspaceRelationKind::Parallel);
+        assert_eq!(nodes[0].child_workspace_ids.len(), 2);
+
+        assert_eq!(nodes[1].workspace_id, ws2.workspace_id);
+        assert_eq!(nodes[1].depth, 1);
+        assert!(nodes[1].is_leaf_tip);
+
+        assert_eq!(nodes[2].workspace_id, ws3.workspace_id);
+        assert_eq!(nodes[2].depth, 1);
+        assert!(nodes[2].is_leaf_tip);
+
+        assert_eq!(nodes[3].workspace_id, ws4.workspace_id);
+        assert_eq!(nodes[3].depth, 0);
+        assert_eq!(nodes[3].relation_kind, WorkspaceRelationKind::Parallel);
+        assert!(nodes[3].is_leaf_tip);
+    }
+}

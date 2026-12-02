@@ -16,6 +16,8 @@ use crate::{
 pub struct DiffStreamQuery {
     #[serde(default)]
     pub stats_only: bool,
+    #[serde(default)]
+    pub base_branch: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -45,8 +47,11 @@ pub async fn stream_workspace_diff_ws(
 ) -> impl IntoResponse {
     let _ = deployment.container().touch(&workspace).await;
     let stats_only = params.stats_only;
+    let base_branch = params.base_branch;
     ws.on_upgrade(move |socket| async move {
-        if let Err(e) = handle_workspace_diff_ws(socket, deployment, workspace, stats_only).await {
+        if let Err(e) =
+            handle_workspace_diff_ws(socket, deployment, workspace, stats_only, base_branch).await
+        {
             tracing::warn!("diff WS closed: {}", e);
         }
     })
@@ -57,13 +62,14 @@ async fn handle_workspace_diff_ws(
     deployment: DeploymentImpl,
     workspace: db::models::workspace::Workspace,
     stats_only: bool,
+    base_branch: Option<String>,
 ) -> anyhow::Result<()> {
     use futures_util::{StreamExt, TryStreamExt};
     use utils::log_msg::LogMsg;
 
     let stream = deployment
         .container()
-        .stream_diff(&workspace, stats_only)
+        .stream_diff_with_base(&workspace, stats_only, base_branch.as_deref())
         .await?;
 
     let mut stream = stream.map_ok(|msg: LogMsg| msg.to_ws_message_unchecked());

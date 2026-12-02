@@ -387,6 +387,18 @@ struct McpIssueGitRequest {
     issue_id: Uuid,
     #[schemars(description = "The repository ID to merge/push in the linked workspace")]
     repo_id: Uuid,
+    #[schemars(description = "Optional specific workspace ID when the issue has multiple workspaces")]
+    #[serde(default)]
+    workspace_id: Option<Uuid>,
+    #[schemars(description = "Optional list of tip workspace IDs to ship together (for multi-branch cards)")]
+    #[serde(default)]
+    workspace_ids: Option<Vec<Uuid>>,
+    #[schemars(description = "Chain merge mode when workspaces are stacked: 'to_root' (default, merge chain to main) or 'to_parent'")]
+    #[serde(default)]
+    mode: Option<String>,
+    #[schemars(description = "When true, push the target branch (e.g. main) to remote after merging")]
+    #[serde(default)]
+    push_target: Option<bool>,
 }
 
 #[derive(Debug, Serialize, schemars::JsonSchema)]
@@ -397,6 +409,9 @@ struct McpIssueGitResponse {
     repo_id: String,
     #[schemars(description = "Whether the action succeeded")]
     success: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(description = "For push_issue, which target was pushed ('workspace' or 'target_branch')")]
+    target: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -407,6 +422,12 @@ struct McpPushIssueRequest {
     repo_id: Uuid,
     #[schemars(description = "Use force push when the remote branch has moved")]
     force: Option<bool>,
+    #[schemars(description = "Optional specific workspace ID when the issue has multiple workspaces")]
+    #[serde(default)]
+    workspace_id: Option<Uuid>,
+    #[schemars(description = "Which branch to push: pass 'target_branch' when pushing main/master/base branch; pass 'workspace' (default) only when pushing the workspace feature branch for a PR.")]
+    #[serde(default)]
+    target: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1090,27 +1111,131 @@ impl McpServer {
         })
     }
 
-    async fn linked_workspace_id(&self, issue_id: Uuid) -> Result<Uuid, ToolError> {
+    async fn linked_workspace_id(
+        &self,
+        issue_id: Uuid,
+        explicit_id: Option<Uuid>,
+    ) -> Result<Uuid, ToolError> {
+        if let Some(id) = explicit_id {
+            return Ok(id);
+        }
         let url = self.url("/api/workspace-issue-links");
         let links: Vec<IssueWorkspaceLinkRow> = self
             .send_json(self.client.get(&url))
             .await
             .map_err(|e| ToolError::message(format!("failed to resolve linked workspace: {e}")))?;
-        links
+        let matching: Vec<Uuid> = links
             .into_iter()
-            .find(|link| link.issue_id == issue_id)
+            .filter(|link| link.issue_id == issue_id)
             .map(|link| link.workspace_id)
-            .ok_or_else(|| ToolError::message(format!("issue {issue_id} has no linked workspace")))
+            .collect();
+        match matching.len() {
+            0 => Err(ToolError::message(format!(
+                "issue {issue_id} has no linked workspace"
+            ))),
+            1 => Ok(matching[0]),
+            _ => {
+                // Consult lineage endpoint to resolve a single leaf tip if stacked;
+                // otherwise reject ambiguity so the caller specifies workspace_id(s).
+                let lineage_url = self.url(&format!("/api/issues/{issue_id}/workspace-lineage"));
+                if let Ok(nodes) = self
+                    .send_json::<Vec<serde_json::Value>>(self.client.get(&lineage_url))
+                    .await
+                {
+                    let tips: Vec<(String, String)> = nodes
+                        .iter()
+                        .filter(|n| n.get("isLeafTip").and_then(|v| v.as_bool()) == Some(true))
+                        .filter_map(|n| {
+                            Some((
+                                n.get("workspaceId")?.as_str()?.to_string(),
+                                n.get("branch")?.as_str()?.to_string(),
+                            ))
+                        })
+                        .collect();
+                    if tips.len() == 1
+                        && let Ok(tip_uuid) = Uuid::parse_str(&tips[0].0)
+                    {
+                        return Ok(tip_uuid);
+                    }
+                    if tips.len() > 1 {
+                        let list = tips
+                            .iter()
+                            .map(|(id, br)| format!("{id} ({br})"))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        return Err(ToolError::message(format!(
+                            "issue {issue_id} has multiple independent workspace tips: {list}. Specify workspace_id or workspace_ids."
+                        )));
+                    }
+                }
+                Ok(matching[0])
+            }
+        }
     }
 
     #[tool(
-        description = "Merge the linked workspace branch for an issue into its target branch. Call directly when the owner asks to merge: if the revision is not yet approved, the server automatically opens an inline confirmation card in chat and executes upon approval."
+        description = "Merge the linked workspace branch (or stacked chain) for an issue into its target branch. Supports optional workspace_id, workspace_ids, mode ('to_root' | 'to_parent'), and push_target=true to push the target/main branch after merging."
     )]
     async fn merge_issue(
         &self,
-        Parameters(McpIssueGitRequest { issue_id, repo_id }): Parameters<McpIssueGitRequest>,
+        Parameters(McpIssueGitRequest {
+            issue_id,
+            repo_id,
+            workspace_id,
+            workspace_ids,
+            mode,
+            push_target,
+        }): Parameters<McpIssueGitRequest>,
     ) -> Result<CallToolResult, ErrorData> {
-        let workspace_id = match self.linked_workspace_id(issue_id).await {
+        let mut use_ship = workspace_ids.as_ref().is_some_and(|v| !v.is_empty())
+            || mode.is_some()
+            || push_target.unwrap_or(false);
+
+        if !use_ship && workspace_id.is_none() {
+            let lineage_url = self.url(&format!("/api/issues/{issue_id}/workspace-lineage"));
+            if let Ok(nodes) = self
+                .send_json::<Vec<serde_json::Value>>(self.client.get(&lineage_url))
+                .await
+                && nodes.iter().any(|n| {
+                    n.get("depth").and_then(|v| v.as_u64()).unwrap_or(0) > 0
+                })
+            {
+                use_ship = true;
+            }
+        }
+
+        if use_ship {
+            let ids = if let Some(list) = workspace_ids.filter(|v| !v.is_empty()) {
+                list
+            } else {
+                match self.linked_workspace_id(issue_id, workspace_id).await {
+                    Ok(id) => vec![id],
+                    Err(e) => return Ok(McpServer::tool_error(e)),
+                }
+            };
+            let url = self.url(&format!("/api/issues/{issue_id}/ship"));
+            let payload = serde_json::json!({
+                "workspaceIds": ids,
+                "mode": mode.as_deref().unwrap_or("to_root"),
+                "push": push_target.unwrap_or(false),
+                "archiveUnselected": false,
+                "awaitApproval": true,
+            });
+            if let Err(e) = self
+                .send_empty_json(self.client.post(&url).json(&payload))
+                .await
+            {
+                return Ok(McpServer::tool_error(e));
+            }
+            return McpServer::success(&McpIssueGitResponse {
+                workspace_id: ids[0].to_string(),
+                repo_id: repo_id.to_string(),
+                success: true,
+                target: None,
+            });
+        }
+
+        let workspace_id = match self.linked_workspace_id(issue_id, workspace_id).await {
             Ok(id) => id,
             Err(e) => return Ok(McpServer::tool_error(e)),
         };
@@ -1126,11 +1251,12 @@ impl McpServer {
             workspace_id: workspace_id.to_string(),
             repo_id: repo_id.to_string(),
             success: true,
+            target: None,
         })
     }
 
     #[tool(
-        description = "Push the linked workspace branch for an issue to its remote. Call directly when the owner asks to push: if the revision is not yet approved, the server automatically opens an inline confirmation card in chat and executes upon approval. Use force=true only when the remote has moved."
+        description = "Push a branch for an issue to its remote. IMPORTANT: pass target='target_branch' when the user asks to push main/master/base branch; target='workspace' (default) only pushes the workspace branch. Use force=true only when the remote has moved."
     )]
     async fn push_issue(
         &self,
@@ -1138,11 +1264,17 @@ impl McpServer {
             issue_id,
             repo_id,
             force,
+            workspace_id,
+            target,
         }): Parameters<McpPushIssueRequest>,
     ) -> Result<CallToolResult, ErrorData> {
-        let workspace_id = match self.linked_workspace_id(issue_id).await {
+        let workspace_id = match self.linked_workspace_id(issue_id, workspace_id).await {
             Ok(id) => id,
             Err(e) => return Ok(McpServer::tool_error(e)),
+        };
+        let normalized_target = match target.as_deref().map(str::trim).map(str::to_ascii_lowercase).as_deref() {
+            Some("target_branch" | "target" | "main" | "master" | "base" | "root") => "target_branch",
+            _ => "workspace",
         };
         let segment = if force.unwrap_or(false) {
             "push/force"
@@ -1150,7 +1282,11 @@ impl McpServer {
             "push"
         };
         let url = self.url(&format!("/api/workspaces/{}/git/{}", workspace_id, segment));
-        let payload = serde_json::json!({ "repo_id": repo_id, "await_approval": true });
+        let payload = serde_json::json!({
+            "repo_id": repo_id,
+            "await_approval": true,
+            "target": normalized_target,
+        });
         if let Err(e) = self
             .send_empty_json(self.client.post(&url).json(&payload))
             .await
@@ -1161,6 +1297,7 @@ impl McpServer {
             workspace_id: workspace_id.to_string(),
             repo_id: repo_id.to_string(),
             success: true,
+            target: Some(normalized_target.to_string()),
         })
     }
 

@@ -161,6 +161,7 @@ pub struct DiffStreamArgs {
     pub worktree_path: PathBuf,
     pub branch: String,
     pub target_branch: String,
+    pub target_branch_locked: bool,
     pub base_commit: Commit,
     pub stats_only: bool,
     pub path_prefix: Option<String>,
@@ -441,6 +442,9 @@ impl DiffStreamManager {
     }
 
     async fn handle_target_check(&mut self) -> Result<(), DiffStreamError> {
+        if self.args.target_branch_locked {
+            return Ok(());
+        }
         let Ok(Some(repo)) = WorkspaceRepo::find_by_workspace_and_repo_id(
             &self.args.db.pool,
             self.args.workspace_id,

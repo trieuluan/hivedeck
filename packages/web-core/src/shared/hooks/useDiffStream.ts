@@ -17,6 +17,7 @@ type DiffStreamEvent = {
 
 export interface UseDiffStreamOptions {
   statsOnly?: boolean;
+  baseBranch?: string | null;
 }
 
 interface UseDiffStreamResult {
@@ -35,13 +36,15 @@ export const useDiffStream = (
     if (!workspaceId) return undefined;
     const apiBasePath = hostId ? `/api/host/${hostId}` : '/api';
     const query = `${apiBasePath}/workspaces/${workspaceId}/git/diff/ws`;
+    const params = new URLSearchParams();
     if (typeof options?.statsOnly === 'boolean') {
-      const params = new URLSearchParams();
       params.set('stats_only', String(options.statsOnly));
-      return `${query}?${params.toString()}`;
-    } else {
-      return query;
     }
+    if (options?.baseBranch) {
+      params.set('base_branch', options.baseBranch);
+    }
+    const qs = params.toString();
+    return qs ? `${query}?${qs}` : query;
   })();
 
   const initialData = useCallback(

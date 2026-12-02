@@ -635,6 +635,7 @@ const DiffFileItem = memo(function DiffFileItem({
 interface ChangesPanelContainerProps {
   className: string;
   workspaceId: string;
+  disableVirtualizer?: boolean;
 }
 
 const MOUNT_BATCH_SIZE = 8;
@@ -642,6 +643,7 @@ const MOUNT_BATCH_SIZE = 8;
 export const ChangesPanelContainer = memo(function ChangesPanelContainer({
   className,
   workspaceId,
+  disableVirtualizer = false,
 }: ChangesPanelContainerProps) {
   const diffs = useDiffs();
   const { registerScrollToFile } = useChangesView();
@@ -902,24 +904,44 @@ export const ChangesPanelContainer = memo(function ChangesPanelContainer({
       poolOptions={POOL_OPTIONS}
       highlighterOptions={HIGHLIGHTER_OPTIONS}
     >
-      <Virtualizer
-        {...({ ref: virtualizerRef } as Record<string, unknown>)}
-        className={`w-full h-full overflow-auto bg-secondary px-base pt-1 ${className}`}
-        contentClassName="flex flex-col gap-1"
-        style={{ contain: 'layout style paint' }}
-      >
-        {itemsToRender.map(({ diff, initialExpanded }) => {
-          const path = diff.newPath || diff.oldPath || '';
-          return (
-            <DiffFileItem
-              key={path}
-              diff={diff}
-              initialExpanded={initialExpanded}
-              workspaceId={workspaceId}
-            />
-          );
-        })}
-      </Virtualizer>
+      {disableVirtualizer ? (
+        <div
+          className={`w-full h-full overflow-auto bg-secondary px-base pt-1 ${className}`}
+        >
+          <div className="flex flex-col gap-1">
+            {itemsToRender.map(({ diff, initialExpanded }) => {
+              const path = diff.newPath || diff.oldPath || '';
+              return (
+                <DiffFileItem
+                  key={path}
+                  diff={diff}
+                  initialExpanded={initialExpanded}
+                  workspaceId={workspaceId}
+                />
+              );
+            })}
+          </div>
+        </div>
+      ) : (
+        <Virtualizer
+          {...({ ref: virtualizerRef } as Record<string, unknown>)}
+          className={`w-full h-full overflow-auto bg-secondary px-base pt-1 ${className}`}
+          contentClassName="flex flex-col gap-1"
+          style={{ contain: 'layout style paint' }}
+        >
+          {itemsToRender.map(({ diff, initialExpanded }) => {
+            const path = diff.newPath || diff.oldPath || '';
+            return (
+              <DiffFileItem
+                key={path}
+                diff={diff}
+                initialExpanded={initialExpanded}
+                workspaceId={workspaceId}
+              />
+            );
+          })}
+        </Virtualizer>
+      )}
     </WorkerPoolContextProvider>
   );
 });

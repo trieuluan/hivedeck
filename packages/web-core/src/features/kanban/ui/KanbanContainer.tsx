@@ -78,6 +78,7 @@ import { workspaceSummaryKeys } from '@/shared/hooks/workspaceSummaryKeys';
 import { useQueryClient } from '@tanstack/react-query';
 import { useArtifacts } from '@/pages/kanban/IssueArtifacts';
 import { workspacesApi } from '@/shared/lib/api';
+import { useProjectWorkspaceLineage } from '@/shared/hooks/useWorkspaceLineage';
 import { parsePipelineStages } from '@/shared/lib/pipeline/cardPipeline';
 import {
   IssueWorkspaceCard,
@@ -1029,12 +1030,62 @@ export function KanbanContainer() {
     return map;
   }, [issues, getWorkspacesForIssue, localWorkspacesById, prsByWorkspaceId]);
 
+  const { data: lineageNodes = [] } = useProjectWorkspaceLineage(projectId);
+
+  const lineageByWorkspaceId = useMemo(
+    () => new Map(lineageNodes.map((n) => [n.workspaceId, n])),
+    [lineageNodes]
+  );
+
+  const lineageOrderByWorkspaceId = useMemo(
+    () => new Map(lineageNodes.map((n, idx) => [n.workspaceId, idx])),
+    [lineageNodes]
+  );
+
   const workspacesByIssueId = useMemo(() => {
     if (!showWorkspaces) {
       return new Map<string, WorkspaceWithStats[]>();
     }
-    return retainedWorkspacesByIssueId;
-  }, [showWorkspaces, retainedWorkspacesByIssueId]);
+    if (lineageByWorkspaceId.size === 0) {
+      return retainedWorkspacesByIssueId;
+    }
+    const enriched = new Map<string, WorkspaceWithStats[]>();
+    for (const [issueId, list] of retainedWorkspacesByIssueId.entries()) {
+      const next = list
+        .map((ws) => {
+          const key = ws.localWorkspaceId ?? ws.id;
+          const node = lineageByWorkspaceId.get(key);
+          if (!node) return ws;
+          return {
+            ...ws,
+            branch: node.branch,
+            targetBranch: node.targetBranch,
+            parentWorkspaceId: node.parentWorkspaceId,
+            rootBranch: node.rootBranch,
+            depth: node.depth,
+            relationKind: node.relationKind,
+            isLeafTip: node.isLeafTip,
+            childWorkspaceIds: node.childWorkspaceIds,
+          };
+        })
+        .sort((a, b) => {
+          const idxA =
+            lineageOrderByWorkspaceId.get(a.localWorkspaceId ?? a.id) ??
+            Number.MAX_SAFE_INTEGER;
+          const idxB =
+            lineageOrderByWorkspaceId.get(b.localWorkspaceId ?? b.id) ??
+            Number.MAX_SAFE_INTEGER;
+          return idxA - idxB;
+        });
+      enriched.set(issueId, next);
+    }
+    return enriched;
+  }, [
+    showWorkspaces,
+    retainedWorkspacesByIssueId,
+    lineageByWorkspaceId,
+    lineageOrderByWorkspaceId,
+  ]);
 
   const archivedWorkspacesById = useMemo(
     () => new Map(archivedWorkspaces.map((w) => [w.id, w])),
@@ -2015,6 +2066,23 @@ export function KanbanContainer() {
                                       showOwner={false}
                                       showStatusBadge={false}
                                       showNoPrText={false}
+                                      showBasePill={issueWorkspaces.length >= 2}
+                                      parentLabel={
+                                        workspace.parentWorkspaceId
+                                          ? (() => {
+                                              const pIdx =
+                                                issueWorkspaces.findIndex(
+                                                  (w) =>
+                                                    (w.localWorkspaceId ??
+                                                      w.id) ===
+                                                    workspace.parentWorkspaceId
+                                                );
+                                              return pIdx >= 0
+                                                ? `từ #${pIdx + 1}`
+                                                : undefined;
+                                            })()
+                                          : undefined
+                                      }
                                       pipelineStage={
                                         workspace.currentPipelineStage
                                       }
@@ -2096,6 +2164,10 @@ export function KanbanContainer() {
                                         hasCodeChanges={
                                           inReviewGitWorkspace.filesChanged > 0
                                         }
+                                        workspaces={issueWorkspaces}
+                                        onOpenWorkspace={(wsId) =>
+                                          openIssueWorkspace(issue.id, wsId)
+                                        }
                                         onApprovedWithoutChanges={
                                           doneStatusId
                                             ? () => {
@@ -2162,6 +2234,7 @@ export function KanbanContainer() {
                                           workspaceId:
                                             singleDiffWs.localWorkspaceId!,
                                           workspaceName: singleDiffWs.name,
+                                          workspaces: issueWorkspaces,
                                         });
                                       }}
                                       className="min-h-7 rounded border border-border bg-secondary/70 px-2.5 text-xs font-medium text-normal transition-colors hover:bg-secondary hover:text-high"
@@ -2169,29 +2242,84 @@ export function KanbanContainer() {
                                       View diff
                                     </button>
                                   )}
-                                  {hasOpenWorkspaceBtn && (
-                                    <button
-                                      type="button"
-                                      onMouseDown={(event) =>
-                                        event.stopPropagation()
-                                      }
-                                      onPointerDown={(event) =>
-                                        event.stopPropagation()
-                                      }
-                                      onClick={(event) => {
-                                        event.stopPropagation();
-                                        openIssueWorkspace(
-                                          issue.id,
-                                          singleInReviewWs!.localWorkspaceId!
+                                  {hasOpenWorkspaceBtn &&
+                                    (() => {
+                                      const leafTips = issueWorkspaces.filter(
+                                        (w) =>
+                                          w.isLeafTip !== false &&
+                                          Boolean(w.localWorkspaceId)
+                                      );
+                                      if (leafTips.length >= 2) {
+                                        return (
+                                          <DropdownMenu>
+                                            <DropdownMenuTrigger asChild>
+                                              <button
+                                                type="button"
+                                                onMouseDown={(event) =>
+                                                  event.stopPropagation()
+                                                }
+                                                onPointerDown={(event) =>
+                                                  event.stopPropagation()
+                                                }
+                                                onClick={(event) =>
+                                                  event.stopPropagation()
+                                                }
+                                                className="min-h-7 rounded border border-border bg-secondary/70 px-2.5 text-xs font-medium text-normal transition-colors hover:bg-secondary hover:text-high"
+                                              >
+                                                {t('tasks:followUp.title', {
+                                                  defaultValue: 'Chạy tiếp',
+                                                })}{' '}
+                                                ▾
+                                              </button>
+                                            </DropdownMenuTrigger>
+                                            <DropdownMenuContent align="end">
+                                              {leafTips.map((tip) => (
+                                                <DropdownMenuItem
+                                                  key={tip.id}
+                                                  onClick={(event) => {
+                                                    event.stopPropagation();
+                                                    openIssueWorkspace(
+                                                      issue.id,
+                                                      tip.localWorkspaceId!
+                                                    );
+                                                  }}
+                                                >
+                                                  {tip.name ??
+                                                    tip.branch ??
+                                                    'Workspace'}
+                                                </DropdownMenuItem>
+                                              ))}
+                                            </DropdownMenuContent>
+                                          </DropdownMenu>
                                         );
-                                      }}
-                                      className="min-h-7 rounded border border-border bg-secondary/70 px-2.5 text-xs font-medium text-normal transition-colors hover:bg-secondary hover:text-high"
-                                    >
-                                      {t('tasks:followUp.title', {
-                                        defaultValue: 'Chạy tiếp',
-                                      })}
-                                    </button>
-                                  )}
+                                      }
+                                      const targetFollowUpId =
+                                        leafTips[0]?.localWorkspaceId ??
+                                        singleInReviewWs!.localWorkspaceId!;
+                                      return (
+                                        <button
+                                          type="button"
+                                          onMouseDown={(event) =>
+                                            event.stopPropagation()
+                                          }
+                                          onPointerDown={(event) =>
+                                            event.stopPropagation()
+                                          }
+                                          onClick={(event) => {
+                                            event.stopPropagation();
+                                            openIssueWorkspace(
+                                              issue.id,
+                                              targetFollowUpId
+                                            );
+                                          }}
+                                          className="min-h-7 rounded border border-border bg-secondary/70 px-2.5 text-xs font-medium text-normal transition-colors hover:bg-secondary hover:text-high"
+                                        >
+                                          {t('tasks:followUp.title', {
+                                            defaultValue: 'Chạy tiếp',
+                                          })}
+                                        </button>
+                                      );
+                                    })()}
                                   {showQuickDispatch && (
                                     <KanbanWorkspaceDispatch
                                       className="min-w-[160px] flex-1"

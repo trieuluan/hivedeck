@@ -3707,6 +3707,16 @@ impl ContainerService for LocalContainerService {
         stats_only: bool,
     ) -> Result<futures::stream::BoxStream<'static, Result<LogMsg, std::io::Error>>, ContainerError>
     {
+        self.stream_diff_with_base(workspace, stats_only, None).await
+    }
+
+    async fn stream_diff_with_base(
+        &self,
+        workspace: &Workspace,
+        stats_only: bool,
+        base_branch_override: Option<&str>,
+    ) -> Result<futures::stream::BoxStream<'static, Result<LogMsg, std::io::Error>>, ContainerError>
+    {
         let workspace_repos =
             WorkspaceRepo::find_by_workspace_id(&self.db.pool, workspace.id).await?;
         let target_branches: HashMap<_, _> = workspace_repos
@@ -3726,13 +3736,16 @@ impl ContainerService for LocalContainerService {
             let worktree_path = workspace_root.join(&repo.name);
             let branch = &workspace.branch;
 
-            let Some(target_branch) = target_branches.get(&repo.id) else {
+            let Some(configured_target) = target_branches.get(&repo.id) else {
                 tracing::warn!(
                     "Skipping diff stream for repo {}: no target branch configured",
                     repo.name
                 );
                 continue;
             };
+            let target_branch = base_branch_override
+                .filter(|b| !b.trim().is_empty())
+                .unwrap_or(configured_target.as_str());
 
             let base_commit = match self
                 .git()
@@ -3758,7 +3771,9 @@ impl ContainerService for LocalContainerService {
                     repo_path: repo.path.clone(),
                     worktree_path: worktree_path.clone(),
                     branch: branch.to_string(),
-                    target_branch: target_branch.clone(),
+                    target_branch: target_branch.to_string(),
+                    target_branch_locked: base_branch_override
+                        .is_some_and(|b| !b.trim().is_empty()),
                     base_commit: base_commit.clone(),
                     stats_only,
                     path_prefix: Some(repo.name.clone()),

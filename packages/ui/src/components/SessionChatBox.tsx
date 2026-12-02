@@ -20,6 +20,7 @@ import {
 import { useTranslation } from "react-i18next";
 import type { SendMessageShortcut } from "shared/types";
 import { getModifierKey } from "../lib/platform";
+import { cn } from "../lib/cn";
 import { ChatBoxBase, VisualVariant, type DropzoneProps } from "./ChatBoxBase";
 import { PulsingDot } from "./PulsingDot";
 import { type EditorProps, type ExecutorProps } from "./CreateChatBox";
@@ -136,6 +137,7 @@ export interface GitActionApprovalInfo {
   branch: string;
   destination: string;
   headSha?: string | null;
+  pushAfter?: boolean;
 }
 
 interface ApprovalModeProps {
@@ -243,6 +245,9 @@ interface SessionChatBoxProps<TExecutor extends string = string> {
    * working regardless of this flag.
    */
   animateRunningOutline?: boolean;
+  /** Soft-lock composer when this workspace is a base for active child workspaces. */
+  composerLocked?: boolean;
+  composerLockBanner?: ReactNode;
 }
 
 function defaultExecutorLabel(executor: string) {
@@ -310,6 +315,8 @@ export function SessionChatBox<TExecutor extends string = string>({
   contextPercent,
   sendShortcut = "ModifierEnter",
   dropzone,
+  composerLocked = false,
+  composerLockBanner,
   disableContentInsert = false,
   animateRunningOutline = true,
   isCaptain = false,
@@ -386,7 +393,8 @@ export function SessionChatBox<TExecutor extends string = string>({
           : "normal";
 
   const isDisabled = Boolean(
-    status === "sending" ||
+    composerLocked ||
+      status === "sending" ||
       status === "stopping" ||
       status === "queue-loading" ||
       feedbackMode?.isSubmitting ||
@@ -716,6 +724,13 @@ export function SessionChatBox<TExecutor extends string = string>({
   const renderBanner = () => {
     const banners: ReactNode[] = [];
 
+    // Base workspace soft-lock banner
+    if (composerLockBanner) {
+      banners.push(
+        <div key="base-workspace-guard">{composerLockBanner}</div>,
+      );
+    }
+
     // Review comments banner
     if (reviewComments && reviewComments.count > 0) {
       banners.push(
@@ -744,6 +759,11 @@ export function SessionChatBox<TExecutor extends string = string>({
     if (isInApprovalMode && approvalMode?.gitAction) {
       const ga = approvalMode.gitAction;
       const isMerge = ga.action === "merge";
+      const isTargetBranchPush =
+        !isMerge && Boolean(ga.destination) && ga.destination !== ga.branch;
+      const isChainMerge = isMerge && ga.branch.includes("→");
+      const isMultiMerge = isMerge && ga.branch.includes("nhánh");
+      const isChainOrMultiMerge = isChainMerge || isMultiMerge;
       const shortSha = ga.headSha ? ga.headSha.slice(0, 8) : null;
       banners.push(
         <div
@@ -757,9 +777,15 @@ export function SessionChatBox<TExecutor extends string = string>({
                 weight="bold"
               />
               <span className="text-xs font-semibold text-high truncate">
-                {isMerge
-                  ? "Xác nhận merge code vào base branch?"
-                  : "Xác nhận push nhánh lên remote?"}
+                {isChainMerge
+                  ? `Xác nhận merge chuỗi vào ${ga.destination}?`
+                  : isMultiMerge
+                    ? `Xác nhận merge ${ga.branch} vào ${ga.destination}?`
+                    : isMerge
+                      ? "Xác nhận merge code vào base branch?"
+                      : isTargetBranchPush
+                        ? `Xác nhận push ${ga.destination} lên remote?`
+                        : "Xác nhận push nhánh lên remote?"}
               </span>
               <span className="rounded border border-brand/35 bg-brand/15 px-1.5 py-0.5 font-mono text-[10px] text-brand shrink-0">
                 {isMerge ? "merge_issue" : "push_issue"}
@@ -780,12 +806,30 @@ export function SessionChatBox<TExecutor extends string = string>({
             <span className="rounded border border-border bg-secondary px-1.5 py-0.5 font-mono text-high">
               {ga.issueKey}
             </span>
-            <span className="rounded border border-border bg-secondary px-1.5 py-0.5 font-mono text-normal">
-              {isMerge ? `${ga.branch} → ${ga.destination}` : ga.branch}
+            <span
+              className={cn(
+                "rounded border px-1.5 py-0.5 font-mono",
+                isChainOrMultiMerge
+                  ? "border-sky-500/35 bg-sky-500/10 text-sky-300"
+                  : isTargetBranchPush
+                    ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
+                    : "border-border bg-secondary text-normal",
+              )}
+            >
+              {isMerge
+                ? `${ga.branch} → ${ga.destination}`
+                : isTargetBranchPush
+                  ? `target: ${ga.destination} → origin/${ga.destination}`
+                  : ga.branch}
             </span>
             {shortSha && (
               <span className="rounded border border-border bg-secondary px-1.5 py-0.5 font-mono text-high">
                 SHA {shortSha}
+              </span>
+            )}
+            {isMerge && ga.pushAfter && (
+              <span className="rounded border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-emerald-300">
+                + Push {ga.destination}
               </span>
             )}
           </div>

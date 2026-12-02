@@ -1074,9 +1074,58 @@ fn resolve_source_kind(
     }
 }
 
+async fn list_project_workspace_lineage(
+    State(deployment): State<DeploymentImpl>,
+    Path(project_id): Path<Uuid>,
+) -> Result<
+    ResponseJson<ApiResponse<Vec<super::workspaces::lineage::WorkspaceLineageNode>>>,
+    ApiError,
+> {
+    let nodes = super::workspaces::lineage::load_project_lineage(
+        &deployment.db().pool,
+        project_id,
+    )
+    .await?;
+    Ok(ok(nodes))
+}
+
+async fn list_issue_workspace_lineage(
+    State(deployment): State<DeploymentImpl>,
+    Path(issue_id): Path<Uuid>,
+) -> Result<
+    ResponseJson<ApiResponse<Vec<super::workspaces::lineage::WorkspaceLineageNode>>>,
+    ApiError,
+> {
+    let nodes =
+        super::workspaces::lineage::load_issue_lineage(&deployment.db().pool, issue_id).await?;
+    Ok(ok(nodes))
+}
+
+async fn ship_issue_handler(
+    State(deployment): State<DeploymentImpl>,
+    Path(issue_id): Path<Uuid>,
+    Json(request): Json<super::workspaces::git::ShipIssueWorkspacesRequest>,
+) -> Result<
+    ResponseJson<
+        utils::response::ApiResponse<
+            super::workspaces::git::ShipIssueWorkspacesResponse,
+            super::workspaces::git::GitOperationError,
+        >,
+    >,
+    ApiError,
+> {
+    let res =
+        super::workspaces::git::ship_issue_workspaces(&deployment, issue_id, request).await?;
+    Ok(ResponseJson(res))
+}
+
 pub fn router(_deployment: &DeploymentImpl) -> Router<DeploymentImpl> {
     Router::new()
         .route("/projects", get(list_projects))
+        .route(
+            "/projects/{id}/workspace-lineage",
+            get(list_project_workspace_lineage),
+        )
         .route("/project-statuses", get(list_project_statuses))
         .route("/project-tags", get(list_project_tags))
         // ADR-016: orchestrator prompt endpoints. Envelope-wrapped because
@@ -1114,6 +1163,11 @@ pub fn router(_deployment: &DeploymentImpl) -> Router<DeploymentImpl> {
             post(confirm_revision),
         )
         .route("/issues/{id}/pull-requests", get(list_issue_pull_requests))
+        .route(
+            "/issues/{id}/workspace-lineage",
+            get(list_issue_workspace_lineage),
+        )
+        .route("/issues/{id}/ship", post(ship_issue_handler))
         .route(
             "/issues/{id}/dispatch-to-workspace",
             post(dispatch_issue_to_workspace),

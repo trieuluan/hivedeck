@@ -997,6 +997,17 @@ pub trait ContainerService {
         stats_only: bool,
     ) -> Result<futures::stream::BoxStream<'static, Result<LogMsg, std::io::Error>>, ContainerError>;
 
+    /// Stream diff updates against an optional override base branch (e.g. root branch for stacked workspaces).
+    async fn stream_diff_with_base(
+        &self,
+        workspace: &Workspace,
+        stats_only: bool,
+        _base_branch: Option<&str>,
+    ) -> Result<futures::stream::BoxStream<'static, Result<LogMsg, std::io::Error>>, ContainerError>
+    {
+        self.stream_diff(workspace, stats_only).await
+    }
+
     /// Fetch the MsgStore for a given execution ID, panicking if missing.
     async fn get_msg_store_by_id(&self, uuid: &Uuid) -> Option<Arc<MsgStore>> {
         let map = self.msg_stores().read().await;

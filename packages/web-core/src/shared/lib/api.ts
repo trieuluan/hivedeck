@@ -749,7 +749,7 @@ export const workspacesApi = {
 
   push: async (
     workspaceId: string,
-    data: PushWorkspaceRequest
+    data: PushWorkspaceRequest & { target?: 'workspace' | 'target_branch' }
   ): Promise<Result<void, PushError>> => {
     const response = await makeRequest(
       `/api/workspaces/${workspaceId}/git/push`,
@@ -1948,7 +1948,83 @@ export interface ApproveIssueRequest {
  * MCP-facing `/api/issues/{id}/approve` contract (HIVE-85). The UI uses this
  * REST route directly rather than calling MCP from the frontend.
  */
+export type WorkspaceRelationKind =
+  | 'root'
+  | 'stacked'
+  | 'parallel'
+  | 'divergent';
+
+export interface WorkspaceLineageNode {
+  workspaceId: string;
+  issueId: string;
+  branch: string;
+  targetBranch: string | null;
+  parentWorkspaceId: string | null;
+  rootBranch: string | null;
+  depth: number;
+  relationKind: WorkspaceRelationKind;
+  isLeafTip: boolean;
+  childWorkspaceIds: string[];
+}
+
+export interface ShipIssueWorkspacesRequest {
+  workspaceIds?: string[];
+  mode?: 'to_root' | 'to_parent';
+  push?: boolean;
+  archiveUnselected?: boolean;
+}
+
+export interface ShipFailure {
+  workspaceId: string;
+  targetBranch: string;
+  op: string;
+  conflictedFiles: string[];
+  message: string;
+}
+
+export interface ShipIssueWorkspacesResponse {
+  succeededWorkspaceIds: string[];
+  mergedToRoot: boolean;
+  pushed: boolean;
+  pushError: string | null;
+  failedAt: ShipFailure | null;
+}
+
 export const kanbanApi = {
+  getProjectWorkspaceLineage: async (
+    projectId: string
+  ): Promise<WorkspaceLineageNode[]> => {
+    const response = await makeRequest(
+      `/api/projects/${projectId}/workspace-lineage`
+    );
+    return handleApiResponse<WorkspaceLineageNode[]>(response);
+  },
+  getIssueWorkspaceLineage: async (
+    issueId: string
+  ): Promise<WorkspaceLineageNode[]> => {
+    const response = await makeRequest(
+      `/api/issues/${issueId}/workspace-lineage`
+    );
+    return handleApiResponse<WorkspaceLineageNode[]>(response);
+  },
+  getWorkspaceLineage: async (
+    workspaceId: string
+  ): Promise<WorkspaceLineageNode[]> => {
+    const response = await makeRequest(
+      `/api/workspaces/${workspaceId}/lineage`
+    );
+    return handleApiResponse<WorkspaceLineageNode[]>(response);
+  },
+  shipIssueWorkspaces: async (
+    issueId: string,
+    data: ShipIssueWorkspacesRequest
+  ): Promise<ShipIssueWorkspacesResponse> => {
+    const response = await makeRequest(`/api/issues/${issueId}/ship`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+    return handleApiResponse<ShipIssueWorkspacesResponse>(response);
+  },
   getIssue: async (issueId: string): Promise<RemoteIssue> => {
     const response = await makeRequest(`/api/issues/${issueId}`);
     return handleApiResponse<RemoteIssue>(response);
