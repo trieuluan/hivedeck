@@ -365,6 +365,62 @@ pub fn droid_settings(servers: &[InjectedMcpServer], existing: Option<&str>) -> 
     config.to_string()
 }
 
+/// Antigravity CLI workspace config (`<workspace>/.agents/mcp_config.json`).
+/// Uses `serverUrl` for Streamable HTTP servers and `command`/`args`/`env` for stdio.
+/// Resolves `${VAR}` from `resolved_vars` when available, falling back to `${VAR}` placeholders.
+pub fn antigravity_config(
+    servers: &[InjectedMcpServer],
+    existing: Option<&str>,
+    resolved_vars: Option<&HashMap<String, String>>,
+) -> String {
+    let mut config: Value = existing
+        .and_then(|value| serde_json::from_str(value).ok())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({"mcpServers": {}}));
+    if !config.get("mcpServers").is_some_and(Value::is_object) {
+        config["mcpServers"] = json!({});
+    }
+    let map = config["mcpServers"].as_object_mut().unwrap();
+    for server in servers {
+        let definition = if server.transport == "http" {
+            let headers: BTreeMap<&str, String> = server
+                .headers
+                .iter()
+                .map(|(key, variable)| {
+                    let raw_val = resolved_vars
+                        .and_then(|vars| vars.get(variable))
+                        .cloned()
+                        .unwrap_or_else(|| format!("${{{variable}}}"));
+                    let formatted = if key.eq_ignore_ascii_case("authorization")
+                        && !raw_val.to_ascii_lowercase().starts_with("bearer ")
+                    {
+                        format!("Bearer {raw_val}")
+                    } else {
+                        raw_val
+                    };
+                    (key.as_str(), formatted)
+                })
+                .collect();
+            json!({"serverUrl": server.url, "headers": headers})
+        } else {
+            let env: BTreeMap<&str, String> = server
+                .env
+                .iter()
+                .map(|(key, variable)| {
+                    let val = resolved_vars
+                        .and_then(|vars| vars.get(variable))
+                        .cloned()
+                        .unwrap_or_else(|| format!("${{{variable}}}"));
+                    (key.as_str(), val)
+                })
+                .collect();
+            json!({"command": server.command, "args": server.args, "env": env})
+        };
+        map.insert(server.name.clone(), definition);
+    }
+    config.to_string()
+}
+
 fn valid_env_ident(name: &str) -> bool {
     let mut bytes = name.bytes();
     bytes

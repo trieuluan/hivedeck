@@ -1044,9 +1044,26 @@ pub async fn push_workspace_branch(
     let workspace_path = Path::new(&container_ref);
     let worktree_path = workspace_path.join(&repo.name);
 
+    let root_target_branch: Option<String> = if request.target == PushTarget::TargetBranch {
+        if let Some((issue_id, _)) =
+            IssueWorkspace::find_issue_and_project_by_workspace(pool, workspace.id).await?
+        {
+            let lineage = super::lineage::load_issue_lineage(pool, issue_id).await?;
+            lineage
+                .iter()
+                .find(|n| n.workspace_id == workspace.id)
+                .and_then(|n| n.root_branch.clone().or_else(|| n.target_branch.clone()))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     let branch_to_push = match request.target {
         PushTarget::Workspace => workspace.branch.as_str(),
-        PushTarget::TargetBranch => workspace_repo.target_branch.as_str(),
+        PushTarget::TargetBranch => root_target_branch
+            .as_deref()
+            .unwrap_or(workspace_repo.target_branch.as_str()),
     };
     let push_path = match request.target {
         PushTarget::Workspace => worktree_path.as_path(),

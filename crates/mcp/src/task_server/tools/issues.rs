@@ -396,7 +396,7 @@ struct McpIssueGitRequest {
     #[schemars(description = "Chain merge mode when workspaces are stacked: 'to_root' (default, merge chain to main) or 'to_parent'")]
     #[serde(default)]
     mode: Option<String>,
-    #[schemars(description = "When true, push the target branch (e.g. main) to remote after merging")]
+    #[schemars(description = "Set true when the user asks to merge AND push main/target branch to remote in one step (do NOT call push_issue separately afterwards).")]
     #[serde(default)]
     push_target: Option<bool>,
 }
@@ -1174,7 +1174,7 @@ impl McpServer {
     }
 
     #[tool(
-        description = "Merge the linked workspace branch (or stacked chain) for an issue into its target branch. Supports optional workspace_id, workspace_ids, mode ('to_root' | 'to_parent'), and push_target=true to push the target/main branch after merging."
+        description = "Merge the linked workspace branch (or stacked chain) for an issue into its target branch. IMPORTANT: if the user asks to merge AND push main/target branch (e.g. 'merge and push main'), pass push_target=true in this single call instead of calling merge_issue followed by push_issue. Supports optional workspace_id, workspace_ids, and mode ('to_root' | 'to_parent')."
     )]
     async fn merge_issue(
         &self,
@@ -1191,7 +1191,7 @@ impl McpServer {
             || mode.is_some()
             || push_target.unwrap_or(false);
 
-        if !use_ship && workspace_id.is_none() {
+        if !use_ship {
             let lineage_url = self.url(&format!("/api/issues/{issue_id}/workspace-lineage"));
             if let Ok(nodes) = self
                 .send_json::<Vec<serde_json::Value>>(self.client.get(&lineage_url))

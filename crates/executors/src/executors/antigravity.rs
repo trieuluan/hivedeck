@@ -80,9 +80,17 @@ impl Antigravity {
         prompt: &str,
         env: &ExecutionEnv,
     ) -> Result<SpawnedChild, ExecutorError> {
+        if !env.mcp_servers.is_empty() {
+            inject_agy_workspace_mcp(current_dir, &env.mcp_servers, &env.vars)?;
+        }
+
+        let mcp_instructions = crate::mcp_registry::format_mcp_instructions(&env.mcp_servers)
+            .map(|s| format!("{s}\n\n"))
+            .unwrap_or_default();
         let combined_prompt = format!(
-            "{}{}",
+            "{}{}{}",
             crate::plugins::skills_catalog(&env.skill_dirs).unwrap_or_default(),
+            mcp_instructions,
             self.append_prompt.combine_prompt(prompt)
         );
 
@@ -168,7 +176,11 @@ impl StandardCodingAgentExecutor for Antigravity {
     }
 
     fn default_mcp_config_path(&self) -> Option<std::path::PathBuf> {
-        None
+        dirs::home_dir().map(|home| {
+            home.join(".gemini")
+                .join("config")
+                .join("mcp_config.json")
+        })
     }
 
     fn get_preset_options(&self) -> ExecutorConfig {
@@ -940,4 +952,117 @@ mod tests {
             other => panic!("expected TaskCreate, got {other:?}"),
         }
     }
+
+    #[test]
+    fn test_inject_agy_workspace_mcp_merges_and_excludes() {
+        let dir = tempfile::tempdir().unwrap();
+        let agents_dir = dir.path().join(".agents");
+        std::fs::create_dir_all(&agents_dir).unwrap();
+        std::fs::write(
+            agents_dir.join("mcp_config.json"),
+            r#"{"mcpServers":{"existing":{"command":"echo","args":["hi"]}}}"#,
+        )
+        .unwrap();
+
+        let servers = vec![
+            crate::mcp_registry::InjectedMcpServer {
+                name: "tauri-mcp".to_string(),
+                transport: "stdio".to_string(),
+                command: Some("npx".to_string()),
+                args: vec!["-y".to_string(), "tauri-mcp".to_string()],
+                url: None,
+                headers: Default::default(),
+                env: [("API_KEY".to_string(), "MY_KEY_VAR".to_string())]
+                    .into_iter()
+                    .collect(),
+                instructions: None,
+            },
+            crate::mcp_registry::InjectedMcpServer {
+                name: "hivedeck".to_string(),
+                transport: "http".to_string(),
+                command: None,
+                args: vec![],
+                url: Some("http://127.0.0.1:3001/mcp".to_string()),
+                headers: Default::default(),
+                env: Default::default(),
+                instructions: None,
+            },
+        ];
+        let vars = [("MY_KEY_VAR".to_string(), "secret-123".to_string())]
+            .into_iter()
+            .collect();
+
+        inject_agy_workspace_mcp(dir.path(), &servers, &vars).unwrap();
+
+        let written = std::fs::read_to_string(agents_dir.join("mcp_config.json")).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&written).unwrap();
+        assert_eq!(parsed["mcpServers"]["existing"]["command"], "echo");
+        assert_eq!(parsed["mcpServers"]["tauri-mcp"]["command"], "npx");
+        assert_eq!(
+            parsed["mcpServers"]["tauri-mcp"]["env"]["API_KEY"],
+            "secret-123"
+        );
+        assert_eq!(
+            parsed["mcpServers"]["hivedeck"]["serverUrl"],
+            "http://127.0.0.1:3001/mcp"
+        );
+    }
+}
+
+fn inject_agy_workspace_mcp(
+    workspace_dir: &Path,
+    servers: &[crate::mcp_registry::InjectedMcpServer],
+    resolved_vars: &std::collections::HashMap<String, String>,
+) -> Result<(), ExecutorError> {
+    let agents_dir = workspace_dir.join(".agents");
+    std::fs::create_dir_all(&agents_dir)?;
+    let config_path = agents_dir.join("mcp_config.json");
+    let existing = std::fs::read_to_string(&config_path).ok();
+    let merged = crate::mcp_registry::antigravity_config(
+        servers,
+        existing.as_deref(),
+        Some(resolved_vars),
+    );
+    std::fs::write(&config_path, merged)?;
+    ensure_git_info_exclude(workspace_dir, ".agents/mcp_config.json");
+    Ok(())
+}
+
+fn ensure_git_info_exclude(workspace_dir: &Path, pattern: &str) {
+    let Ok(output) = std::process::Command::new("git")
+        .args(["rev-parse", "--git-path", "info/exclude"])
+        .current_dir(workspace_dir)
+        .output()
+    else {
+        return;
+    };
+    if !output.status.success() {
+        return;
+    }
+    let rel_or_abs = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if rel_or_abs.is_empty() {
+        return;
+    }
+    let exclude_path = {
+        let p = Path::new(&rel_or_abs);
+        if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            workspace_dir.join(p)
+        }
+    };
+    if let Some(parent) = exclude_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let existing = std::fs::read_to_string(&exclude_path).unwrap_or_default();
+    if existing.lines().any(|line| line.trim() == pattern) {
+        return;
+    }
+    let mut updated = existing;
+    if !updated.is_empty() && !updated.ends_with('\n') {
+        updated.push('\n');
+    }
+    updated.push_str(pattern);
+    updated.push('\n');
+    let _ = std::fs::write(exclude_path, updated);
 }
