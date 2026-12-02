@@ -1,6 +1,6 @@
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Command,
 };
 
@@ -73,6 +73,17 @@ impl From<LineageDbRow> for LineageInput {
     }
 }
 
+fn git_ref_is_ancestor(repo_path: &Path, ancestor: &str, descendant: &str) -> bool {
+    if ancestor == descendant {
+        return true;
+    }
+    Command::new("git")
+        .args(["merge-base", "--is-ancestor", ancestor, descendant])
+        .current_dir(repo_path)
+        .output()
+        .is_ok_and(|out| out.status.success())
+}
+
 fn git_is_ancestor(parent: &LineageInput, child: &LineageInput) -> bool {
     if parent.repo_id != child.repo_id {
         return false;
@@ -83,11 +94,22 @@ fn git_is_ancestor(parent: &LineageInput, child: &LineageInput) -> bool {
     if parent.branch == child.branch {
         return false;
     }
-    Command::new("git")
-        .args(["merge-base", "--is-ancestor", &parent.branch, &child.branch])
-        .current_dir(repo_path)
-        .output()
-        .is_ok_and(|out| out.status.success())
+    if parent
+        .target_branch
+        .as_deref()
+        .is_some_and(|tb| git_ref_is_ancestor(repo_path, &parent.branch, tb))
+    {
+        return false;
+    }
+    if child
+        .target_branch
+        .as_deref()
+        .filter(|tb| Some(*tb) != parent.target_branch.as_deref())
+        .is_some_and(|tb| git_ref_is_ancestor(repo_path, &parent.branch, tb))
+    {
+        return false;
+    }
+    git_ref_is_ancestor(repo_path, &parent.branch, &child.branch)
 }
 
 /// Build an ordered DFS forest of workspace lineage for a single issue.
@@ -101,8 +123,7 @@ pub fn compute_issue_lineage(
 
     let mut sorted: Vec<&LineageInput> = inputs.iter().collect();
     sorted.sort_by_key(|w| (w.created_at, w.workspace_id));
-    let by_id: HashMap<Uuid, &LineageInput> =
-        sorted.iter().map(|w| (w.workspace_id, *w)).collect();
+    let by_id: HashMap<Uuid, &LineageInput> = sorted.iter().map(|w| (w.workspace_id, *w)).collect();
 
     let mut parent_of: HashMap<Uuid, Uuid> = HashMap::new();
 
@@ -143,9 +164,7 @@ pub fn compute_issue_lineage(
                 .copied()
                 .filter(|a| {
                     !ancestors.iter().any(|b| {
-                        b.workspace_id != a.workspace_id
-                            && is_ancestor(a, b)
-                            && !is_ancestor(b, a)
+                        b.workspace_id != a.workspace_id && is_ancestor(a, b) && !is_ancestor(b, a)
                     })
                 })
                 .max_by_key(|p| (p.created_at, p.workspace_id));
@@ -347,7 +366,8 @@ pub async fn find_active_child_workspaces(
 pub async fn get_workspace_lineage(
     axum::Extension(workspace): axum::Extension<db::models::workspace::Workspace>,
     axum::extract::State(deployment): axum::extract::State<crate::DeploymentImpl>,
-) -> Result<axum::response::Json<utils::response::ApiResponse<Vec<WorkspaceLineageNode>>>, ApiError> {
+) -> Result<axum::response::Json<utils::response::ApiResponse<Vec<WorkspaceLineageNode>>>, ApiError>
+{
     let pool = &deployment.db().pool;
     let issue_id: Option<Uuid> =
         sqlx::query_scalar("SELECT issue_id FROM issue_workspaces WHERE workspace_id = ?")
@@ -358,7 +378,9 @@ pub async fn get_workspace_lineage(
         Some(iid) => load_issue_lineage(pool, iid).await?,
         None => Vec::new(),
     };
-    Ok(axum::response::Json(utils::response::ApiResponse::success(nodes)))
+    Ok(axum::response::Json(utils::response::ApiResponse::success(
+        nodes,
+    )))
 }
 
 #[cfg(test)]
@@ -436,5 +458,152 @@ mod tests {
         assert_eq!(nodes[3].depth, 0);
         assert_eq!(nodes[3].relation_kind, WorkspaceRelationKind::Parallel);
         assert!(nodes[3].is_leaf_tip);
+    }
+
+    fn run_git(dir: &Path, args: &[&str]) {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .expect("git command should spawn");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    fn init_temp_repo() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().expect("tempdir");
+        run_git(dir.path(), &["init", "-b", "main"]);
+        run_git(dir.path(), &["config", "user.name", "Test"]);
+        run_git(dir.path(), &["config", "user.email", "test@example.com"]);
+        run_git(
+            dir.path(),
+            &[
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "--allow-empty",
+                "-m",
+                "init",
+            ],
+        );
+        dir
+    }
+
+    fn commit_on_new_branch(dir: &Path, base: &str, branch: &str, msg: &str) {
+        run_git(dir, &["checkout", "-b", branch, base]);
+        run_git(
+            dir,
+            &[
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "--allow-empty",
+                "-m",
+                msg,
+            ],
+        );
+    }
+
+    fn mk_repo_input(
+        id_byte: u8,
+        mins: i64,
+        branch: &str,
+        target: &str,
+        repo_path: &Path,
+    ) -> LineageInput {
+        LineageInput {
+            repo_path: Some(repo_path.to_path_buf()),
+            ..mk_input(id_byte, mins, branch, target)
+        }
+    }
+
+    #[test]
+    fn uncommitted_sibling_on_base_is_not_parent_of_committed_sibling() {
+        let dir = init_temp_repo();
+        commit_on_new_branch(dir.path(), "main", "vk/ws1", "ws1 work");
+        run_git(dir.path(), &["checkout", "-b", "vk/ws2", "main"]);
+
+        let ws1 = mk_repo_input(1, 0, "vk/ws1", "main", dir.path());
+        let ws2 = mk_repo_input(2, 10, "vk/ws2", "main", dir.path());
+        let nodes = compute_issue_lineage(&[ws1.clone(), ws2.clone()], git_is_ancestor);
+
+        assert_eq!(nodes.len(), 2);
+        for node in &nodes {
+            assert_eq!(node.depth, 0);
+            assert_eq!(node.parent_workspace_id, None);
+            assert!(node.child_workspace_ids.is_empty());
+            assert_eq!(node.relation_kind, WorkspaceRelationKind::Parallel);
+            assert!(node.is_leaf_tip);
+        }
+    }
+
+    #[test]
+    fn two_uncommitted_siblings_on_base_are_parallel() {
+        let dir = init_temp_repo();
+        run_git(dir.path(), &["checkout", "-b", "vk/ws1", "main"]);
+        run_git(dir.path(), &["checkout", "-b", "vk/ws2", "main"]);
+
+        let ws1 = mk_repo_input(1, 0, "vk/ws1", "main", dir.path());
+        let ws2 = mk_repo_input(2, 10, "vk/ws2", "main", dir.path());
+        let nodes = compute_issue_lineage(&[ws1, ws2], git_is_ancestor);
+
+        assert_eq!(nodes.len(), 2);
+        for node in &nodes {
+            assert_eq!(node.depth, 0);
+            assert_eq!(node.parent_workspace_id, None);
+            assert!(node.child_workspace_ids.is_empty());
+            assert_eq!(node.relation_kind, WorkspaceRelationKind::Parallel);
+            assert!(node.is_leaf_tip);
+        }
+    }
+
+    #[test]
+    fn merged_workspace_is_not_parent_of_new_sibling() {
+        let dir = init_temp_repo();
+        commit_on_new_branch(dir.path(), "main", "vk/ws1", "ws1 work");
+        run_git(dir.path(), &["checkout", "main"]);
+        run_git(dir.path(), &["merge", "--ff-only", "vk/ws1"]);
+        commit_on_new_branch(dir.path(), "main", "vk/ws2", "ws2 work");
+
+        let ws1 = mk_repo_input(1, 0, "vk/ws1", "main", dir.path());
+        let ws2 = mk_repo_input(2, 10, "vk/ws2", "main", dir.path());
+        let nodes = compute_issue_lineage(&[ws1, ws2], git_is_ancestor);
+
+        assert_eq!(nodes.len(), 2);
+        for node in &nodes {
+            assert_eq!(node.depth, 0);
+            assert_eq!(node.parent_workspace_id, None);
+            assert!(node.child_workspace_ids.is_empty());
+            assert_eq!(node.relation_kind, WorkspaceRelationKind::Parallel);
+            assert!(node.is_leaf_tip);
+        }
+    }
+
+    #[test]
+    fn git_ancestor_fallback_detects_real_stacked_branch() {
+        let dir = init_temp_repo();
+        commit_on_new_branch(dir.path(), "main", "vk/ws1", "ws1 work");
+        commit_on_new_branch(dir.path(), "vk/ws1", "vk/ws2", "ws2 work");
+
+        let ws1 = mk_repo_input(1, 0, "vk/ws1", "main", dir.path());
+        let ws2 = mk_repo_input(2, 10, "vk/ws2", "main", dir.path());
+        let nodes = compute_issue_lineage(&[ws1.clone(), ws2.clone()], git_is_ancestor);
+
+        assert_eq!(nodes.len(), 2);
+        assert_eq!(nodes[0].workspace_id, ws1.workspace_id);
+        assert_eq!(nodes[0].relation_kind, WorkspaceRelationKind::Root);
+        assert_eq!(nodes[0].child_workspace_ids, vec![ws2.workspace_id]);
+        assert!(!nodes[0].is_leaf_tip);
+
+        assert_eq!(nodes[1].workspace_id, ws2.workspace_id);
+        assert_eq!(nodes[1].parent_workspace_id, Some(ws1.workspace_id));
+        assert_eq!(nodes[1].depth, 1);
+        assert_eq!(nodes[1].relation_kind, WorkspaceRelationKind::Stacked);
+        assert!(nodes[1].is_leaf_tip);
     }
 }
