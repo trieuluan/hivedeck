@@ -100,6 +100,7 @@ pub(crate) fn normalize_logs(
                                 output_tokens,
                                 cache_read_tokens,
                                 cache_creation_tokens,
+                                model: None,
                             }),
                             content: format!(
                                 "Tokens used: {} / Context window: {}",

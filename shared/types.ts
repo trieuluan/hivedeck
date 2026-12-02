@@ -1466,7 +1466,7 @@ export type ContextCategoryMetric = { key: string, tokens: number, count?: numbe
 
 export type ContextBreakdown = { source: string, categories: Array<ContextCategoryMetric>, payload_tokens: number, model?: string | null, upstream?: string | null, input_tokens?: number | null, output_tokens?: number | null, cache_read_tokens?: number | null, cache_creation_tokens?: number | null, model_context_window?: number | null, };
 
-export type TokenUsageInfo = { total_tokens: number, model_context_window: number, input_tokens?: number | null, output_tokens?: number | null, cache_read_tokens?: number | null, cache_creation_tokens?: number | null, };
+export type TokenUsageInfo = { total_tokens: number, model_context_window: number, input_tokens?: number | null, output_tokens?: number | null, cache_read_tokens?: number | null, cache_creation_tokens?: number | null, model?: string | null, };
 
 export type FileChange = { "action": "write", content: string, } | { "action": "delete" } | { "action": "rename", new_path: string, } | { "action": "edit", 
 /**

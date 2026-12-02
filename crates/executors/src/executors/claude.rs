@@ -2739,6 +2739,10 @@ impl ClaudeLogProcessor {
                 output_tokens: Some(self.session_output_tokens),
                 cache_read_tokens: Some(self.session_cache_read_tokens),
                 cache_creation_tokens: Some(self.session_cache_creation_tokens),
+                model: self
+                    .main_model_name
+                    .clone()
+                    .or_else(|| self.model_name.clone()),
             }),
             content: format!(
                 "Tokens used: {} / Context window: {}",

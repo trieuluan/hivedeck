@@ -770,6 +770,7 @@ fn add_thread_token_usage(
                 output_tokens: Some(notification.token_usage.total.output_tokens as u32),
                 cache_read_tokens: Some(notification.token_usage.total.cached_input_tokens as u32),
                 cache_creation_tokens: None,
+                model: None,
             }),
             content: format!(
                 "Tokens used: {} / Context window: {}",
@@ -2262,6 +2263,7 @@ pub fn normalize_logs(
                                             info.total_token_usage.cached_input_tokens as u32,
                                         ),
                                         cache_creation_tokens: None,
+                                        model: None,
                                     },
                                 ),
                                 content: format!(

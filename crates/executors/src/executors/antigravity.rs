@@ -372,6 +372,7 @@ struct AgyResult {
 struct AgyLogState {
     session_pushed: bool,
     streamed_any_response: bool,
+    model: Option<String>,
     model_context_window: u32,
     last_context_tokens: u32,
     session_input_tokens: u32,
@@ -417,6 +418,7 @@ impl AgyLogState {
                     output_tokens: Some(self.session_output_tokens),
                     cache_read_tokens: Some(self.session_cache_read_tokens),
                     cache_creation_tokens: None,
+                    model: self.model.clone(),
                 }),
                 content: format!(
                     "Tokens used: {} / Context window: {}",
@@ -449,6 +451,7 @@ impl AgyLogState {
             } => {
                 self.maybe_push_session_id(msg_store, conversation_id.as_deref());
                 let model = init.and_then(|i| i.model);
+                self.model = model.clone().filter(|m| !m.is_empty());
                 self.model_context_window = agy_context_window(model.as_deref());
                 if let Some(model) = model
                     && !model.is_empty()
@@ -623,10 +626,14 @@ impl AgyLogState {
 
         let (action_type, content) =
             build_agy_tool_action(&raw_name, params, output_str, worktree_path);
+        let display_tool_name = match &action_type {
+            ActionType::Tool { tool_name, .. } => tool_name.clone(),
+            _ => raw_name,
+        };
         let entry = NormalizedEntry {
             timestamp: None,
             entry_type: NormalizedEntryType::ToolUse {
-                tool_name: raw_name,
+                tool_name: display_tool_name,
                 action_type,
                 status,
             },
@@ -740,6 +747,36 @@ fn build_agy_tool_action(
                     result: output.map(ToolResult::markdown),
                 },
                 content,
+            )
+        }
+        "call_mcp_tool" => {
+            let server = extract_str_param(
+                p_ref,
+                &["ServerName", "server_name", "server", "mcp_server"],
+            );
+            let mcp_tool =
+                extract_str_param(p_ref, &["ToolName", "tool_name", "tool", "name"]);
+            let formatted_name = match (server, mcp_tool) {
+                (Some(s), Some(t)) => format!("mcp:{s}:{t}"),
+                (None, Some(t)) => format!("mcp:{t}"),
+                (Some(s), None) => format!("mcp:{s}"),
+                (None, None) => "call_mcp_tool".to_string(),
+            };
+            let arguments = p_ref
+                .and_then(|v| v.as_object())
+                .and_then(|map| {
+                    ["Arguments", "arguments", "args", "input", "params"]
+                        .iter()
+                        .find_map(|k| map.get(*k).cloned())
+                })
+                .or(params);
+            (
+                ActionType::Tool {
+                    tool_name: formatted_name.clone(),
+                    arguments,
+                    result: output.map(ToolResult::markdown),
+                },
+                formatted_name,
             )
         }
         _ => (
@@ -950,6 +987,33 @@ mod tests {
                 assert!(result.is_some());
             }
             other => panic!("expected TaskCreate, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_agy_call_mcp_tool_parses_server_and_tool_name() {
+        let params = serde_json::json!({
+            "ServerName": "tauri-mcp",
+            "ToolName": "take_screenshot",
+            "Arguments": { "fullPage": true }
+        });
+        let (action, content) = build_agy_tool_action(
+            "call_mcp_tool",
+            Some(params),
+            Some("ok".to_string()),
+            "/repo",
+        );
+        assert_eq!(content, "mcp:tauri-mcp:take_screenshot");
+        match action {
+            ActionType::Tool {
+                tool_name,
+                arguments,
+                ..
+            } => {
+                assert_eq!(tool_name, "mcp:tauri-mcp:take_screenshot");
+                assert_eq!(arguments.unwrap()["fullPage"], true);
+            }
+            other => panic!("expected Tool, got {other:?}"),
         }
     }
 

@@ -11,6 +11,7 @@ export interface ContextUsageInfo {
   output_tokens?: number | null;
   cache_read_tokens?: number | null;
   cache_creation_tokens?: number | null;
+  model?: string | null;
 }
 
 export interface ContextCategoryMetric {
@@ -65,6 +66,7 @@ const formatTokens = (n: number) => {
 export interface ContextUsageGaugeProps {
   tokenUsageInfo?: ContextUsageInfo | null;
   sessionId?: string | null;
+  fallbackModel?: string | null;
   className?: string;
   onCompact?: () => void;
 }
@@ -72,6 +74,7 @@ export interface ContextUsageGaugeProps {
 export function ContextUsageGauge({
   tokenUsageInfo,
   sessionId,
+  fallbackModel,
   className,
   onCompact,
 }: ContextUsageGaugeProps) {
@@ -388,6 +391,8 @@ export function ContextUsageGauge({
                 </div>
                 <div className="truncate text-2xs text-low">
                   {breakdown?.model ||
+                    tokenUsageInfo?.model ||
+                    fallbackModel ||
                     "Phân bổ context và token phiên hiện tại"}
                 </div>
               </div>

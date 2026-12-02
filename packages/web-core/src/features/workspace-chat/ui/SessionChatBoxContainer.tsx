@@ -697,6 +697,22 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
       )) ||
     (!isNewSessionMode && !!sessionId);
 
+  const fallbackModel = useMemo(() => {
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const entry = entries[i];
+      if (
+        entry?.type === 'NORMALIZED_ENTRY' &&
+        entry.content.entry_type.type === 'system_message'
+      ) {
+        const match = entry.content.content.match(/^Model:\s*(.+)$/m);
+        if (match?.[1]?.trim()) {
+          return match[1].trim();
+        }
+      }
+    }
+    return executorConfig?.model_id ?? null;
+  }, [entries, executorConfig?.model_id]);
+
   // Navigate to agent settings to customise variants
   const handleCustomise = () => {
     SettingsDialog.show({ initialSection: 'agents' });
@@ -1390,6 +1406,7 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
         repoIds={repoIds}
         tokenUsageInfo={tokenUsageInfo}
         supportsContextUsage={supportsContextUsage}
+        fallbackModel={fallbackModel}
         workspaceMcpControl={
           !isCaptain && workspaceId ? (
             <WorkspaceMcpSelector
