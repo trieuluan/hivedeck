@@ -1180,11 +1180,19 @@ pub enum HistoryStrategy {
 /// Default context window for models (used until we get actual value from result)
 const DEFAULT_CLAUDE_CONTEXT_WINDOW: u32 = 200_000;
 
+struct ToolProgressState {
+    entry_index: usize,
+    tool_name: String,
+    elapsed_seconds: Option<u64>,
+}
+
 /// Handles log processing and interpretation for Claude executor
 pub struct ClaudeLogProcessor {
     model_name: Option<String>,
     // Map tool_use_id -> structured info for follow-up ToolResult replacement
     tool_map: HashMap<String, ClaudeToolCallInfo>,
+    // Map tool_use_id -> in-place progress entry for long-running tool heartbeats
+    tool_progress_entries: HashMap<String, ToolProgressState>,
     // Strategy controlling how to handle history and user messages
     strategy: HistoryStrategy,
     streaming_messages: HashMap<String, StreamingMessageState>,
@@ -1201,6 +1209,30 @@ pub struct ClaudeLogProcessor {
 }
 
 impl ClaudeLogProcessor {
+    fn finalize_tool_progress(
+        tool_progress_entries: &mut HashMap<String, ToolProgressState>,
+        tool_use_id: &str,
+        is_failed: bool,
+        patches: &mut Vec<json_patch::Patch>,
+    ) {
+        if let Some(state) = tool_progress_entries.remove(tool_use_id) {
+            let verb = if is_failed { "failed" } else { "completed" };
+            let content = match state.elapsed_seconds {
+                Some(secs) => format!("{} {verb} ({secs}s)", state.tool_name),
+                None => format!("{} {verb}", state.tool_name),
+            };
+            patches.push(ConversationPatch::replace(
+                state.entry_index,
+                NormalizedEntry {
+                    timestamp: None,
+                    entry_type: NormalizedEntryType::SystemMessage,
+                    content,
+                    metadata: None,
+                },
+            ));
+        }
+    }
+
     /// Status values Claude Code emits around each request; not worth a chat row.
     fn is_transient_status(status: &str) -> bool {
         matches!(status, "requesting" | "thinking" | "responding")
@@ -1210,7 +1242,13 @@ impl ClaudeLogProcessor {
     fn is_silent_system_subtype(subtype: &str) -> bool {
         matches!(
             subtype,
-            "thinking_tokens" | "notification" | "hook_started" | "hook_response" | "api_retry"
+            "thinking_tokens"
+                | "notification"
+                | "hook_started"
+                | "hook_response"
+                | "api_retry"
+                | "task_updated"
+                | "background_tasks_changed"
         )
     }
 
@@ -1224,6 +1262,7 @@ impl ClaudeLogProcessor {
             model_name: None,
             main_model_name: None,
             tool_map: HashMap::new(),
+            tool_progress_entries: HashMap::new(),
             strategy,
             streaming_messages: HashMap::new(),
             streaming_message_id: None,
@@ -1383,6 +1422,7 @@ impl ClaudeLogProcessor {
             ClaudeJson::ControlResponse { .. } => None,
             ClaudeJson::ControlCancelRequest { .. } => None,
             ClaudeJson::RateLimitEvent { session_id, .. } => session_id.clone(),
+            ClaudeJson::ToolProgress { session_id, .. } => session_id.clone(),
             ClaudeJson::Unknown { .. } => None,
         }
     }
@@ -1823,6 +1863,7 @@ impl ClaudeLogProcessor {
                     Some("task_progress") => {
                         if let (Some(tool_use_id), Some(desc)) = (tool_use_id, description)
                             && let Some(info) = self.tool_map.get(tool_use_id).cloned()
+                            && matches!(info.tool_data, ClaudeToolData::Task { .. })
                         {
                             let subagent_type =
                                 if let ClaudeToolData::Task { subagent_type, .. } = &info.tool_data
@@ -1852,28 +1893,57 @@ impl ClaudeLogProcessor {
                                 Some("failed") | Some("error") => ToolStatus::Failed,
                                 _ => ToolStatus::Success,
                             };
-                            let subagent_type =
-                                if let ClaudeToolData::Task { subagent_type, .. } = &info.tool_data
+                            let is_failed = matches!(task_status, ToolStatus::Failed);
+                            let entry = if matches!(info.tool_data, ClaudeToolData::Bash { .. }) {
+                                Self::tool_use_entry(
+                                    info.tool_name.clone(),
+                                    ActionType::CommandRun {
+                                        command: info.content.clone(),
+                                        result: Some(crate::logs::CommandRunResult {
+                                            exit_status: Some(
+                                                crate::logs::CommandExitStatus::Success {
+                                                    success: !is_failed,
+                                                },
+                                            ),
+                                            output: summary.clone().or(description.clone()),
+                                        }),
+                                        category: CommandCategory::from_command(&info.content),
+                                    },
+                                    task_status,
+                                    info.content.clone(),
+                                )
+                            } else {
+                                let subagent_type = if let ClaudeToolData::Task {
+                                    subagent_type,
+                                    ..
+                                } = &info.tool_data
                                 {
                                     subagent_type.clone()
                                 } else {
                                     None
                                 };
-                            let desc = summary
-                                .clone()
-                                .or(description.clone())
-                                .unwrap_or_else(|| info.content.clone());
-                            let entry = Self::tool_use_entry(
-                                info.tool_name.clone(),
-                                ActionType::TaskCreate {
-                                    description: desc.clone(),
-                                    subagent_type,
-                                    result: None,
-                                },
-                                task_status,
-                                desc,
-                            );
+                                let desc = summary
+                                    .clone()
+                                    .or(description.clone())
+                                    .unwrap_or_else(|| info.content.clone());
+                                Self::tool_use_entry(
+                                    info.tool_name.clone(),
+                                    ActionType::TaskCreate {
+                                        description: desc.clone(),
+                                        subagent_type,
+                                        result: None,
+                                    },
+                                    task_status,
+                                    desc,
+                                )
+                            };
                             patches.push(ConversationPatch::replace(info.entry_index, entry));
+                            Self::finalize_tool_progress(
+                                &mut self.tool_progress_entries,
+                                tool_use_id,
+                                is_failed,
+                                &mut patches,
+                            );
                         }
                     }
                     // Other system events (thinking_tokens, notification, …)
@@ -2200,6 +2270,12 @@ impl ClaudeLogProcessor {
                         }
                         // Note: With control protocol, denials are handled via protocol messages
                         // rather than error content parsing
+                        Self::finalize_tool_progress(
+                            &mut self.tool_progress_entries,
+                            tool_use_id,
+                            is_error.unwrap_or(false),
+                            &mut patches,
+                        );
                     }
                 }
             }
@@ -2491,6 +2567,57 @@ impl ClaudeLogProcessor {
                 };
                 let idx = entry_index_provider.next();
                 patches.push(ConversationPatch::add_normalized_entry(idx, entry));
+            }
+            ClaudeJson::ToolProgress {
+                tool_use_id,
+                parent_tool_use_id,
+                tool_name,
+                elapsed_time_seconds,
+                ..
+            } => {
+                let key = parent_tool_use_id
+                    .clone()
+                    .or_else(|| {
+                        tool_use_id
+                            .as_deref()
+                            .map(|id| id.split("-heartbeat-").next().unwrap_or(id).to_string())
+                    })
+                    .unwrap_or_default();
+                let display_name = tool_name
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("Tool")
+                    .to_string();
+                let secs = elapsed_time_seconds
+                    .as_ref()
+                    .and_then(|v| v.as_f64())
+                    .map(|s| s.max(0.0).round() as u64);
+                let content = match secs {
+                    Some(s) => format!("{display_name} running ({s}s)..."),
+                    None => format!("{display_name} running..."),
+                };
+                let entry = NormalizedEntry {
+                    timestamp: None,
+                    entry_type: NormalizedEntryType::SystemMessage,
+                    content,
+                    metadata: None,
+                };
+                if let Some(state) = self.tool_progress_entries.get_mut(&key) {
+                    state.tool_name = display_name;
+                    state.elapsed_seconds = secs;
+                    patches.push(ConversationPatch::replace(state.entry_index, entry));
+                } else {
+                    let idx = entry_index_provider.next();
+                    self.tool_progress_entries.insert(
+                        key,
+                        ToolProgressState {
+                            entry_index: idx,
+                            tool_name: display_name,
+                            elapsed_seconds: secs,
+                        },
+                    );
+                    patches.push(ConversationPatch::add_normalized_entry(idx, entry));
+                }
             }
             ClaudeJson::ControlRequest { .. }
             | ClaudeJson::ControlResponse { .. }
@@ -2949,6 +3076,18 @@ pub enum ClaudeJson {
         session_id: Option<String>,
         #[serde(default)]
         rate_limit_info: Option<serde_json::Value>,
+    },
+    ToolProgress {
+        #[serde(default)]
+        tool_use_id: Option<String>,
+        #[serde(default)]
+        tool_name: Option<String>,
+        #[serde(default)]
+        elapsed_time_seconds: Option<serde_json::Value>,
+        #[serde(default)]
+        session_id: Option<String>,
+        #[serde(default)]
+        parent_tool_use_id: Option<String>,
     },
     // Catch-all for unknown message types
     #[serde(untagged)]
@@ -3537,6 +3676,88 @@ mod tests {
                 .contains("Unrecognized JSON message"),
             "unknown type should render an Unrecognized JSON message entry, got {unknown_entries:?}"
         );
+    }
+
+    #[test]
+    fn test_tool_progress_updates_in_place_and_completes_on_tool_result() {
+        let mut processor = ClaudeLogProcessor::new();
+        let provider = EntryIndexProvider::test_new();
+
+        let tool_use: ClaudeJson = serde_json::from_str(
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"cargo test"}}]}}"#,
+        )
+        .unwrap();
+        let _ = processor.normalize_entries(&tool_use, "/repo", &provider);
+
+        let p1: ClaudeJson = serde_json::from_str(
+            r#"{"type":"tool_progress","tool_use_id":"toolu_1-heartbeat-0","parent_tool_use_id":"toolu_1","tool_name":"Bash","elapsed_time_seconds":90,"heartbeat":true,"session_id":"sess_1"}"#,
+        )
+        .unwrap();
+        let patches1 = processor.normalize_entries(&p1, "/repo", &provider);
+        let entries1 = patches_to_entries(&patches1);
+        assert_eq!(entries1.len(), 1);
+        assert_eq!(entries1[0].content, "Bash running (90s)...");
+        assert_eq!(
+            ClaudeLogProcessor::extract_session_id(&p1),
+            Some("sess_1".to_string())
+        );
+
+        let p2: ClaudeJson = serde_json::from_str(
+            r#"{"type":"tool_progress","tool_use_id":"toolu_1-heartbeat-1","parent_tool_use_id":"toolu_1","tool_name":"Bash","elapsed_time_seconds":150.4,"heartbeat":true}"#,
+        )
+        .unwrap();
+        assert!(matches!(p2, ClaudeJson::ToolProgress { .. }), "p2 was {p2:?}");
+        let patches2 = processor.normalize_entries(&p2, "/repo", &provider);
+        let (idx2, entry2) = extract_normalized_entry_from_patch(&patches2[0]).unwrap();
+        let (idx1, _) = extract_normalized_entry_from_patch(&patches1[0]).unwrap();
+        assert_eq!(idx2, idx1);
+        assert_eq!(entry2.content, "Bash running (150s)...");
+
+        let tool_result: ClaudeJson = serde_json::from_str(
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok","is_error":false}]}}"#,
+        )
+        .unwrap();
+        let patches3 = processor.normalize_entries(&tool_result, "/repo", &provider);
+        let completed = patches3
+            .iter()
+            .filter_map(extract_normalized_entry_from_patch)
+            .find(|(idx, _)| *idx == idx1)
+            .expect("progress entry should be updated on ToolResult");
+        assert_eq!(completed.1.content, "Bash completed (150s)");
+    }
+
+    #[test]
+    fn test_background_bash_task_notification_keeps_command_run() {
+        let mut processor = ClaudeLogProcessor::new();
+        let provider = EntryIndexProvider::test_new();
+
+        let tool_use: ClaudeJson = serde_json::from_str(
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_bg_1","name":"Bash","input":{"command":"cargo test --lib","run_in_background":true}}]}}"#,
+        )
+        .unwrap();
+        let _ = processor.normalize_entries(&tool_use, "/repo", &provider);
+
+        let progress: ClaudeJson = serde_json::from_str(
+            r#"{"type":"tool_progress","tool_use_id":"toolu_bg_1-heartbeat-0","parent_tool_use_id":"toolu_bg_1","tool_name":"Bash","elapsed_time_seconds":30,"heartbeat":true}"#,
+        )
+        .unwrap();
+        let _ = processor.normalize_entries(&progress, "/repo", &provider);
+
+        let notification: ClaudeJson = serde_json::from_str(
+            r#"{"type":"system","subtype":"task_notification","tool_use_id":"toolu_bg_1","status":"completed","summary":"Background command \"cargo test --lib\" completed"}"#,
+        )
+        .unwrap();
+        let patches = processor.normalize_entries(&notification, "/repo", &provider);
+        let entries = patches_to_entries(&patches);
+        assert!(matches!(
+            &entries[0].entry_type,
+            NormalizedEntryType::ToolUse {
+                action_type: ActionType::CommandRun { command, .. },
+                status: ToolStatus::Success,
+                ..
+            } if command == "cargo test --lib"
+        ));
+        assert_eq!(entries[1].content, "Bash completed (30s)");
     }
 
     fn patches_to_entries(patches: &[json_patch::Patch]) -> Vec<NormalizedEntry> {
