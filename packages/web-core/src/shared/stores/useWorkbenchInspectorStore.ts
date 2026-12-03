@@ -1,0 +1,307 @@
+import { create } from 'zustand';
+import {
+  RIGHT_MAIN_PANEL_MODES,
+  useUiPreferencesStore,
+} from '@/shared/stores/useUiPreferencesStore';
+import { useBrowserTabsStore } from '@/shared/stores/useBrowserTabsStore';
+import { useWorkspaceDiffStore } from '@/shared/stores/useWorkspaceDiffStore';
+
+export type WorkbenchInspectorKind = 'artifact' | 'file' | 'image';
+
+export interface WorkbenchInspectorTab {
+  id: string;
+  kind: WorkbenchInspectorKind;
+  title: string;
+  path: string;
+  issueId?: string;
+  sessionId?: string;
+  imageUrl?: string;
+  mime?: string;
+  sizeBytes?: number;
+  lineStart?: number;
+  lineEnd?: number;
+  codeSubMode?: 'diff' | 'code';
+  docSubMode?: 'rendered' | 'raw';
+}
+
+export type WorkbenchOpenAction =
+  | {
+      type: 'artifact';
+      issueId: string;
+      path: string;
+      name?: string;
+      mime?: string;
+      sizeBytes?: number;
+      lineStart?: number;
+      lineEnd?: number;
+    }
+  | {
+      type: 'file';
+      path: string;
+      title?: string;
+      sessionId?: string;
+      lineStart?: number;
+      lineEnd?: number;
+      hasDiff?: boolean;
+      preferCode?: boolean;
+    }
+  | {
+      type: 'image';
+      imageUrl: string;
+      title?: string;
+      path?: string;
+      mime?: string;
+      sizeBytes?: number;
+    };
+
+const EMPTY_TABS: WorkbenchInspectorTab[] = [];
+
+function baseName(pathOrName: string): string {
+  const clean = pathOrName.split(/[?#]/)[0] ?? pathOrName;
+  const parts = clean.split('/').filter(Boolean);
+  return parts[parts.length - 1] ?? clean;
+}
+
+export function isImageFileOrMime(nameOrPath: string, mime?: string): boolean {
+  if (mime?.startsWith('image/') && !mime.includes('svg')) return true;
+  return /\.(png|jpe?g|gif|webp|avif|bmp|ico|tiff?)$/i.test(nameOrPath);
+}
+
+interface WorkbenchInspectorState {
+  tabsByWorkspace: Record<string, WorkbenchInspectorTab[]>;
+  activeTabIdByWorkspace: Record<string, string>;
+  openInspectorTab: (
+    workspaceId: string,
+    tab: Omit<WorkbenchInspectorTab, 'id'> & { id?: string }
+  ) => string;
+  closeInspectorTab: (workspaceId: string, tabId: string) => void;
+  setActiveInspectorTab: (workspaceId: string, tabId: string) => void;
+  updateInspectorTab: (
+    workspaceId: string,
+    tabId: string,
+    patch: Partial<WorkbenchInspectorTab>
+  ) => void;
+}
+
+export const useWorkbenchInspectorStore = create<WorkbenchInspectorState>(
+  (set, get) => ({
+    tabsByWorkspace: {},
+    activeTabIdByWorkspace: {},
+
+    openInspectorTab: (workspaceId, tabInput) => {
+      const id =
+        tabInput.id ??
+        (tabInput.kind === 'artifact'
+          ? `artifact:${tabInput.issueId ?? workspaceId}:${tabInput.path}`
+          : tabInput.kind === 'image'
+            ? `image:${tabInput.imageUrl ?? tabInput.path}`
+            : `file:${tabInput.path}`);
+      const current = get().tabsByWorkspace[workspaceId] ?? EMPTY_TABS;
+      const existing = current.find((t) => t.id === id);
+
+      if (existing) {
+        set((s) => ({
+          tabsByWorkspace: {
+            ...s.tabsByWorkspace,
+            [workspaceId]: (s.tabsByWorkspace[workspaceId] ?? EMPTY_TABS).map(
+              (t) =>
+                t.id === id
+                  ? {
+                      ...t,
+                      ...tabInput,
+                      id,
+                      // Preserve existing sub-mode unless explicitly overridden by caller
+                      codeSubMode: tabInput.codeSubMode ?? t.codeSubMode,
+                      docSubMode: tabInput.docSubMode ?? t.docSubMode,
+                    }
+                  : t
+            ),
+          },
+          activeTabIdByWorkspace: {
+            ...s.activeTabIdByWorkspace,
+            [workspaceId]: id,
+          },
+        }));
+      } else {
+        const nextTab: WorkbenchInspectorTab = {
+          ...tabInput,
+          id,
+        };
+        set((s) => ({
+          tabsByWorkspace: {
+            ...s.tabsByWorkspace,
+            [workspaceId]: [
+              ...(s.tabsByWorkspace[workspaceId] ?? EMPTY_TABS),
+              nextTab,
+            ],
+          },
+          activeTabIdByWorkspace: {
+            ...s.activeTabIdByWorkspace,
+            [workspaceId]: id,
+          },
+        }));
+      }
+
+      useUiPreferencesStore
+        .getState()
+        .openAuxiliaryTab(RIGHT_MAIN_PANEL_MODES.INSPECTOR, workspaceId);
+
+      return id;
+    },
+
+    closeInspectorTab: (workspaceId, tabId) => {
+      const current = get().tabsByWorkspace[workspaceId] ?? EMPTY_TABS;
+      const idx = current.findIndex((t) => t.id === tabId);
+      if (idx < 0) return;
+
+      const remaining = current.filter((t) => t.id !== tabId);
+      const currentActive = get().activeTabIdByWorkspace[workspaceId];
+      const nextActive =
+        currentActive === tabId
+          ? (remaining[Math.min(idx, Math.max(remaining.length - 1, 0))]?.id ??
+            '')
+          : currentActive;
+
+      set((s) => ({
+        tabsByWorkspace: {
+          ...s.tabsByWorkspace,
+          [workspaceId]: remaining,
+        },
+        activeTabIdByWorkspace: {
+          ...s.activeTabIdByWorkspace,
+          [workspaceId]: nextActive,
+        },
+      }));
+
+      if (remaining.length === 0) {
+        useUiPreferencesStore
+          .getState()
+          .closeAuxiliaryTab(RIGHT_MAIN_PANEL_MODES.INSPECTOR, workspaceId);
+      }
+    },
+
+    setActiveInspectorTab: (workspaceId, tabId) => {
+      set((s) => ({
+        activeTabIdByWorkspace: {
+          ...s.activeTabIdByWorkspace,
+          [workspaceId]: tabId,
+        },
+      }));
+      useUiPreferencesStore
+        .getState()
+        .openAuxiliaryTab(RIGHT_MAIN_PANEL_MODES.INSPECTOR, workspaceId);
+    },
+
+    updateInspectorTab: (workspaceId, tabId, patch) => {
+      set((s) => ({
+        tabsByWorkspace: {
+          ...s.tabsByWorkspace,
+          [workspaceId]: (s.tabsByWorkspace[workspaceId] ?? EMPTY_TABS).map(
+            (t) => (t.id === tabId ? { ...t, ...patch } : t)
+          ),
+        },
+      }));
+    },
+  })
+);
+
+function fallbackCheckDiffPath(path: string): boolean {
+  const diffPaths = useWorkspaceDiffStore.getState().diffPaths;
+  if (diffPaths.has(path)) return true;
+  for (const dp of diffPaths) {
+    if (dp.endsWith('/' + path) || path.endsWith('/' + dp)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function notifyKanbanDrawerExpand(workspaceId: string): void {
+  if (
+    typeof window !== 'undefined' &&
+    window.location?.pathname?.startsWith('/projects/')
+  ) {
+    window.dispatchEvent(
+      new CustomEvent('hivedeck:expand-full-workspace', {
+        detail: { workspaceId },
+      })
+    );
+  }
+}
+
+export function openInWorkbench(
+  workspaceId: string,
+  action: WorkbenchOpenAction
+): void {
+  if (!workspaceId) return;
+
+  if (action.type === 'artifact') {
+    const filename = action.name || baseName(action.path);
+    if (/\.html?$/i.test(filename) || /\.html?$/i.test(action.path)) {
+      const cleanRel = action.path.replace(/^\/+/, '');
+      const origin =
+        typeof window !== 'undefined' ? window.location.origin : '';
+      const previewUrl = `${origin}/api/artifact-preview/${workspaceId}/${cleanRel}`;
+      useBrowserTabsStore
+        .getState()
+        .createTab(workspaceId, previewUrl, { title: filename, activate: true });
+      useUiPreferencesStore
+        .getState()
+        .openAuxiliaryTab(RIGHT_MAIN_PANEL_MODES.PREVIEW, workspaceId);
+      notifyKanbanDrawerExpand(workspaceId);
+      return;
+    }
+
+    const title = action.lineStart
+      ? `${filename}:${action.lineStart}`
+      : filename;
+    useWorkbenchInspectorStore.getState().openInspectorTab(workspaceId, {
+      kind: 'artifact',
+      title,
+      path: action.path,
+      issueId: action.issueId,
+      mime: action.mime,
+      sizeBytes: action.sizeBytes,
+      lineStart: action.lineStart,
+      lineEnd: action.lineEnd,
+      docSubMode: 'rendered',
+    });
+    notifyKanbanDrawerExpand(workspaceId);
+    return;
+  }
+
+  if (action.type === 'image') {
+    const title = action.title || baseName(action.path || action.imageUrl);
+    useWorkbenchInspectorStore.getState().openInspectorTab(workspaceId, {
+      kind: 'image',
+      title,
+      path: action.path || title,
+      imageUrl: action.imageUrl,
+      mime: action.mime,
+      sizeBytes: action.sizeBytes,
+    });
+    notifyKanbanDrawerExpand(workspaceId);
+    return;
+  }
+
+  // Code / Workspace file
+  const filename = action.title || baseName(action.path);
+  const title = action.lineStart ? `${filename}:${action.lineStart}` : filename;
+  const hasDiff = action.hasDiff ?? fallbackCheckDiffPath(action.path);
+  const codeSubMode: 'diff' | 'code' | undefined = action.preferCode
+    ? 'code'
+    : hasDiff
+      ? 'diff'
+      : undefined;
+
+  useWorkbenchInspectorStore.getState().openInspectorTab(workspaceId, {
+    kind: 'file',
+    title,
+    path: action.path,
+    sessionId: action.sessionId,
+    lineStart: action.lineStart,
+    lineEnd: action.lineEnd,
+    codeSubMode,
+  });
+  notifyKanbanDrawerExpand(workspaceId);
+}

@@ -28,3 +28,19 @@ export const LocalAttachmentsContext = createContext<LocalAttachmentMetadata[]>(
 export function useLocalAttachments() {
   return useContext(LocalAttachmentsContext);
 }
+
+export interface AttachmentOpenPayload {
+  url: string;
+  label: string;
+  src: string;
+  format?: string | null;
+  sizeBytes?: bigint | null;
+}
+
+export const AttachmentOpenContext = createContext<
+  ((payload: AttachmentOpenPayload) => void) | undefined
+>(undefined);
+
+export function useAttachmentOpenHandler() {
+  return useContext(AttachmentOpenContext);
+}

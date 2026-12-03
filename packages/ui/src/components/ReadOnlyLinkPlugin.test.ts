@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   isClickableHref,
   parseArtifactHref,
+  parseWorkspaceFileHref,
   sanitizeHref,
 } from './ReadOnlyLinkPlugin';
 
@@ -32,6 +33,8 @@ describe('ReadOnlyLinkPlugin href policy', () => {
     expect(parseArtifactHref(sanitized)).toEqual({
       issueId: '81c2f344-be88-4208-93a2-52b6aca17ade',
       path: 'bde1d4dd-4888-4461-b41f-849e950c741d/mockup.html',
+      lineStart: 701,
+      lineEnd: 760,
       href: sanitized,
     });
   });
@@ -45,5 +48,35 @@ describe('ReadOnlyLinkPlugin href policy', () => {
   it('allows https and localhost http URLs', () => {
     expect(isClickableHref(sanitizeHref('https://example.com'))).toBe(true);
     expect(isClickableHref(sanitizeHref('http://localhost:3001/foo'))).toBe(true);
+  });
+
+  it('parses workspace file:// URLs with #L line ranges and rejects traversal', () => {
+    expect(
+      parseWorkspaceFileHref(
+        'file:///Users/louis/repo/src/PreviewBrowser.tsx#L120-L128'
+      )
+    ).toEqual({
+      path: '/Users/louis/repo/src/PreviewBrowser.tsx',
+      lineStart: 120,
+      lineEnd: 128,
+      href: 'file:///Users/louis/repo/src/PreviewBrowser.tsx#L120-L128',
+    });
+
+    expect(
+      parseWorkspaceFileHref('file:///Users/louis/repo/src/files.rs:42')
+    ).toEqual({
+      path: '/Users/louis/repo/src/files.rs',
+      lineStart: 42,
+      href: 'file:///Users/louis/repo/src/files.rs:42',
+    });
+
+    expect(
+      parseWorkspaceFileHref('file:///Users/louis/repo/../secret.txt')
+    ).toBeUndefined();
+    expect(
+      parseWorkspaceFileHref(
+        'file:///Users/louis/.hivedeck/artifacts/81c2f344-be88-4208-93a2-52b6aca17ade/run/audit.md'
+      )
+    ).toBeUndefined();
   });
 });

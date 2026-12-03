@@ -25,6 +25,7 @@ import {
 } from '@phosphor-icons/react';
 import { cn } from '@/shared/lib/utils';
 import { ConfirmDialog } from '@vibe/ui/components/ConfirmDialog';
+import { getDesktopBridge, isDesktopMac } from '@vibe/ui/lib/platform';
 
 export type Artifact = {
   path: string;
@@ -182,9 +183,11 @@ export function safeHtml(content: string) {
 export function IssueArtifacts({
   issueId,
   description,
+  onOpenArtifact,
 }: {
   issueId: string;
   description: string | null;
+  onOpenArtifact?: (file: Artifact) => void;
 }) {
   const {
     data: files = [],
@@ -599,6 +602,10 @@ export function IssueArtifacts({
                         type="button"
                         aria-label={`Open ${file.name}`}
                         onClick={(event) => {
+                          if (onOpenArtifact) {
+                            onOpenArtifact(file);
+                            return;
+                          }
                           returnFocus.current = event.currentTarget;
                           setSelected(file);
                         }}
@@ -909,6 +916,9 @@ export function ArtifactLightbox({
     };
   }, [current, navigableFiles, index, kind, setSelected]);
 
+  const showMacTrafficLightClearance =
+    getDesktopBridge() !== null && isDesktopMac();
+
   return (
     current &&
     typeof document !== 'undefined' &&
@@ -924,7 +934,10 @@ export function ArtifactLightbox({
       >
         {/* Top floating bar */}
         <header
-          className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-zinc-950/80 px-4 py-2.5"
+          className={cn(
+            'flex shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-zinc-950/80 py-2.5',
+            showMacTrafficLightClearance ? 'pl-[80px] pr-4' : 'px-4'
+          )}
           onClick={(e) => e.stopPropagation()}
         >
           <div className="flex min-w-0 items-center gap-2.5">

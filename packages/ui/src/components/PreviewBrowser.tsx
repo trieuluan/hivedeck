@@ -13,6 +13,7 @@ import {
   ArrowLeftIcon,
   ArrowRightIcon,
   ArrowSquareOutIcon,
+  ArrowsLeftRightIcon,
   ArrowsOutCardinalIcon,
   CameraIcon,
   CaretDownIcon,
@@ -36,6 +37,18 @@ export const DESKTOP_MIN_WIDTH = 1280;
 export const MOBILE_WIDTH = 390;
 export const MOBILE_HEIGHT = 844;
 export const PHONE_FRAME_PADDING = 24;
+export const MIN_CUSTOM_WIDTH = 280;
+export const MAX_CUSTOM_WIDTH = 3840;
+export const MIN_CUSTOM_HEIGHT = 240;
+export const MAX_CUSTOM_HEIGHT = 3840;
+
+const CUSTOM_PRESETS = [
+  { label: '375×812', width: 375, height: 812 },
+  { label: '768×1024', width: 768, height: 1024 },
+  { label: '1024×768', width: 1024, height: 768 },
+  { label: '1440×900', width: 1440, height: 900 },
+  { label: '1920×1080', width: 1920, height: 1080 },
+] as const;
 
 export type PreviewBrowserScreenSize =
   | 'desktop'
@@ -70,6 +83,9 @@ interface PreviewBrowserProps {
   screenSize: PreviewBrowserScreenSize;
   localDimensions: PreviewBrowserResponsiveDimensions;
   onScreenSizeChange: (size: PreviewBrowserScreenSize) => void;
+  onResponsiveDimensionsChange?: (
+    dimensions: PreviewBrowserResponsiveDimensions
+  ) => void;
   onResizeStart: (
     direction: 'right' | 'bottom' | 'corner'
   ) => (e: MouseEvent | TouchEvent) => void;
@@ -80,6 +96,8 @@ interface PreviewBrowserProps {
   hasFailedDevServer?: boolean;
   mobileScale: number;
   desktopScale?: number;
+  responsiveScale?: number;
+  isResizing?: boolean;
   className?: string;
   navigation: PreviewNavigationState | null;
   onNavigateBack: () => void;
@@ -113,6 +131,7 @@ export function PreviewBrowser({
   screenSize,
   localDimensions,
   onScreenSizeChange,
+  onResponsiveDimensionsChange,
   onResizeStart,
   containerRef,
   repos,
@@ -121,6 +140,8 @@ export function PreviewBrowser({
   hasFailedDevServer,
   mobileScale,
   desktopScale = 1,
+  responsiveScale = 1,
+  isResizing = false,
   className,
   navigation,
   onNavigateBack,
@@ -139,6 +160,42 @@ export function PreviewBrowser({
   const [viewportMenuOpen, setViewportMenuOpen] = useState(false);
   const [omniboxFocused, setOmniboxFocused] = useState(false);
   const viewportMenuRef = useRef<HTMLDivElement>(null);
+  const customWidthInputRef = useRef<HTMLInputElement>(null);
+  const [draftWidth, setDraftWidth] = useState(
+    String(Math.round(localDimensions.width))
+  );
+  const [draftHeight, setDraftHeight] = useState(
+    String(Math.round(localDimensions.height))
+  );
+
+  useEffect(() => {
+    setDraftWidth(String(Math.round(localDimensions.width)));
+    setDraftHeight(String(Math.round(localDimensions.height)));
+  }, [localDimensions.height, localDimensions.width]);
+
+  const applyCustomSize = (rawW: number, rawH: number) => {
+    const nextW = Number.isFinite(rawW)
+      ? Math.min(MAX_CUSTOM_WIDTH, Math.max(MIN_CUSTOM_WIDTH, Math.round(rawW)))
+      : Math.round(localDimensions.width);
+    const nextH = Number.isFinite(rawH)
+      ? Math.min(
+          MAX_CUSTOM_HEIGHT,
+          Math.max(MIN_CUSTOM_HEIGHT, Math.round(rawH))
+        )
+      : Math.round(localDimensions.height);
+    setDraftWidth(String(nextW));
+    setDraftHeight(String(nextH));
+    onResponsiveDimensionsChange?.({ width: nextW, height: nextH });
+  };
+
+  const commitDraftDimensions = (wStr = draftWidth, hStr = draftHeight) => {
+    const parsedW = Number.parseInt(wStr, 10);
+    const parsedH = Number.parseInt(hStr, 10);
+    applyCustomSize(
+      Number.isNaN(parsedW) ? localDimensions.width : parsedW,
+      Number.isNaN(parsedH) ? localDimensions.height : parsedH
+    );
+  };
 
   useEffect(() => {
     if (!viewportMenuOpen) return;
@@ -346,6 +403,9 @@ export function PreviewBrowser({
                 <span className="font-mono text-[11px] text-low">
                   {Math.round(localDimensions.width)}×
                   {Math.round(localDimensions.height)}
+                  {responsiveScale < 0.995
+                    ? ` (${Math.round(responsiveScale * 100)}%)`
+                    : ''}
                 </span>
               )}
               {isServerRunning && (
@@ -360,8 +420,8 @@ export function PreviewBrowser({
             </button>
 
             {viewportMenuOpen && (
-              <div className="absolute right-0 top-8 w-64 rounded-md border border-border bg-primary shadow-xl p-2 space-y-2.5 z-40 origin-top-right animate-in fade-in-0 zoom-in-95 slide-in-from-top-1 duration-150 ease-out motion-reduce:animate-none">
-                <div className="space-y-1">
+              <div className="absolute right-0 top-8 w-72 rounded-md border border-border bg-primary shadow-xl p-2 space-y-2.5 z-40 origin-top-right animate-in fade-in-0 zoom-in-95 slide-in-from-top-1 duration-150 ease-out motion-reduce:animate-none">
+                <div className="space-y-1.5">
                   <div className="text-[11px] font-medium text-low px-0.5">
                     Kích thước hiển thị
                   </div>
@@ -415,7 +475,10 @@ export function PreviewBrowser({
                       type="button"
                       onClick={() => {
                         onScreenSizeChange('responsive');
-                        setViewportMenuOpen(false);
+                        window.requestAnimationFrame(() => {
+                          customWidthInputRef.current?.focus();
+                          customWidthInputRef.current?.select();
+                        });
                       }}
                       className={cn(
                         'px-2 py-1 rounded-sm border text-xs font-medium transition-colors',
@@ -432,6 +495,129 @@ export function PreviewBrowser({
                       {desktopScale < 0.995
                         ? `Auto-fit: 1280px (${Math.round(desktopScale * 100)}%)`
                         : 'Tỉ lệ chuẩn: 100% (>= 1280px)'}
+                    </div>
+                  )}
+                  {screenSize === 'responsive' && (
+                    <div className="border-t border-border/70 pt-2 space-y-2">
+                      <div className="flex items-center gap-1.5">
+                        <label className="flex-1 min-w-0 flex items-center gap-1 rounded-sm border border-border bg-secondary/40 focus-within:border-brand px-1.5 py-1">
+                          <span className="text-[10px] font-ibm-plex-mono text-low shrink-0">
+                            W
+                          </span>
+                          <input
+                            ref={customWidthInputRef}
+                            type="number"
+                            min={MIN_CUSTOM_WIDTH}
+                            max={MAX_CUSTOM_WIDTH}
+                            aria-label="Chiều rộng Custom"
+                            value={draftWidth}
+                            onChange={(e) => setDraftWidth(e.target.value)}
+                            onBlur={() => commitDraftDimensions()}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                commitDraftDimensions();
+                              } else if (
+                                e.shiftKey &&
+                                (e.key === 'ArrowUp' || e.key === 'ArrowDown')
+                              ) {
+                                e.preventDefault();
+                                const cur =
+                                  Number.parseInt(draftWidth, 10) ||
+                                  localDimensions.width;
+                                const delta = e.key === 'ArrowUp' ? 10 : -10;
+                                applyCustomSize(
+                                  cur + delta,
+                                  localDimensions.height
+                                );
+                              }
+                            }}
+                            className="w-full min-w-0 bg-transparent border-none outline-none font-ibm-plex-mono text-xs text-normal [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                          />
+                        </label>
+                        <span className="text-xs text-low shrink-0">×</span>
+                        <label className="flex-1 min-w-0 flex items-center gap-1 rounded-sm border border-border bg-secondary/40 focus-within:border-brand px-1.5 py-1">
+                          <span className="text-[10px] font-ibm-plex-mono text-low shrink-0">
+                            H
+                          </span>
+                          <input
+                            type="number"
+                            min={MIN_CUSTOM_HEIGHT}
+                            max={MAX_CUSTOM_HEIGHT}
+                            aria-label="Chiều cao Custom"
+                            value={draftHeight}
+                            onChange={(e) => setDraftHeight(e.target.value)}
+                            onBlur={() => commitDraftDimensions()}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                commitDraftDimensions();
+                              } else if (
+                                e.shiftKey &&
+                                (e.key === 'ArrowUp' || e.key === 'ArrowDown')
+                              ) {
+                                e.preventDefault();
+                                const cur =
+                                  Number.parseInt(draftHeight, 10) ||
+                                  localDimensions.height;
+                                const delta = e.key === 'ArrowUp' ? 10 : -10;
+                                applyCustomSize(
+                                  localDimensions.width,
+                                  cur + delta
+                                );
+                              }
+                            }}
+                            className="w-full min-w-0 bg-transparent border-none outline-none font-ibm-plex-mono text-xs text-normal [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            applyCustomSize(
+                              localDimensions.height,
+                              localDimensions.width
+                            )
+                          }
+                          aria-label="Xoay ngang dọc"
+                          title="Đổi chiều rộng ↔ chiều cao"
+                          className="size-7 shrink-0 rounded-sm border border-border bg-secondary/40 hover:bg-secondary text-low hover:text-normal inline-flex items-center justify-center transition-colors active:scale-95"
+                        >
+                          <ArrowsLeftRightIcon className="size-3.5" />
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1">
+                        {CUSTOM_PRESETS.map((preset) => {
+                          const isActivePreset =
+                            Math.round(localDimensions.width) ===
+                              preset.width &&
+                            Math.round(localDimensions.height) ===
+                              preset.height;
+                          return (
+                            <button
+                              key={preset.label}
+                              type="button"
+                              onClick={() =>
+                                applyCustomSize(preset.width, preset.height)
+                              }
+                              className={cn(
+                                'px-1.5 py-0.5 rounded-sm border font-ibm-plex-mono text-[11px] transition-colors',
+                                isActivePreset
+                                  ? 'border-brand bg-brand/15 text-brand font-medium'
+                                  : 'border-border bg-secondary/40 text-low hover:text-normal hover:bg-secondary'
+                              )}
+                            >
+                              {preset.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="text-[11px] text-low px-0.5 font-ibm-plex-mono">
+                        {responsiveScale < 0.995
+                          ? `Auto-fit: ${Math.round(responsiveScale * 100)}% · Kéo góc khung để co giãn`
+                          : 'Tỉ lệ: 100% · Kéo viền/góc khung để co giãn'}
+                      </div>
                     </div>
                   )}
                 </div>
@@ -571,9 +757,7 @@ export function PreviewBrowser({
           'flex-1 min-h-0 relative flex flex-col',
           isFullBleed
             ? 'p-0 overflow-hidden'
-            : screenSize === 'mobile'
-              ? 'p-4 overflow-hidden bg-secondary/40'
-              : 'p-4 overflow-auto bg-secondary/40'
+            : 'p-4 overflow-hidden bg-secondary/40'
         )}
       >
         <div
@@ -599,35 +783,76 @@ export function PreviewBrowser({
                 {browserSlot}
               </div>
             </div>
+          ) : screenSize === 'responsive' ? (
+            <div
+              data-testid="custom-viewport-frame"
+              className="relative shrink-0 rounded-md border border-border shadow-xl bg-primary"
+              style={{
+                width: Math.max(
+                  1,
+                  Math.round(localDimensions.width * responsiveScale)
+                ),
+                height: Math.max(
+                  1,
+                  Math.round(localDimensions.height * responsiveScale)
+                ),
+              }}
+            >
+              <div className="w-full h-full rounded-md overflow-hidden relative">
+                {browserSlot}
+              </div>
+              {isResizing && (
+                <>
+                  <div className="absolute inset-0 z-30 cursor-nwse-resize" />
+                  <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-40 rounded-full bg-primary/95 border border-border px-2.5 py-0.5 text-[11px] font-ibm-plex-mono text-high shadow-lg">
+                    {Math.round(localDimensions.width)} ×{' '}
+                    {Math.round(localDimensions.height)}
+                    {responsiveScale < 0.995
+                      ? ` (${Math.round(responsiveScale * 100)}%)`
+                      : ''}
+                  </div>
+                </>
+              )}
+              <div
+                className="absolute top-0 -right-1.5 w-3 h-full z-30 cursor-ew-resize flex items-center justify-center group"
+                onMouseDown={onResizeStart('right')}
+                onTouchStart={onResizeStart('right')}
+              >
+                <div className="h-8 w-1 rounded-full bg-border group-hover:bg-brand transition-colors" />
+              </div>
+              <div
+                className="absolute -bottom-1.5 left-0 w-full h-3 z-30 cursor-ns-resize flex items-center justify-center group"
+                onMouseDown={onResizeStart('bottom')}
+                onTouchStart={onResizeStart('bottom')}
+              >
+                <div className="w-8 h-1 rounded-full bg-border group-hover:bg-brand transition-colors" />
+              </div>
+              <div
+                className="absolute -bottom-2 -right-2 w-5 h-5 z-30 cursor-nwse-resize flex items-center justify-center rounded-sm bg-secondary/90 border border-border group hover:border-brand transition-colors shadow-sm"
+                onMouseDown={onResizeStart('corner')}
+                onTouchStart={onResizeStart('corner')}
+                title="Kéo để thay đổi kích thước Custom"
+              >
+                <svg
+                  className="size-2.5 text-low group-hover:text-brand"
+                  viewBox="0 0 10 10"
+                  fill="none"
+                >
+                  <path
+                    d="M9 1L1 9M9 5L5 9"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              </div>
+            </div>
           ) : (
             <div
-              className={cn(
-                'relative w-full h-full overflow-hidden',
-                screenSize === 'responsive' &&
-                  'rounded-md border border-border shadow-lg'
-              )}
+              className="relative w-full h-full overflow-hidden"
               style={getViewportContainerStyle()}
             >
               {browserSlot}
-              {screenSize === 'responsive' && (
-                <>
-                  <div
-                    className="absolute top-0 right-0 w-2 h-full cursor-ew-resize hover:bg-brand/30 transition-colors"
-                    onMouseDown={onResizeStart('right')}
-                    onTouchStart={onResizeStart('right')}
-                  />
-                  <div
-                    className="absolute bottom-0 left-0 w-full h-2 cursor-ns-resize hover:bg-brand/30 transition-colors"
-                    onMouseDown={onResizeStart('bottom')}
-                    onTouchStart={onResizeStart('bottom')}
-                  />
-                  <div
-                    className="absolute bottom-0 right-0 w-4 h-4 cursor-nwse-resize hover:bg-brand/30 transition-colors"
-                    onMouseDown={onResizeStart('corner')}
-                    onTouchStart={onResizeStart('corner')}
-                  />
-                </>
-              )}
             </div>
           )}
         </div>

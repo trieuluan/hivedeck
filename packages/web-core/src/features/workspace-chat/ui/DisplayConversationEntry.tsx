@@ -30,6 +30,7 @@ import { useMessageEditContext } from '../model/contexts/MessageEditContext';
 import type { UseResetProcessResult } from '../model/hooks/useResetProcess';
 import { useChangesViewActions } from '@/shared/hooks/useChangesView';
 import { useLogsPanelActions } from '@/shared/hooks/useLogsPanel';
+import { openInWorkbench } from '@/shared/stores/useWorkbenchInspectorStore';
 import { cn } from '@/shared/lib/utils';
 import {
   ScriptFixerDialog,
@@ -239,6 +240,15 @@ function ViewImageEntry({
                 href={imageUrl}
                 target="_blank"
                 rel="noreferrer"
+                onClick={(e) => {
+                  e.preventDefault();
+                  openInWorkbench(workspaceId, {
+                    type: 'image',
+                    imageUrl,
+                    title: path.split('/').pop() || path,
+                    path,
+                  });
+                }}
                 className="group relative inline-block max-w-fit overflow-hidden rounded-md border border-border"
               >
                 <img
@@ -252,6 +262,15 @@ function ViewImageEntry({
                 href={imageUrl}
                 target="_blank"
                 rel="noreferrer"
+                onClick={(e) => {
+                  e.preventDefault();
+                  openInWorkbench(workspaceId, {
+                    type: 'image',
+                    imageUrl,
+                    title: path.split('/').pop() || path,
+                    path,
+                  });
+                }}
                 className="text-xs text-low hover:text-normal hover:underline"
               >
                 {t('conversation.viewImage.openImage')}
@@ -295,6 +314,8 @@ function renderToolUseEntry(
             change={change}
             expansionKey={`edit:${expansionKey}:${idx}`}
             status={status}
+            workspaceId={workspaceWithSession?.id}
+            sessionId={sessionId}
           />
         ))}
       </>
@@ -420,6 +441,9 @@ function renderToolUseEntry(
       toolName={entryType.tool_name}
       command={getToolCommand(entryType)}
       actionType={action_type.action}
+      workspaceId={workspaceWithSession?.id}
+      sessionId={sessionId}
+      filePath={action_type.action === 'file_read' ? action_type.path : undefined}
     />
   );
 }
@@ -447,12 +471,24 @@ function DisplayConversationEntry(props: Props) {
 
   // Handle aggregated groups (consecutive file_read or search entries)
   if (aggregatedGroup) {
-    return <AggregatedGroupEntry group={aggregatedGroup} />;
+    return (
+      <AggregatedGroupEntry
+        group={aggregatedGroup}
+        workspaceId={workspaceWithSession?.id}
+        sessionId={sessionId}
+      />
+    );
   }
 
   // Handle aggregated diff groups (consecutive file_edit entries for same file)
   if (aggregatedDiffGroup) {
-    return <AggregatedDiffGroupEntry group={aggregatedDiffGroup} />;
+    return (
+      <AggregatedDiffGroupEntry
+        group={aggregatedDiffGroup}
+        workspaceId={workspaceWithSession?.id}
+        sessionId={sessionId}
+      />
+    );
   }
 
   // Handle aggregated thinking groups (thinking entries in previous turns)
@@ -616,6 +652,53 @@ function FileEntryDiffBody({
   );
 }
 
+const INLINE_CODE_EXT_RE =
+  /\.(tsx?|jsx?|mjs|cjs|rs|py|dart|go|rb|php|java|kt|kts|swift|c|cpp|h|hpp|cs|vue|svelte|astro|html?|css|scss|less|md|mdx|json|jsonl|ya?ml|toml|sql|sh|zsh|bash|proto|graphql|gql|txt)$/i;
+
+function parseInlineCodeFileRef(raw: string): {
+  path: string;
+  lineStart?: number;
+  lineEnd?: number;
+} | null {
+  let text = raw.trim();
+  if (!text || /\s/.test(text)) return null;
+  if (/^(https?:|mailto:|javascript:|data:)/i.test(text) || text.startsWith('-')) {
+    return null;
+  }
+  if (text.startsWith('@')) {
+    text = text.slice(1).trim();
+  }
+  if (!text || text.split(/[\\/]/).some((seg) => seg === '..')) return null;
+
+  let lineStart: number | undefined;
+  let lineEnd: number | undefined;
+
+  const hashMatch = /#L(\d+)(?:-L?(\d+))?$/i.exec(text);
+  if (hashMatch) {
+    lineStart = Number.parseInt(hashMatch[1], 10);
+    lineEnd = hashMatch[2] ? Number.parseInt(hashMatch[2], 10) : undefined;
+    text = text.slice(0, hashMatch.index);
+  } else {
+    const colonMatch = /:(\d+)(?::\d+)?$/.exec(text);
+    if (colonMatch) {
+      lineStart = Number.parseInt(colonMatch[1], 10);
+      text = text.slice(0, colonMatch.index);
+    }
+  }
+
+  if (!text) return null;
+  if (text.startsWith('./')) {
+    text = text.slice(2);
+  }
+  if (!INLINE_CODE_EXT_RE.test(text)) return null;
+
+  return {
+    path: text,
+    ...(lineStart !== undefined && Number.isFinite(lineStart) ? { lineStart } : {}),
+    ...(lineEnd !== undefined && Number.isFinite(lineEnd) ? { lineEnd } : {}),
+  };
+}
+
 function AppChatMarkdown({
   content,
   workspaceId,
@@ -629,7 +712,43 @@ function AppChatMarkdown({
   className: string | undefined;
   maxWidth: string | undefined;
 }) {
-  const { viewFileInChanges, findMatchingDiffPath } = useChangesViewActions();
+  const { viewFileInChanges, findMatchingDiffPath, hasDiffPath } =
+    useChangesViewActions();
+
+  const resolveCodeTarget = useCallback(
+    (text: string): string | null => {
+      const diffMatch = findMatchingDiffPath(text);
+      if (diffMatch) return diffMatch;
+      if (!workspaceId) return null;
+      const parsed = parseInlineCodeFileRef(text);
+      if (!parsed) return null;
+      const resolved = findMatchingDiffPath(parsed.path) ?? parsed.path;
+      return parsed.lineStart
+        ? `${resolved}#L${parsed.lineStart}${parsed.lineEnd ? `-L${parsed.lineEnd}` : ''}`
+        : resolved;
+    },
+    [findMatchingDiffPath, workspaceId]
+  );
+
+  const handleCodeClick = useCallback(
+    (encodedPath: string) => {
+      if (!workspaceId) {
+        viewFileInChanges(encodedPath);
+        return;
+      }
+      const parsed = parseInlineCodeFileRef(encodedPath);
+      const targetPath = parsed?.path ?? encodedPath;
+      openInWorkbench(workspaceId, {
+        type: 'file',
+        path: targetPath,
+        sessionId,
+        lineStart: parsed?.lineStart,
+        lineEnd: parsed?.lineEnd,
+        hasDiff: hasDiffPath(targetPath),
+      });
+    },
+    [hasDiffPath, sessionId, viewFileInChanges, workspaceId]
+  );
 
   return (
     <ChatMarkdown
@@ -644,8 +763,8 @@ function AppChatMarkdown({
           className={className}
           workspaceId={workspaceId}
           sessionId={sessionId}
-          findMatchingDiffPath={findMatchingDiffPath}
-          onCodeClick={viewFileInChanges}
+          findMatchingDiffPath={resolveCodeTarget}
+          onCodeClick={handleCodeClick}
         />
       )}
     />
@@ -657,11 +776,15 @@ function FileEditEntry({
   change,
   expansionKey,
   status,
+  workspaceId,
+  sessionId,
 }: {
   path: string;
   change: FileEditAction['changes'][number];
   expansionKey: string;
   status: ToolStatus;
+  workspaceId: string | undefined;
+  sessionId: string | undefined;
 }) {
   // Auto-expand when pending approval
   const pendingApproval = status.status === 'pending_approval';
@@ -716,11 +839,20 @@ function FileEditEntry({
   );
   const hasDiffContent = Boolean(diffContent && diffPreviewData.isValid);
 
-  // Only show "open in changes" button if the file exists in current diffs
+  // Open file in Right Workbench (Diff first when modified, Code otherwise)
   const handleOpenInChanges = useCallback(() => {
+    if (workspaceId) {
+      openInWorkbench(workspaceId, {
+        type: 'file',
+        path,
+        sessionId,
+        hasDiff: hasDiffPath(path),
+      });
+      return;
+    }
     if (!hasDiffPath(path)) return;
     viewFileInChanges(path);
-  }, [viewFileInChanges, hasDiffPath, path]);
+  }, [workspaceId, path, sessionId, hasDiffPath, viewFileInChanges]);
   const handleOpenInVSCode = useCallback((filename: string) => {
     openFileInVSCode(filename, { openAsDiff: false });
   }, []);
@@ -1143,6 +1275,9 @@ function ToolSummaryEntry({
   toolName,
   command,
   actionType,
+  workspaceId,
+  sessionId,
+  filePath,
 }: {
   summary: string;
   expansionKey: string;
@@ -1151,12 +1286,16 @@ function ToolSummaryEntry({
   toolName: string;
   command: string | undefined;
   actionType: string;
+  workspaceId?: string;
+  sessionId?: string;
+  filePath?: string;
 }) {
   const [expanded, toggle] = usePersistedExpanded(
     `tool:${expansionKey}`,
     false
   );
   const { viewToolContentInPanel } = useLogsPanelActions();
+  const { hasDiffPath } = useChangesViewActions();
   const textRef = useRef<HTMLSpanElement>(null);
   const [isTruncated, setIsTruncated] = useState(false);
 
@@ -1167,12 +1306,32 @@ function ToolSummaryEntry({
     }
   }, [summary, expanded]);
 
-  // Any tool with output can open the logs panel
+  // Any tool with output can open the logs panel; file_read can open directly in Right Workbench
   const hasOutput = content && content.trim().length > 0;
+  const canOpenFile = Boolean(actionType === 'file_read' && filePath && workspaceId);
 
   const handleViewContent = useCallback(() => {
+    if (actionType === 'file_read' && filePath && workspaceId) {
+      openInWorkbench(workspaceId, {
+        type: 'file',
+        path: filePath,
+        sessionId,
+        hasDiff: hasDiffPath(filePath),
+      });
+      return;
+    }
     viewToolContentInPanel(toolName, content, command);
-  }, [viewToolContentInPanel, toolName, content, command]);
+  }, [
+    actionType,
+    filePath,
+    workspaceId,
+    sessionId,
+    hasDiffPath,
+    viewToolContentInPanel,
+    toolName,
+    content,
+    command,
+  ]);
 
   return (
     <ChatToolSummary
@@ -1181,7 +1340,7 @@ function ToolSummaryEntry({
       expanded={expanded}
       onToggle={toggle}
       status={status}
-      onViewContent={hasOutput ? handleViewContent : undefined}
+      onViewContent={canOpenFile || hasOutput ? handleViewContent : undefined}
       toolName={toolName}
       isTruncated={isTruncated}
       actionType={actionType}
@@ -1412,8 +1571,17 @@ function ErrorMessageEntry({
 /**
  * Aggregated group entry for consecutive file_read, search, or web_fetch entries
  */
-function AggregatedGroupEntry({ group }: { group: AggregatedPatchGroup }) {
+function AggregatedGroupEntry({
+  group,
+  workspaceId,
+  sessionId,
+}: {
+  group: AggregatedPatchGroup;
+  workspaceId: string | undefined;
+  sessionId: string | undefined;
+}) {
   const { viewToolContentInPanel } = useLogsPanelActions();
+  const { hasDiffPath } = useChangesViewActions();
   // Inherit the expansion key from the FIRST constituent entry (not the
   // `agg:` key) so the persisted open/close state carries over when an
   // individual entry aggregates into a group (and back). A changing key here
@@ -1456,8 +1624,10 @@ function AggregatedGroupEntry({ group }: { group: AggregatedPatchGroup }) {
       let summary = '';
       let content = patchEntry.content.content;
       let command: string | undefined;
+      let filePath: string | undefined;
       if (action_type.action === 'file_read') {
         summary = action_type.path;
+        filePath = action_type.path;
       } else if (action_type.action === 'search') {
         summary = action_type.query;
       } else if (action_type.action === 'web_fetch') {
@@ -1475,6 +1645,7 @@ function AggregatedGroupEntry({ group }: { group: AggregatedPatchGroup }) {
         content,
         toolName: tool_name,
         command,
+        filePath,
       };
     });
   }, [group.entries]);
@@ -1482,11 +1653,27 @@ function AggregatedGroupEntry({ group }: { group: AggregatedPatchGroup }) {
   const handleViewContent = useCallback(
     (index: number) => {
       const entry = aggregatedEntries[index];
-      if (entry && entry.content) {
+      if (!entry) return;
+      if (entry.filePath && workspaceId) {
+        openInWorkbench(workspaceId, {
+          type: 'file',
+          path: entry.filePath,
+          sessionId,
+          hasDiff: hasDiffPath(entry.filePath),
+        });
+        return;
+      }
+      if (entry.content) {
         viewToolContentInPanel(entry.toolName, entry.content, entry.command);
       }
     },
-    [aggregatedEntries, viewToolContentInPanel]
+    [
+      aggregatedEntries,
+      hasDiffPath,
+      sessionId,
+      viewToolContentInPanel,
+      workspaceId,
+    ]
   );
 
   const handleToggle = useCallback(() => {
@@ -1597,7 +1784,15 @@ function AggregatedThinkingGroupEntry({
   );
 }
 
-function AggregatedDiffGroupEntry({ group }: { group: AggregatedDiffGroup }) {
+function AggregatedDiffGroupEntry({
+  group,
+  workspaceId,
+  sessionId,
+}: {
+  group: AggregatedDiffGroup;
+  workspaceId: string | undefined;
+  sessionId: string | undefined;
+}) {
   const { theme } = useTheme();
   const actualTheme = getActualTheme(theme);
   const { viewFileInChanges, hasDiffPath } = useChangesViewActions();
@@ -1652,9 +1847,18 @@ function AggregatedDiffGroupEntry({ group }: { group: AggregatedDiffGroup }) {
   }, []);
 
   const handleOpenInChanges = useCallback(() => {
+    if (workspaceId) {
+      openInWorkbench(workspaceId, {
+        type: 'file',
+        path: group.filePath,
+        sessionId,
+        hasDiff: hasDiffPath(group.filePath),
+      });
+      return;
+    }
     if (!hasDiffPath(group.filePath)) return;
     viewFileInChanges(group.filePath);
-  }, [viewFileInChanges, hasDiffPath, group.filePath]);
+  }, [workspaceId, group.filePath, sessionId, hasDiffPath, viewFileInChanges]);
   const handleOpenInVSCode = useCallback((filePath: string) => {
     openFileInVSCode(filePath, { openAsDiff: false });
   }, []);

@@ -9,6 +9,7 @@ export const RIGHT_MAIN_PANEL_MODES = {
   PREVIEW: 'preview',
   ARTIFACTS: 'artifacts',
   GIT: 'git',
+  INSPECTOR: 'inspector',
 } as const;
 
 export type RightMainPanelMode =
@@ -23,7 +24,8 @@ export type MobileTab =
   | 'logs'
   | 'preview'
   | 'artifacts'
-  | 'git';
+  | 'git'
+  | 'inspector';
 
 export type MobileFontScale = 'default' | 'small' | 'smaller';
 export const DEFAULT_CREATE_DRAFT_WORKSPACE_BY_DEFAULT = false;

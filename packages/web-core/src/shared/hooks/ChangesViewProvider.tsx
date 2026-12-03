@@ -4,6 +4,7 @@ import {
   RIGHT_MAIN_PANEL_MODES,
 } from '@/shared/stores/useUiPreferencesStore';
 import { useDiffPaths } from '@/shared/stores/useWorkspaceDiffStore';
+import { useWorkspaceContext } from '@/shared/hooks/useWorkspaceContext';
 import {
   ChangesViewContext,
   ChangesViewActionsContext,
@@ -16,14 +17,13 @@ interface ChangesViewProviderProps {
 }
 
 export function ChangesViewProvider({ children }: ChangesViewProviderProps) {
+  const { workspaceId } = useWorkspaceContext();
   const diffPaths = useDiffPaths();
   const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null);
   const [selectedLineNumber, setSelectedLineNumber] = useState<number | null>(
     null
   );
-  const setRightMainPanelMode = useUiPreferencesStore(
-    (s) => s.setRightMainPanelMode
-  );
+  const openAuxiliaryTab = useUiPreferencesStore((s) => s.openAuxiliaryTab);
 
   const scrollToFileCallbackRef = useRef<ScrollToFileCallback | null>(null);
   const diffPathsRef = useRef(diffPaths);
@@ -59,10 +59,12 @@ export function ChangesViewProvider({ children }: ChangesViewProviderProps) {
 
   const viewFileInChanges = useCallback(
     (filePath: string) => {
-      setRightMainPanelMode(RIGHT_MAIN_PANEL_MODES.CHANGES);
+      if (workspaceId) {
+        openAuxiliaryTab(RIGHT_MAIN_PANEL_MODES.CHANGES, workspaceId);
+      }
       setSelectedFilePath(filePath);
     },
-    [setRightMainPanelMode]
+    [openAuxiliaryTab, workspaceId]
   );
 
   const findMatchingDiffPath = useCallback((text: string): string | null => {

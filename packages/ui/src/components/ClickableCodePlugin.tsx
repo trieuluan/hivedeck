@@ -31,12 +31,14 @@ export function ClickableCodePlugin({
 
     // Process a single code element
     const processCodeElement = (element: Element) => {
+      // Skip multiline code blocks inside <pre>
+      if (element.closest('pre')) return;
       // Skip if already processed
       if (processedElementsRef.current.has(element)) return;
 
       const text = element.textContent?.trim() ?? '';
 
-      // Check if this matches a diff path (supports fuzzy right-hand match)
+      // Check if this matches a diff path or valid file reference
       const matchedPath = findMatchingDiffPath(text);
       if (!matchedPath) return;
 
@@ -44,10 +46,11 @@ export function ClickableCodePlugin({
       processedElementsRef.current.add(element);
 
       // Add clickable styling
-      (element as HTMLElement).style.cursor = 'pointer';
-      element.classList.add('clickable-code');
+      const htmlEl = element as HTMLElement;
+      htmlEl.style.cursor = 'pointer';
+      element.classList.add('clickable-code', 'hover:underline');
 
-      // Add click handler - use the full matched path for navigation
+      // Add click handler - pass the resolved target (may keep #L or :line for caller to parse)
       const handleClick = (e: Event) => {
         e.preventDefault();
         e.stopPropagation();
@@ -56,8 +59,8 @@ export function ClickableCodePlugin({
 
       element.addEventListener('click', handleClick);
 
-      // Store cleanup function on the element
-      (element as HTMLElement).dataset.clickableCode = 'true';
+      // Store marker on the element
+      htmlEl.dataset.clickableCode = 'true';
     };
 
     // Process all existing code elements

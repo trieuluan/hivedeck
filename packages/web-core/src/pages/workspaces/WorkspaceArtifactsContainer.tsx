@@ -4,11 +4,7 @@ import { GlobeIcon } from '@phosphor-icons/react';
 import { useWorkspacesContext } from '@/shared/hooks/useWorkspacesContext';
 import { kanbanApi } from '@/shared/lib/api';
 import { IssueArtifacts, type Artifact } from '@/pages/kanban/IssueArtifacts';
-import { useBrowserTabsStore } from '@/shared/stores/useBrowserTabsStore';
-import {
-  RIGHT_MAIN_PANEL_MODES,
-  useWorkspacePanelState,
-} from '@/shared/stores/useUiPreferencesStore';
+import { openInWorkbench } from '@/shared/stores/useWorkbenchInspectorStore';
 import { cn } from '@/shared/lib/utils';
 
 interface WorkspaceArtifactsContainerProps {
@@ -21,7 +17,6 @@ export function WorkspaceArtifactsContainer({
   className,
 }: WorkspaceArtifactsContainerProps) {
   const { workspaces: remoteWorkspaces } = useWorkspacesContext();
-  const { openAuxiliaryTab } = useWorkspacePanelState(workspaceId);
 
   const linkedIssueId = useMemo(() => {
     const match = remoteWorkspaces.find(
@@ -54,12 +49,15 @@ export function WorkspaceArtifactsContainer({
     [artifactFiles]
   );
 
-  const handleOpenMockupInBrowser = (file: Artifact) => {
-    const previewUrl = `${window.location.origin}/api/artifact-preview/${workspaceId}/${file.path}`;
-    useBrowserTabsStore
-      .getState()
-      .createTab(workspaceId, previewUrl, { title: file.name, activate: true });
-    openAuxiliaryTab(RIGHT_MAIN_PANEL_MODES.PREVIEW);
+  const handleOpenArtifactInWorkbench = (file: Artifact) => {
+    openInWorkbench(workspaceId, {
+      type: 'artifact',
+      issueId: effectiveIssueId,
+      path: file.path,
+      name: file.name,
+      mime: file.mime,
+      sizeBytes: file.size,
+    });
   };
 
   return (
@@ -79,7 +77,7 @@ export function WorkspaceArtifactsContainer({
             <button
               key={file.path}
               type="button"
-              onClick={() => handleOpenMockupInBrowser(file)}
+              onClick={() => handleOpenArtifactInWorkbench(file)}
               className="inline-flex items-center gap-1.5 rounded-sm border border-border bg-primary px-2 py-1 text-xs font-medium text-high hover:border-brand/60 hover:text-brand transition-[transform,border-color,color] duration-150 active:scale-95"
             >
               <GlobeIcon className="size-3.5 text-brand shrink-0" />
@@ -91,6 +89,7 @@ export function WorkspaceArtifactsContainer({
       <IssueArtifacts
         issueId={effectiveIssueId}
         description={linkedIssue?.description ?? null}
+        onOpenArtifact={handleOpenArtifactInWorkbench}
       />
     </div>
   );

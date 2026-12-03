@@ -3,6 +3,8 @@ import {
   ArrowsInSimpleIcon,
   ArrowsOutSimpleIcon,
   CheckIcon,
+  CodeIcon,
+  FileTextIcon,
   GitBranchIcon,
   GitDiffIcon,
   GlobeIcon,
@@ -24,7 +26,14 @@ export type AuxiliaryPaneTabId =
   | 'changes'
   | 'artifacts'
   | 'logs'
-  | 'git';
+  | 'git'
+  | 'inspector';
+
+export interface AuxiliaryInspectorTabItem {
+  id: string;
+  title: string;
+  iconKind: 'doc' | 'image' | 'code';
+}
 
 export interface AuxiliaryBrowserTabItem {
   id: string;
@@ -54,6 +63,10 @@ export interface AuxiliaryPaneHeaderProps {
   activeBrowserTabId?: string | null;
   onSelectBrowserTab?: (tabId: string) => void;
   onCloseBrowserTab?: (tabId: string) => void;
+  inspectorTabs?: AuxiliaryInspectorTabItem[];
+  activeInspectorTabId?: string | null;
+  onSelectInspectorTab?: (tabId: string) => void;
+  onCloseInspectorTab?: (tabId: string) => void;
   onLaunchBrowserUrl?: (url: string) => void;
   autoDetectedUrl?: string | null;
   diffCount?: number;
@@ -110,7 +123,7 @@ const TABS: TabDef[] = [
   },
 ];
 
-const TAB_BY_ID: Record<AuxiliaryPaneTabId, TabDef> = {
+const TAB_BY_ID: Record<Exclude<AuxiliaryPaneTabId, 'inspector'>, TabDef> = {
   preview: TABS[0],
   changes: TABS[1],
   artifacts: TABS[2],
@@ -128,6 +141,10 @@ export function AuxiliaryPaneHeader({
   activeBrowserTabId,
   onSelectBrowserTab,
   onCloseBrowserTab,
+  inspectorTabs,
+  activeInspectorTabId,
+  onSelectInspectorTab,
+  onCloseInspectorTab,
   onLaunchBrowserUrl,
   autoDetectedUrl,
   diffCount,
@@ -285,6 +302,73 @@ export function AuxiliaryPaneHeader({
                           onCloseBrowserTab(bTab.id);
                         } else {
                           onCloseTab('preview');
+                        }
+                      }}
+                      className="mr-1 p-0.5 rounded-sm text-low hover:text-normal hover:bg-secondary transition-colors"
+                    >
+                      <XIcon className="size-3" />
+                    </button>
+                  </div>
+                );
+              });
+            }
+
+            if (tabId === 'inspector') {
+              return (inspectorTabs ?? []).map((iTab, idx) => {
+                const isInspectorActive =
+                  activeMode === 'inspector' &&
+                  (activeInspectorTabId
+                    ? activeInspectorTabId === iTab.id
+                    : idx === 0);
+                const InspectorIcon =
+                  iTab.iconKind === 'image'
+                    ? ImageIcon
+                    : iTab.iconKind === 'code'
+                      ? CodeIcon
+                      : FileTextIcon;
+                return (
+                  <div
+                    key={iTab.id}
+                    className={cn(
+                      'group flex items-center rounded-sm border text-xs font-medium transition-[transform,background-color,color,border-color,box-shadow] duration-150 ease-out active:scale-[0.97] shrink-0 motion-reduce:transition-none',
+                      isInspectorActive
+                        ? 'bg-primary text-high shadow-xs border-border'
+                        : 'text-low hover:text-normal hover:bg-primary/50 border-transparent'
+                    )}
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={isInspectorActive}
+                      data-testid={`aux-inspector-tab-${iTab.id}`}
+                      onClick={() => {
+                        onSelectMode('inspector');
+                        onSelectInspectorTab?.(iTab.id);
+                      }}
+                      className="flex items-center gap-1.5 pl-2 pr-1 py-1 whitespace-nowrap max-w-[190px]"
+                    >
+                      <InspectorIcon
+                        className={cn(
+                          'size-icon-xs shrink-0',
+                          isInspectorActive ? 'text-brand' : 'text-low'
+                        )}
+                        weight={isInspectorActive ? 'bold' : 'regular'}
+                      />
+                      <span className="truncate font-ibm-plex-mono">
+                        {iTab.title}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={`aux-close-inspector-${iTab.id}`}
+                      aria-label={`Đóng tab ${iTab.title}`}
+                      title={`Đóng tab ${iTab.title}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (onCloseInspectorTab) {
+                          onCloseInspectorTab(iTab.id);
+                        } else {
+                          onCloseTab('inspector');
                         }
                       }}
                       className="mr-1 p-0.5 rounded-sm text-low hover:text-normal hover:bg-secondary transition-colors"

@@ -9,6 +9,7 @@ import {
   AuxiliaryPaneHeader,
   type AuxiliaryBrowserTabItem,
   type AuxiliaryGitPillState,
+  type AuxiliaryInspectorTabItem,
   type AuxiliaryPaneTabId,
 } from '@vibe/ui/components/AuxiliaryPaneHeader';
 import type { RepoWithTargetBranch, Workspace } from 'shared/types';
@@ -20,6 +21,10 @@ import {
   useWorkspacePanelState,
 } from '@/shared/stores/useUiPreferencesStore';
 import { useBrowserTabsStore } from '@/shared/stores/useBrowserTabsStore';
+import {
+  isImageFileOrMime,
+  useWorkbenchInspectorStore,
+} from '@/shared/stores/useWorkbenchInspectorStore';
 import { useDiffs, useWorkspaceDiffStore } from '@/shared/stores/useWorkspaceDiffStore';
 import { useDiffViewStore } from '@/shared/stores/useDiffViewStore';
 import { useBranchStatus } from '@/shared/hooks/useBranchStatus';
@@ -37,6 +42,7 @@ import { ProcessListContainer } from './ProcessListContainer';
 import { WorkspaceArtifactsContainer } from './WorkspaceArtifactsContainer';
 import { GitPanelContainer } from './GitPanelContainer';
 import { WorkspaceNotesContainer } from './WorkspaceNotesContainer';
+import { WorkbenchInspectorContainer } from './WorkbenchInspectorContainer';
 import { HeadedSessionIds } from '@/pages/kanban/HeadedSessionIds';
 import { PreviewControlsContainer } from './PreviewControlsContainer';
 import { TerminalPanelContainer } from '@/shared/components/TerminalPanelContainer';
@@ -238,7 +244,49 @@ export const AuxiliaryPaneContainer = memo(function AuxiliaryPaneContainer({
   const isArtifacts = activeMode === RIGHT_MAIN_PANEL_MODES.ARTIFACTS;
   const isLogs = activeMode === RIGHT_MAIN_PANEL_MODES.LOGS;
   const isGit = activeMode === RIGHT_MAIN_PANEL_MODES.GIT;
+  const isInspector = activeMode === RIGHT_MAIN_PANEL_MODES.INSPECTOR;
   const isPreviewTabOpen = openTabs.includes(RIGHT_MAIN_PANEL_MODES.PREVIEW);
+
+  const rawInspectorTabs = useWorkbenchInspectorStore(
+    (s) => s.tabsByWorkspace[workspace.id]
+  );
+  const activeInspectorTabId = useWorkbenchInspectorStore(
+    (s) => s.activeTabIdByWorkspace[workspace.id] ?? null
+  );
+  const headerInspectorTabs = useMemo<
+    AuxiliaryInspectorTabItem[] | undefined
+  >(() => {
+    if (!rawInspectorTabs || rawInspectorTabs.length === 0) return undefined;
+    return rawInspectorTabs.map((t) => ({
+      id: t.id,
+      title: t.title,
+      iconKind:
+        t.kind === 'image' ||
+        (t.kind === 'artifact' && isImageFileOrMime(t.path, t.mime))
+          ? 'image'
+          : t.kind === 'file'
+            ? 'code'
+            : 'doc',
+    }));
+  }, [rawInspectorTabs]);
+
+  const handleSelectInspectorTab = useCallback(
+    (tabId: string) => {
+      useWorkbenchInspectorStore
+        .getState()
+        .setActiveInspectorTab(workspace.id, tabId);
+    },
+    [workspace.id]
+  );
+
+  const handleCloseInspectorTab = useCallback(
+    (tabId: string) => {
+      useWorkbenchInspectorStore
+        .getState()
+        .closeInspectorTab(workspace.id, tabId);
+    },
+    [workspace.id]
+  );
 
   const rawBrowserTabs = useBrowserTabsStore(
     (s) => s.tabsByWorkspace[workspace.id]
@@ -323,6 +371,10 @@ export const AuxiliaryPaneContainer = memo(function AuxiliaryPaneContainer({
         activeBrowserTabId={activeBrowserTabId}
         onSelectBrowserTab={handleSelectBrowserTab}
         onCloseBrowserTab={handleCloseBrowserTab}
+        inspectorTabs={headerInspectorTabs}
+        activeInspectorTabId={activeInspectorTabId}
+        onSelectInspectorTab={handleSelectInspectorTab}
+        onCloseInspectorTab={handleCloseInspectorTab}
         onLaunchBrowserUrl={handleLaunchBrowserUrl}
         diffCount={diffs.length}
         artifactsCount={artifactFiles.length}
@@ -430,6 +482,14 @@ export const AuxiliaryPaneContainer = memo(function AuxiliaryPaneContainer({
       {/* Artifacts Tab */}
       {isArtifacts && (
         <WorkspaceArtifactsContainer
+          workspaceId={workspace.id}
+          className="flex-1 min-h-0 animate-in fade-in-0 duration-150 ease-out motion-reduce:animate-none"
+        />
+      )}
+
+      {/* Dynamic Inspector Tab (Docs, Images, Code/Diff) */}
+      {isInspector && (
+        <WorkbenchInspectorContainer
           workspaceId={workspace.id}
           className="flex-1 min-h-0 animate-in fade-in-0 duration-150 ease-out motion-reduce:animate-none"
         />

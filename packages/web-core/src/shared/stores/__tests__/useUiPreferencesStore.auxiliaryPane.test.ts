@@ -4,6 +4,10 @@ import {
   useUiPreferencesStore,
 } from '../useUiPreferencesStore';
 import { useBrowserTabsStore } from '../useBrowserTabsStore';
+import {
+  openInWorkbench,
+  useWorkbenchInspectorStore,
+} from '../useWorkbenchInspectorStore';
 
 function createMemoryStorage(): Storage {
   const map = new Map<string, string>();
@@ -49,13 +53,14 @@ describe('useUiPreferencesStore & useBrowserTabsStore', () => {
     });
   });
 
-  it('defines all five unified auxiliary pane modes', () => {
+  it('defines all unified auxiliary pane modes including inspector', () => {
     expect(RIGHT_MAIN_PANEL_MODES).toEqual({
       CHANGES: 'changes',
       LOGS: 'logs',
       PREVIEW: 'preview',
       ARTIFACTS: 'artifacts',
       GIT: 'git',
+      INSPECTOR: 'inspector',
     });
   });
 
@@ -106,5 +111,46 @@ describe('useUiPreferencesStore & useBrowserTabsStore', () => {
     expect(useBrowserTabsStore.getState().activeTabIdByWorkspace[wsId]).toBe(
       manualId
     );
+  });
+
+  it('opens diff-first inspector tabs for modified files and code-only tabs cleanly', () => {
+    const wsId = 'ws-inspector-test';
+    useWorkbenchInspectorStore.setState({
+      tabsByWorkspace: {},
+      activeTabIdByWorkspace: {},
+    });
+
+    openInWorkbench(wsId, {
+      type: 'file',
+      path: 'packages/ui/src/components/PreviewBrowser.tsx',
+      lineStart: 120,
+      lineEnd: 128,
+      hasDiff: true,
+    });
+
+    let tabs = useWorkbenchInspectorStore.getState().tabsByWorkspace[wsId] ?? [];
+    expect(tabs.length).toBe(1);
+    expect(tabs[0].codeSubMode).toBe('diff');
+    expect(tabs[0].title).toBe('PreviewBrowser.tsx:120');
+    expect(
+      useUiPreferencesStore.getState().getWorkspacePanelState(wsId)
+        .rightMainPanelMode
+    ).toBe('inspector');
+
+    openInWorkbench(wsId, {
+      type: 'file',
+      path: 'crates/server/src/routes/workspaces/files.rs',
+      hasDiff: false,
+    });
+    tabs = useWorkbenchInspectorStore.getState().tabsByWorkspace[wsId] ?? [];
+    expect(tabs.length).toBe(2);
+    expect(tabs[1].codeSubMode).toBeUndefined();
+
+    useWorkbenchInspectorStore.getState().closeInspectorTab(wsId, tabs[1].id);
+    useWorkbenchInspectorStore.getState().closeInspectorTab(wsId, tabs[0].id);
+    expect(
+      useUiPreferencesStore.getState().getWorkspacePanelState(wsId)
+        .rightMainPanelMode
+    ).toBe('changes');
   });
 });

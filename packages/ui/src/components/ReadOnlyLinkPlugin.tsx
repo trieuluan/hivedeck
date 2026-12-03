@@ -69,31 +69,122 @@ export function isClickableHref(href?: string): boolean {
 export interface ArtifactLinkInfo {
   issueId: string;
   path: string;
+  lineStart?: number;
+  lineEnd?: number;
   href: string;
 }
 
+export interface WorkspaceFileLinkInfo {
+  path: string;
+  lineStart?: number;
+  lineEnd?: number;
+  href: string;
+}
+
+function parseLineFragment(fragment?: string): {
+  lineStart?: number;
+  lineEnd?: number;
+} {
+  if (!fragment) return {};
+  const match = /^#?L?(\d+)(?:-L?(\d+))?/i.exec(fragment.trim());
+  if (!match) return {};
+  const lineStart = Number.parseInt(match[1], 10);
+  const lineEnd = match[2] ? Number.parseInt(match[2], 10) : undefined;
+  return {
+    lineStart: Number.isFinite(lineStart) ? lineStart : undefined,
+    lineEnd: lineEnd !== undefined && Number.isFinite(lineEnd) ? lineEnd : undefined,
+  };
+}
+
 const API_ARTIFACT_FILE_RE =
-  /^\/api\/issues\/([0-9a-fA-F-]{36})\/artifacts\/file\?([^#]+)(?:#.*)?$/;
+  /^\/api\/issues\/([0-9a-fA-F-]{36})\/artifacts\/file\?([^#]+)(#.*)?$/;
 
 export function parseArtifactHref(href?: string): ArtifactLinkInfo | undefined {
   if (!href) return undefined;
   const match = API_ARTIFACT_FILE_RE.exec(href);
   if (!match) return undefined;
-  const [, issueId, query] = match;
+  const [, issueId, query, fragment] = match;
   const path = new URLSearchParams(query).get('path');
   if (!path) return undefined;
-  return { issueId, path, href };
+  const { lineStart, lineEnd } = parseLineFragment(fragment);
+  return {
+    issueId,
+    path,
+    ...(lineStart !== undefined ? { lineStart } : {}),
+    ...(lineEnd !== undefined ? { lineEnd } : {}),
+    href,
+  };
+}
+
+const WORKSPACE_FILE_URL_RE = /^file:\/\/([^?#]+)(?:\?[^#]*)?(#.*)?$/i;
+
+export function parseWorkspaceFileHref(
+  href?: string
+): WorkspaceFileLinkInfo | undefined {
+  if (!href) return undefined;
+  const trimmed = href.trim();
+  if (ARTIFACT_FILE_URL_RE.test(trimmed)) return undefined;
+  const match = WORKSPACE_FILE_URL_RE.exec(trimmed);
+  if (!match) return undefined;
+  const [, rawPath, fragment] = match;
+  let decodedPath = rawPath;
+  try {
+    decodedPath = decodeURIComponent(rawPath);
+  } catch {
+    // Keep rawPath if percent-encoding is malformed
+  }
+  if (
+    !decodedPath ||
+    decodedPath.includes('\0') ||
+    decodedPath.split(/[\\/]/).some((seg) => seg === '..')
+  ) {
+    return undefined;
+  }
+
+  let { lineStart, lineEnd } = parseLineFragment(fragment);
+  const lineSuffixMatch = /:(\d+)(?:-(\d+))?$/.exec(decodedPath);
+  if (lineSuffixMatch && lineStart === undefined) {
+    lineStart = Number.parseInt(lineSuffixMatch[1], 10);
+    lineEnd = lineSuffixMatch[2]
+      ? Number.parseInt(lineSuffixMatch[2], 10)
+      : undefined;
+    decodedPath = decodedPath.slice(0, lineSuffixMatch.index);
+  }
+
+  return {
+    path: decodedPath,
+    ...(lineStart !== undefined ? { lineStart } : {}),
+    ...(lineEnd !== undefined ? { lineEnd } : {}),
+    href: trimmed,
+  };
 }
 
 function applyReadOnlyLinkPolicy(
   dom: HTMLAnchorElement,
   rawUrl?: string,
-  onOpenArtifact?: (info: ArtifactLinkInfo) => void
+  onOpenArtifact?: (info: ArtifactLinkInfo) => void,
+  onOpenWorkspaceFile?: (info: WorkspaceFileLinkInfo) => void
 ) {
   const href = rawUrl ?? dom.getAttribute('href') ?? undefined;
   const safeHref = sanitizeHref(href);
 
   if (!safeHref) {
+    const workspaceFileInfo = onOpenWorkspaceFile
+      ? parseWorkspaceFileHref(href)
+      : undefined;
+    if (workspaceFileInfo && onOpenWorkspaceFile) {
+      dom.setAttribute('href', workspaceFileInfo.href);
+      dom.style.cursor = 'pointer';
+      dom.style.pointerEvents = 'auto';
+      dom.removeAttribute('aria-disabled');
+      dom.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        onOpenWorkspaceFile(workspaceFileInfo);
+      };
+      return;
+    }
+
     dom.removeAttribute('href');
     dom.style.cursor = 'not-allowed';
     dom.style.pointerEvents = 'none';
@@ -131,13 +222,16 @@ function applyReadOnlyLinkPolicy(
  * Plugin that handles link sanitization and security attributes in read-only mode.
  * - Blocks dangerous protocols (javascript:, vbscript:, data:)
  * - HTTPS, local loopback HTTP, and app/artifact routes: clickable with target="_blank"
- * - Artifact links open inside HiveDeck lightbox when `onOpenArtifact` is provided
+ * - Artifact links open inside HiveDeck workbench/lightbox when `onOpenArtifact` is provided
+ * - Workspace file:// links open inside HiveDeck workbench when `onOpenWorkspaceFile` is provided
  * - Other internal/relative links (./, ../, #): rendered but not clickable
  */
 export function ReadOnlyLinkPlugin({
   onOpenArtifact,
+  onOpenWorkspaceFile,
 }: {
   onOpenArtifact?: (info: ArtifactLinkInfo) => void;
+  onOpenWorkspaceFile?: (info: WorkspaceFileLinkInfo) => void;
 }) {
   const [editor] = useLexicalComposerContext();
 
@@ -154,7 +248,12 @@ export function ReadOnlyLinkPlugin({
             if (!dom || !(dom instanceof HTMLAnchorElement)) continue;
             const node = $getNodeByKey(nodeKey);
             const rawUrl = $isLinkNode(node) ? node.getURL() : undefined;
-            applyReadOnlyLinkPolicy(dom, rawUrl, onOpenArtifact);
+            applyReadOnlyLinkPolicy(
+              dom,
+              rawUrl,
+              onOpenArtifact,
+              onOpenWorkspaceFile
+            );
           }
         });
       }
@@ -165,13 +264,18 @@ export function ReadOnlyLinkPlugin({
       for (const node of $nodesOfType(LinkNode)) {
         const dom = editor.getElementByKey(node.getKey());
         if (dom instanceof HTMLAnchorElement) {
-          applyReadOnlyLinkPolicy(dom, node.getURL(), onOpenArtifact);
+          applyReadOnlyLinkPolicy(
+            dom,
+            node.getURL(),
+            onOpenArtifact,
+            onOpenWorkspaceFile
+          );
         }
       }
     });
 
     return unregister;
-  }, [editor, onOpenArtifact]);
+  }, [editor, onOpenArtifact, onOpenWorkspaceFile]);
 
   return null;
 }

@@ -12,6 +12,10 @@ import {
   MOBILE_WIDTH,
   MOBILE_HEIGHT,
   PHONE_FRAME_PADDING,
+  MIN_CUSTOM_WIDTH,
+  MAX_CUSTOM_WIDTH,
+  MIN_CUSTOM_HEIGHT,
+  MAX_CUSTOM_HEIGHT,
 } from '@vibe/ui/components/PreviewBrowser';
 import {
   ElectronBrowserView,
@@ -38,8 +42,6 @@ import { usePreviewNavigation } from '@/shared/hooks/usePreviewNavigation';
 import { PreviewDevToolsBridge } from '@/shared/lib/previewDevToolsBridge';
 import type { PreviewDevToolsMessage } from '@/shared/types/previewDevTools';
 
-const MIN_RESPONSIVE_WIDTH = 320;
-const MIN_RESPONSIVE_HEIGHT = 480;
 const PREVIEW_IFRAME_SANDBOX =
   'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals';
 
@@ -277,6 +279,7 @@ export function PreviewBrowserContainer({
 
   // Responsive & mobile sizing
   const [localDimensions, setLocalDimensions] = useState(responsiveDimensions);
+  const [isResizing, setIsResizing] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const isResizingRef = useRef(false);
   const resizeDirectionRef = useRef<'right' | 'bottom' | 'corner' | null>(null);
@@ -285,6 +288,7 @@ export function PreviewBrowserContainer({
   const startDimensionsRef = useRef<{ width: number; height: number } | null>(
     null
   );
+  const startScaleRef = useRef(1);
   const setResponsiveDimensionsRef = useRef(setResponsiveDimensions);
 
   useEffect(() => {
@@ -343,7 +347,40 @@ export function PreviewBrowserContainer({
     return Math.min(scaleX, scaleY, 1);
   }, [containerSize.height, containerSize.width, screenSize]);
 
+  const responsiveScale = useMemo(() => {
+    if (
+      screenSize !== 'responsive' ||
+      containerSize.width <= 0 ||
+      containerSize.height <= 0
+    ) {
+      return 1;
+    }
+    const availableWidth = Math.max(1, containerSize.width - 32);
+    const availableHeight = Math.max(1, containerSize.height - 32);
+    const scaleX = availableWidth / Math.max(1, localDimensions.width);
+    const scaleY = availableHeight / Math.max(1, localDimensions.height);
+    return Math.min(scaleX, scaleY, 1);
+  }, [
+    containerSize.height,
+    containerSize.width,
+    localDimensions.height,
+    localDimensions.width,
+    screenSize,
+  ]);
+
+  const responsiveScaleRef = useRef(responsiveScale);
+  useEffect(() => {
+    responsiveScaleRef.current = responsiveScale;
+  }, [responsiveScale]);
+
   const desktopViewport = useMemo<BrowserDesktopViewport | null>(() => {
+    if (screenSize === 'responsive' && responsiveScale < 0.999) {
+      return {
+        width: Math.max(1, Math.round(localDimensions.width)),
+        height: Math.max(1, Math.round(localDimensions.height)),
+        scale: responsiveScale,
+      };
+    }
     if (
       screenSize !== 'desktop' ||
       containerSize.width <= 0 ||
@@ -358,7 +395,14 @@ export function PreviewBrowserContainer({
       height: Math.max(1, Math.ceil(containerSize.height / scale)),
       scale,
     };
-  }, [containerSize.height, containerSize.width, screenSize]);
+  }, [
+    containerSize.height,
+    containerSize.width,
+    localDimensions.height,
+    localDimensions.width,
+    responsiveScale,
+    screenSize,
+  ]);
 
   useEffect(() => {
     const handleMove = (clientX: number, clientY: number) => {
@@ -370,22 +414,29 @@ export function PreviewBrowserContainer({
         return;
       }
       const direction = resizeDirectionRef.current;
-      const deltaX = clientX - startPosRef.current.x;
-      const deltaY = clientY - startPosRef.current.y;
+      const scaleDivisor = startScaleRef.current || 1;
+      const deltaX = (clientX - startPosRef.current.x) / scaleDivisor;
+      const deltaY = (clientY - startPosRef.current.y) / scaleDivisor;
 
       setLocalDimensions(() => {
         let newWidth = startDimensionsRef.current!.width;
         let newHeight = startDimensionsRef.current!.height;
         if (direction === 'right' || direction === 'corner') {
-          newWidth = Math.max(
-            MIN_RESPONSIVE_WIDTH,
-            startDimensionsRef.current!.width + deltaX * 2
+          newWidth = Math.min(
+            MAX_CUSTOM_WIDTH,
+            Math.max(
+              MIN_CUSTOM_WIDTH,
+              Math.round(startDimensionsRef.current!.width + deltaX * 2)
+            )
           );
         }
         if (direction === 'bottom' || direction === 'corner') {
-          newHeight = Math.max(
-            MIN_RESPONSIVE_HEIGHT,
-            startDimensionsRef.current!.height + deltaY * 2
+          newHeight = Math.min(
+            MAX_CUSTOM_HEIGHT,
+            Math.max(
+              MIN_CUSTOM_HEIGHT,
+              Math.round(startDimensionsRef.current!.height + deltaY * 2)
+            )
           );
         }
         return { width: newWidth, height: newHeight };
@@ -400,6 +451,7 @@ export function PreviewBrowserContainer({
     const onEnd = () => {
       if (isResizingRef.current) {
         isResizingRef.current = false;
+        setIsResizing(false);
         resizeDirectionRef.current = null;
         startPosRef.current = null;
         startDimensionsRef.current = null;
@@ -424,7 +476,9 @@ export function PreviewBrowserContainer({
       (e: React.MouseEvent | React.TouchEvent) => {
         e.preventDefault();
         isResizingRef.current = true;
+        setIsResizing(true);
         resizeDirectionRef.current = direction;
+        startScaleRef.current = responsiveScaleRef.current || 1;
         const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX;
         const clientY = 'touches' in e ? e.touches[0].clientY : e.clientY;
         startPosRef.current = { x: clientX, y: clientY };
@@ -525,6 +579,14 @@ export function PreviewBrowserContainer({
       setScreenSize(size);
     },
     [setScreenSize]
+  );
+
+  const handleResponsiveDimensionsChange = useCallback(
+    (dims: { width: number; height: number }) => {
+      setLocalDimensions(dims);
+      setResponsiveDimensions(dims);
+    },
+    [setResponsiveDimensions]
   );
 
   const {
@@ -715,6 +777,7 @@ export function PreviewBrowserContainer({
       screenSize={screenSize}
       localDimensions={localDimensions}
       onScreenSizeChange={handleScreenSizeChange}
+      onResponsiveDimensionsChange={handleResponsiveDimensionsChange}
       onResizeStart={handleResizeStart}
       containerRef={containerRef}
       repos={repos}
@@ -725,6 +788,8 @@ export function PreviewBrowserContainer({
       hasFailedDevServer={hasFailedDevServer}
       mobileScale={mobileScale}
       desktopScale={desktopViewport?.scale ?? 1}
+      responsiveScale={responsiveScale}
+      isResizing={isResizing}
       className={className}
       navigation={navigationState}
       onNavigateBack={handleNavigateBack}

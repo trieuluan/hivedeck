@@ -122,6 +122,44 @@ describe('AuxiliaryPaneHeader', () => {
       screen.getByRole('menu', { name: 'Open workbench tab' })
     ).toBeTruthy();
   });
+
+  it('renders dynamic inspectorTabs cleanly and invokes select/close handlers', () => {
+    const onSelectMode = vi.fn();
+    const onSelectInspectorTab = vi.fn();
+    const onCloseInspectorTab = vi.fn();
+
+    render(
+      <AuxiliaryPaneHeader
+        openTabs={['changes', 'inspector']}
+        activeMode="inspector"
+        onSelectMode={onSelectMode}
+        onOpenTab={vi.fn()}
+        onCloseTab={vi.fn()}
+        inspectorTabs={[
+          { id: 'tab-doc', title: 'audit.md', iconKind: 'doc' },
+          { id: 'tab-code', title: 'PreviewBrowser.tsx:120', iconKind: 'code' },
+        ]}
+        activeInspectorTabId="tab-code"
+        onSelectInspectorTab={onSelectInspectorTab}
+        onCloseInspectorTab={onCloseInspectorTab}
+        isMaximized={false}
+        onToggleMaximize={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+
+    const docTab = screen.getByTestId('aux-inspector-tab-tab-doc');
+    const codeTab = screen.getByTestId('aux-inspector-tab-tab-code');
+    expect(docTab.getAttribute('aria-selected')).toBe('false');
+    expect(codeTab.getAttribute('aria-selected')).toBe('true');
+
+    fireEvent.click(docTab);
+    expect(onSelectMode).toHaveBeenCalledWith('inspector');
+    expect(onSelectInspectorTab).toHaveBeenCalledWith('tab-doc');
+
+    fireEvent.click(screen.getByTestId('aux-close-inspector-tab-code'));
+    expect(onCloseInspectorTab).toHaveBeenCalledWith('tab-code');
+  });
 });
 
 describe('SidebarProjectCards accordion transitions', () => {
@@ -270,5 +308,93 @@ describe('PreviewBrowser and ElectronBrowserView virtual desktop 1280px mode', (
 
     fireEvent.click(screen.getByRole('button', { name: 'Fluid (100%)' }));
     expect(onScreenSizeChange).toHaveBeenCalledWith('fluid');
+  });
+
+  it('keeps popover open when selecting Custom and supports Width/Height inputs, presets, swap, and scaled frame', () => {
+    const onScreenSizeChange = vi.fn();
+    const onResponsiveDimensionsChange = vi.fn();
+
+    const baseProps = {
+      url: 'https://example.com',
+      urlInputValue: 'https://example.com',
+      urlInputRef: createRef<HTMLInputElement>(),
+      onUrlInputChange: vi.fn(),
+      onUrlSubmit: vi.fn(),
+      onOpenInNewTab: vi.fn(),
+      onRefresh: vi.fn(),
+      onStart: vi.fn(),
+      onStop: vi.fn(),
+      isStarting: false,
+      isStopping: false,
+      isServerRunning: false,
+      localDimensions: { width: 1000, height: 800 },
+      onScreenSizeChange,
+      onResponsiveDimensionsChange,
+      onResizeStart: () => vi.fn(),
+      containerRef: createRef<HTMLDivElement>(),
+      repos: [],
+      handleEditDevScript: vi.fn(),
+      mobileScale: 1,
+      navigation: null,
+      onNavigateBack: vi.fn(),
+      onNavigateForward: vi.fn(),
+      browserSlot: <div>Slot</div>,
+    };
+
+    const { rerender } = render(
+      <PreviewBrowser {...baseProps} screenSize="desktop" desktopScale={0.5} />
+    );
+
+    const viewportBtn = screen.getByRole('button', {
+      name: 'Viewport & Dev Server',
+    });
+    fireEvent.click(viewportBtn);
+    fireEvent.click(screen.getByRole('button', { name: 'Custom' }));
+
+    expect(onScreenSizeChange).toHaveBeenCalledWith('responsive');
+    // Popover should stay open after clicking Custom
+    expect(screen.getByText('Kích thước hiển thị')).toBeTruthy();
+
+    rerender(
+      <PreviewBrowser
+        {...baseProps}
+        screenSize="responsive"
+        responsiveScale={0.5}
+      />
+    );
+
+    expect(viewportBtn.textContent).toContain('1000×800 (50%)');
+    const frame = screen.getByTestId('custom-viewport-frame');
+    expect(frame.style.width).toBe('500px');
+    expect(frame.style.height).toBe('400px');
+    expect(frame.className).toContain('shrink-0');
+
+    const widthInput = screen.getByLabelText(
+      'Chiều rộng Custom'
+    ) as HTMLInputElement;
+    const heightInput = screen.getByLabelText(
+      'Chiều cao Custom'
+    ) as HTMLInputElement;
+    expect(widthInput.value).toBe('1000');
+    expect(heightInput.value).toBe('800');
+
+    fireEvent.change(widthInput, { target: { value: '1280' } });
+    fireEvent.keyDown(widthInput, { key: 'Enter' });
+    expect(onResponsiveDimensionsChange).toHaveBeenCalledWith({
+      width: 1280,
+      height: 800,
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '768×1024' }));
+    expect(onResponsiveDimensionsChange).toHaveBeenCalledWith({
+      width: 768,
+      height: 1024,
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Xoay ngang dọc' }));
+    expect(onResponsiveDimensionsChange).toHaveBeenCalledWith({
+      width: 800,
+      height: 1000,
+    });
   });
 });

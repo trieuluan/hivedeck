@@ -10,6 +10,7 @@ import {
   useWorkspaceId,
   useSessionId,
   useLocalAttachments,
+  useAttachmentOpenHandler,
   type LocalAttachmentMetadata,
 } from './WorkspaceContext';
 import {
@@ -140,6 +141,7 @@ export function createAttachmentNode(
     const workspaceId = useWorkspaceId();
     const sessionId = useSessionId();
     const localAttachments = useLocalAttachments();
+    const attachmentOpenHandler = useAttachmentOpenHandler();
     const [editor] = useLexicalComposerContext();
 
     const isWorkspaceAttachment = src.startsWith('.vibe-attachments/');
@@ -171,16 +173,32 @@ export function createAttachmentNode(
         event.preventDefault();
         event.stopPropagation();
 
-        if (isDirectAttachmentUrl) {
-          window.open(src, '_blank', 'noopener,noreferrer');
+        const targetUrl = isDirectAttachmentUrl ? src : metadata?.proxy_url;
+        if (!targetUrl) return;
+
+        if (!editor.isEditable() && attachmentOpenHandler) {
+          attachmentOpenHandler({
+            url: targetUrl,
+            label: displayName,
+            src,
+            format,
+            sizeBytes: metadata?.size_bytes,
+          });
           return;
         }
 
-        if (metadata?.proxy_url) {
-          window.open(metadata.proxy_url, '_blank', 'noopener,noreferrer');
-        }
+        window.open(targetUrl, '_blank', 'noopener,noreferrer');
       },
-      [isDirectAttachmentUrl, metadata?.proxy_url, src]
+      [
+        attachmentOpenHandler,
+        displayName,
+        editor,
+        format,
+        isDirectAttachmentUrl,
+        metadata?.proxy_url,
+        metadata?.size_bytes,
+        src,
+      ]
     );
 
     const handleDelete = useCallback(

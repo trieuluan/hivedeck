@@ -762,11 +762,11 @@ export function SharedAppLayout() {
   const sidebarShortcut = `${getModifierKey()}B`;
   const { canGoBack, canGoForward, onGoBack, onGoForward } =
     useDesktopHistoryNavigation();
-  const isSplitDesktopWorkspaceRoute =
-    isDesktopApp &&
+  const isSplitWorkspaceRoute =
     !isMobile &&
     (currentDestination?.kind === 'workspace' ||
       currentDestination?.kind === 'workspaces-create');
+  const isSplitDesktopWorkspaceRoute = isDesktopApp && isSplitWorkspaceRoute;
   const surfaceTransitionKey = currentDestination?.kind?.startsWith('project')
     ? `project-${activeProjectId ?? 'none'}`
     : (currentDestination?.kind ?? 'root');
@@ -897,6 +897,14 @@ export function SharedAppLayout() {
     ]
   );
 
+  const webCenterHeader = useMemo(
+    () =>
+      !isDesktopApp && !isMobile ? (
+        <NavbarContainer onOpenDrawer={() => setIsDrawerOpen(true)} />
+      ) : null,
+    [isDesktopApp, isMobile]
+  );
+
   const desktopShellValue = useMemo(
     () => ({
       isDesktopApp,
@@ -904,8 +912,8 @@ export function SharedAppLayout() {
       isSidebarOpen: isDesktopSidebarOpen,
       sidebarShortcut,
       onToggleSidebar: toggleDesktopSidebar,
-      ownsCenterHeader: isSplitDesktopWorkspaceRoute,
-      centerHeader: desktopCenterHeader,
+      ownsCenterHeader: isSplitWorkspaceRoute,
+      centerHeader: isDesktopApp ? desktopCenterHeader : webCenterHeader,
     }),
     [
       isDesktopApp,
@@ -913,8 +921,9 @@ export function SharedAppLayout() {
       isDesktopSidebarOpen,
       sidebarShortcut,
       toggleDesktopSidebar,
-      isSplitDesktopWorkspaceRoute,
+      isSplitWorkspaceRoute,
       desktopCenterHeader,
+      webCenterHeader,
     ]
   );
 
@@ -1003,11 +1012,13 @@ export function SharedAppLayout() {
                   {!isMobile && (
                     <>
                       {desktopSidebar}
-                      {/* Content column: Navbar on top, Outlet below. */}
-                      <div className="flex flex-col min-h-0 min-w-0">
-                        <NavbarContainer
-                          onOpenDrawer={() => setIsDrawerOpen(true)}
-                        />
+                      {/* Content column: Navbar on top (except split workspace route where Navbar sits above Chat so Right Workbench runs 100vh), Outlet below. */}
+                      <div className="flex flex-col h-full min-h-0 min-w-0 overflow-hidden">
+                        {!isSplitWorkspaceRoute && (
+                          <NavbarContainer
+                            onOpenDrawer={() => setIsDrawerOpen(true)}
+                          />
+                        )}
                         <div className="relative flex-1 min-h-0 overflow-hidden">
                           <Outlet />
                         </div>

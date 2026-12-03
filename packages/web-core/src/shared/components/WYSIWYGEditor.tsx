@@ -34,9 +34,11 @@ import {
 } from '@vibe/ui/components/component-info-node';
 import { TABLE_TRANSFORMER } from '@vibe/ui/lib/table-transformer';
 import {
+  AttachmentOpenContext,
   WorkspaceContext as EditorWorkspaceContext,
   SessionContext,
   LocalAttachmentsContext,
+  type AttachmentOpenPayload,
   type LocalAttachmentMetadata,
 } from '@vibe/ui/components/WorkspaceContext';
 import { TypeaheadOpenProvider } from '@vibe/ui/components/TypeaheadOpenContext';
@@ -84,6 +86,10 @@ import type { RepoItem } from '@/shared/types/selectionItems';
 import { TagEditDialog } from '@/shared/dialogs/shared/TagEditDialog';
 import { ImagePreviewDialog } from '@/shared/dialogs/wysiwyg/ImagePreviewDialog';
 import { ArtifactPreviewDialog } from '@/shared/dialogs/wysiwyg/ArtifactPreviewDialog';
+import {
+  isImageFileOrMime,
+  openInWorkbench,
+} from '@/shared/stores/useWorkbenchInspectorStore';
 import {
   SelectionDialog,
   type SelectionPage,
@@ -307,6 +313,10 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
 
     // Copy button state
     const [copied, setCopied] = useState(false);
+    const workspaceIdRef = useRef(workspaceId);
+    workspaceIdRef.current = workspaceId;
+    const disabledRef = useRef(Boolean(disabled));
+    disabledRef.current = Boolean(disabled);
     const diffPaths = useDiffPaths();
     const preferredRepoId = useUiPreferencesStore(
       (state) => state.fileSearchRepoId
@@ -428,10 +438,46 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
       () =>
         createImageNode({
           openImagePreview: (options) => {
+            const wsId = workspaceIdRef.current;
+            if (disabledRef.current && wsId && options.imageUrl) {
+              openInWorkbench(wsId, {
+                type: 'image',
+                imageUrl: options.imageUrl,
+                title: options.fileName || options.altText,
+                mime: options.format
+                  ? `image/${options.format.toLowerCase()}`
+                  : undefined,
+                sizeBytes:
+                  options.sizeBytes != null
+                    ? Number(options.sizeBytes)
+                    : undefined,
+              });
+              return;
+            }
             ImagePreviewDialog.show(options);
           },
         }),
       []
+    );
+    const handleOpenAttachment = useCallback(
+      (payload: AttachmentOpenPayload) => {
+        if (
+          disabled &&
+          workspaceId &&
+          isImageFileOrMime(payload.label || payload.src)
+        ) {
+          openInWorkbench(workspaceId, {
+            type: 'image',
+            imageUrl: payload.url,
+            title: payload.label,
+            sizeBytes:
+              payload.sizeBytes != null ? Number(payload.sizeBytes) : undefined,
+          });
+          return;
+        }
+        window.open(payload.url, '_blank', 'noopener,noreferrer');
+      },
+      [disabled, workspaceId]
     );
     const attachmentNodeDefinition = useMemo(
       () => createAttachmentNode(imageNodeDefinition.ImageComponent),
@@ -566,7 +612,8 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
         <EditorWorkspaceContext.Provider value={workspaceId}>
           <SessionContext.Provider value={sessionId}>
             <LocalAttachmentsContext.Provider value={localAttachments ?? []}>
-              <LexicalComposer initialConfig={initialConfig}>
+              <AttachmentOpenContext.Provider value={handleOpenAttachment}>
+                <LexicalComposer initialConfig={initialConfig}>
                 <EditorRefPlugin editorRef={editorInstanceRef} />
                 <MarkdownSyncPlugin
                   value={value}
@@ -654,12 +701,40 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
                 {/* Link sanitization for read-only mode */}
                 {disabled && (
                   <ReadOnlyLinkPlugin
-                    onOpenArtifact={({ issueId: artIssueId, path }) => {
+                    onOpenArtifact={({
+                      issueId: artIssueId,
+                      path,
+                      lineStart,
+                      lineEnd,
+                    }) => {
+                      if (workspaceId) {
+                        openInWorkbench(workspaceId, {
+                          type: 'artifact',
+                          issueId: artIssueId,
+                          path,
+                          lineStart,
+                          lineEnd,
+                        });
+                        return;
+                      }
                       void ArtifactPreviewDialog.show({
                         issueId: artIssueId,
                         path,
                       });
                     }}
+                    onOpenWorkspaceFile={
+                      workspaceId
+                        ? ({ path, lineStart, lineEnd }) => {
+                            openInWorkbench(workspaceId, {
+                              type: 'file',
+                              path,
+                              sessionId,
+                              lineStart,
+                              lineEnd,
+                            });
+                          }
+                        : undefined
+                    }
                   />
                 )}
                 {/* Clickable code for file paths in read-only mode */}
@@ -669,7 +744,8 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
                     onCodeClick={onCodeClick}
                   />
                 )}
-              </LexicalComposer>
+                </LexicalComposer>
+              </AttachmentOpenContext.Provider>
             </LocalAttachmentsContext.Provider>
           </SessionContext.Provider>
         </EditorWorkspaceContext.Provider>

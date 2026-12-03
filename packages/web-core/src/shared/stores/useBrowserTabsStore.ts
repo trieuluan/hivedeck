@@ -13,7 +13,7 @@ interface BrowserTabsState {
   createTab: (
     workspaceId: string,
     url?: string,
-    opts?: { activate?: boolean; agentControlled?: boolean }
+    opts?: { activate?: boolean; agentControlled?: boolean; title?: string }
   ) => string;
   openFromAgent: (
     workspaceId: string,
@@ -96,7 +96,7 @@ export const useBrowserTabsStore = create<BrowserTabsState>((set, get) => ({
       id,
       initialUrl: url,
       url,
-      title: shortTitleForUrl(url),
+      title: opts?.title?.trim() || shortTitleForUrl(url),
       isLoading: url !== 'about:blank',
       canGoBack: false,
       canGoForward: false,

@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Loader2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { ImagePreviewDialog } from '@/shared/dialogs/wysiwyg/ImagePreviewDialog';
+import { openInWorkbench } from '@/shared/stores/useWorkbenchInspectorStore';
 import type { LocalAttachmentMetadata } from '@vibe/ui/components/WorkspaceContext';
 import { isImageAttachment } from '@vibe/ui/lib/is-image-attachment';
 
@@ -103,6 +104,15 @@ function ChatImageThumb({
         aria-label={`${t('kanban.previewFile')}: ${displayName}`}
         onClick={() => {
           if (!imageUrl) return;
+          if (disabled && workspaceId) {
+            openInWorkbench(workspaceId, {
+              type: 'image',
+              imageUrl,
+              title: displayName,
+              sizeBytes: metadata?.size_bytes,
+            });
+            return;
+          }
           ImagePreviewDialog.show({
             imageUrl,
             altText: displayName,
