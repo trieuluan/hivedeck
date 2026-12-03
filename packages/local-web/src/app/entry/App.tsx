@@ -6,13 +6,13 @@ import { localAppNavigation } from '@web/app/navigation/AppNavigation';
 import { LocalAuthProvider } from '@/shared/providers/auth/LocalAuthProvider';
 import { AppRuntimeProvider } from '@/shared/hooks/useAppRuntime';
 import { AppNavigationProvider } from '@/shared/hooks/useAppNavigation';
-import { useTauriNotificationNavigation } from '@web/app/hooks/useTauriNotificationNavigation';
-import { useTauriUpdateReady } from '@web/app/hooks/useTauriUpdateReady';
+import { useDesktopNotificationNavigation } from '@web/app/hooks/useDesktopNotificationNavigation';
+import { useDesktopUpdateReady } from '@web/app/hooks/useDesktopUpdateReady';
 import { router } from '@web/app/router';
 
-function TauriListeners() {
-  useTauriNotificationNavigation();
-  useTauriUpdateReady();
+function DesktopListeners() {
+  useDesktopNotificationNavigation();
+  useDesktopUpdateReady();
   return null;
 }
 
@@ -20,7 +20,7 @@ function App() {
   return (
     <AppRuntimeProvider runtime="local">
       <AppNavigationProvider value={localAppNavigation}>
-        <TauriListeners />
+        <DesktopListeners />
         <UserSystemProvider>
           <LocalAuthProvider>
             <ClickedElementsProvider>

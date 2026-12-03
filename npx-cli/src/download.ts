@@ -210,12 +210,12 @@ export const DESKTOP_CACHE_DIR = path.join(
 );
 
 export async function ensureDesktopBundle(
-  tauriPlatform: string,
+  desktopPlatform: string,
   onProgress?: ProgressCallback
 ): Promise<DesktopBundleInfo> {
-  // In local dev mode, use Tauri bundle from npx-cli/dist/tauri/<platform>/
+  // In local dev mode, use Electron desktop bundle from npx-cli/dist/desktop/<platform>/
   if (LOCAL_DEV_MODE) {
-    const localDir = path.join(LOCAL_DIST_DIR, 'tauri', tauriPlatform);
+    const localDir = path.join(LOCAL_DIST_DIR, 'desktop', desktopPlatform);
     if (fs.existsSync(localDir)) {
       const files = fs.readdirSync(localDir);
       const archive = files.find(
@@ -229,14 +229,14 @@ export async function ensureDesktopBundle(
     }
     throw new Error(
       `Local desktop bundle not found: ${localDir}\n` +
-        `Run './local-build.sh --desktop' first to build the Tauri app.`
+        `Run './local-build.sh --desktop' first to build the Electron desktop app.`
     );
   }
 
   const cacheDir = path.join(
     DESKTOP_CACHE_DIR,
     BINARY_TAG,
-    tauriPlatform
+    desktopPlatform
   );
 
   // Check if already installed (sentinel file from previous run)
@@ -249,12 +249,12 @@ export async function ensureDesktopBundle(
 
   // Fetch the desktop manifest
   const manifest = await fetchJson<DesktopManifest>(
-    `${RELEASE_BASE}/tauri/desktop-manifest.json`
+    `${RELEASE_BASE}/desktop/desktop-manifest.json`
   );
-  const platformInfo = manifest.platforms?.[tauriPlatform];
+  const platformInfo = manifest.platforms?.[desktopPlatform];
   if (!platformInfo) {
     throw new Error(
-      `Desktop app not available for platform: ${tauriPlatform}`
+      `Desktop app not available for platform: ${desktopPlatform}`
     );
   }
 
@@ -262,7 +262,7 @@ export async function ensureDesktopBundle(
 
   // Skip download if file already exists (e.g. previous failed install)
   if (!fs.existsSync(destPath)) {
-    const url = `${RELEASE_BASE}/tauri/${tauriPlatform}/${platformInfo.file}`;
+    const url = `${RELEASE_BASE}/desktop/${desktopPlatform}/${platformInfo.file}`;
     await downloadFile(url, destPath, platformInfo.sha256, onProgress);
   }
 

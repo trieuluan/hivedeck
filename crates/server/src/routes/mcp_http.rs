@@ -8,20 +8,29 @@
 
 use std::sync::Arc;
 
-use axum::Router;
+use axum::{
+    Router,
+    body::Body,
+    extract::{Path as AxumPath, Request, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    routing::any,
+};
 use deployment::Deployment;
 use mcp::task_server::McpServer;
 use rmcp::transport::streamable_http_server::{
     StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
 };
+use tower::ServiceExt;
+use uuid::Uuid;
 
 use crate::DeploymentImpl;
 
 pub(super) fn router(deployment: &DeploymentImpl) -> Router {
-    let deployment = deployment.clone();
+    let deployment_global = deployment.clone();
     let service = StreamableHttpService::new(
         move || {
-            let port = deployment
+            let port = deployment_global
                 .client_info()
                 .get_server_addr()
                 .map(|addr| addr.port())
@@ -38,5 +47,34 @@ pub(super) fn router(deployment: &DeploymentImpl) -> Router {
             .with_stateful_mode(false)
             .with_json_response(true),
     );
-    Router::new().nest_service(services::services::captain::MCP_PATH, service)
+    Router::new()
+        .nest_service(services::services::captain::MCP_PATH, service)
+        .route(
+            "/mcp/preview/{workspace_id}",
+            any(handle_preview_mcp).with_state(deployment.clone()),
+        )
+}
+
+async fn handle_preview_mcp(
+    AxumPath(workspace_id): AxumPath<Uuid>,
+    State(deployment): State<DeploymentImpl>,
+    request: Request<Body>,
+) -> Response {
+    let Some(port) = deployment.client_info().get_server_addr().map(|a| a.port()) else {
+        return (StatusCode::SERVICE_UNAVAILABLE, "server address not known yet").into_response();
+    };
+    let service = StreamableHttpService::new(
+        move || {
+            Ok(McpServer::new_preview(
+                &format!("http://127.0.0.1:{port}"),
+                Some(workspace_id),
+            ))
+        },
+        Arc::new(LocalSessionManager::default()),
+        StreamableHttpServerConfig::default()
+            .with_stateful_mode(false)
+            .with_json_response(true),
+    );
+    let Ok(res) = service.oneshot(request).await;
+    res.into_response()
 }

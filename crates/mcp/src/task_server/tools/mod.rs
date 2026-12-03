@@ -42,6 +42,7 @@ mod issue_relationships;
 mod issue_tags;
 mod issues;
 mod orchestrator_prompt;
+mod preview;
 mod projects;
 mod repos;
 mod sessions;
@@ -91,9 +92,26 @@ impl McpServer {
         router.remove_route("delete_workspace");
         router
     }
+
+    pub fn preview_mode_router() -> rmcp::handler::server::tool::ToolRouter<Self> {
+        Self::preview_tools_router()
+    }
 }
 
 impl McpServer {
+    fn resolve_preview_workspace_id(
+        &self,
+        explicit: Option<Uuid>,
+    ) -> Result<Uuid, ToolError> {
+        explicit
+            .or(self.default_workspace_id)
+            .or_else(|| self.scoped_workspace_id())
+            .ok_or_else(|| {
+                ToolError::message(
+                    "workspace_id is required when no default workspace is bound to this preview MCP server",
+                )
+            })
+    }
     fn orchestrator_session_id(&self) -> Option<Uuid> {
         self.context
             .as_ref()
@@ -641,6 +659,7 @@ mod tests {
                 }],
             }),
             mode: McpMode::Global,
+            default_workspace_id: None,
             headed_local_control: false,
         };
 
@@ -657,6 +676,7 @@ mod tests {
             tool_router: ToolRouter::default(),
             context: None,
             mode: McpMode::Orchestrator,
+            default_workspace_id: None,
             headed_local_control: false,
         };
 
@@ -736,5 +756,25 @@ mod tests {
             McpServer::status_name_from_id(&statuses, missing),
             missing.to_string()
         );
+    }
+
+    #[test]
+    fn preview_mode_exposes_browser_tools() {
+        let actual = tool_names(McpServer::preview_mode_router());
+        let expected = BTreeSet::from([
+            "preview_click".to_string(),
+            "preview_console".to_string(),
+            "preview_eval".to_string(),
+            "preview_hover".to_string(),
+            "preview_network".to_string(),
+            "preview_open".to_string(),
+            "preview_press_key".to_string(),
+            "preview_resize".to_string(),
+            "preview_screenshot".to_string(),
+            "preview_scroll".to_string(),
+            "preview_snapshot".to_string(),
+            "preview_type".to_string(),
+        ]);
+        assert_eq!(actual, expected);
     }
 }

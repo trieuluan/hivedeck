@@ -1,4 +1,5 @@
 pub mod attachments;
+pub mod browser;
 pub mod codex_setup;
 pub mod core;
 pub mod create;
@@ -49,6 +50,7 @@ pub fn router(deployment: &DeploymentImpl) -> Router<DeploymentImpl> {
         .nest("/repos", repos::router())
         .nest("/pull-requests", pr::router())
         .nest("/files", files::router())
+        .nest("/browser", browser::router())
         .layer(from_fn_with_state(
             deployment.clone(),
             load_workspace_middleware,

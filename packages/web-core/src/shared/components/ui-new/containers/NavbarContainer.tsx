@@ -50,7 +50,7 @@ function isDivider(item: ActionNavbarItem): item is typeof NavbarDivider {
  * Filter navbar items by visibility, keeping dividers but removing them
  * if they would appear at the start, end, or consecutively.
  */
-function filterNavbarItems(
+export function filterNavbarItems(
   items: readonly ActionNavbarItem[],
   ctx: ActionVisibilityContext
 ): ActionNavbarItem[] {
@@ -82,7 +82,7 @@ function filterNavbarItems(
   return result;
 }
 
-function toNavbarSectionItems(
+export function toNavbarSectionItems(
   items: readonly ActionNavbarItem[],
   ctx: ActionVisibilityContext,
   onExecuteAction: (action: ActionDefinition) => void

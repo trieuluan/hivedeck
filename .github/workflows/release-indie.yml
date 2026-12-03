@@ -160,7 +160,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # 2b) Build Tauri desktop installers (.dmg, .AppImage, .deb, .exe, .msi).
+  # 2b) Build Electron desktop installers (.dmg, .zip, .AppImage, .deb, .exe).
   build-desktop:
     needs: [build-frontend, setup]
     strategy:
@@ -171,19 +171,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Linux Tauri system dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libappindicator3-dev \
-            librsvg2-dev \
-            patchelf \
-            libssl-dev \
-            libgtk-3-dev \
-            libclang-dev
-
       - uses: dtolnay/rust-toolchain@631a55b12751854ce901bb631d5902ceb48146f7 # stable
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
@@ -193,41 +180,43 @@ jobs:
         with:
           key: desktop-${{ matrix.target }}
 
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.13.1
+
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+          cache: pnpm
 
       - uses: actions/download-artifact@v4
         with:
           name: frontend-dist
           path: packages/local-web/dist
 
-      - name: Configure Tauri bundle for CI release
+      - name: Build Rust sidecar server
+        run: cargo build --release --target ${{ matrix.target }} --bin server
+
+      - name: Stage sidecar binary for electron-builder
         shell: bash
         run: |
-          node -e '
-            const fs = require("fs");
-            const p = "crates/tauri-app/tauri.conf.json";
-            const conf = JSON.parse(fs.readFileSync(p, "utf8"));
-            const tagVer = (process.env.GITHUB_REF_NAME || "").replace(/^v/, "").split("-")[0];
-            if (tagVer) conf.version = tagVer;
-            conf.bundle.createUpdaterArtifacts = false;
-            conf.plugins.updater.endpoints = conf.plugins.updater.endpoints.map((e) =>
-              e === "__TAURI_UPDATE_ENDPOINT__" ? "https://localhost/disabled" : e
-            );
-            fs.writeFileSync(p, JSON.stringify(conf, null, 2) + "\n");
-          '
+          mkdir -p target/release
+          if [ -f "target/${{ matrix.target }}/release/server.exe" ]; then
+            cp "target/${{ matrix.target }}/release/server.exe" "target/release/server.exe"
+          else
+            cp "target/${{ matrix.target }}/release/server" "target/release/server"
+          fi
 
-      - name: Build Tauri desktop app
-        working-directory: crates/tauri-app
-        run: npx --yes @tauri-apps/cli@^2 build --target ${{ matrix.target }}
+      - name: Build Electron desktop app
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @vibe/desktop-electron run dist
 
       - name: Collect desktop installers
         shell: bash
         run: |
           mkdir -p desktop-assets
-          BUNDLE="target/${{ matrix.target }}/release/bundle"
-          find "$BUNDLE" -maxdepth 2 -type f \( -name "*.dmg" -o -name "*.AppImage" -o -name "*.deb" -o -name "*-setup.exe" -o -name "*.msi" \) -exec cp {} desktop-assets/ \;
+          find packages/desktop-electron/release -maxdepth 2 -type f \( -name "*.dmg" -o -name "*.zip" -o -name "*.AppImage" -o -name "*.deb" -o -name "*.exe" \) -exec cp {} desktop-assets/ \;
           ls -la desktop-assets
 
       - uses: actions/upload-artifact@v4

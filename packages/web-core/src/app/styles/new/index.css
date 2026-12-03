@@ -6,9 +6,24 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Disable macOS elastic overscroll bounce (visible in Tauri desktop app) */
+/* Disable macOS elastic overscroll bounce (visible in Electron desktop app) */
 html {
   overscroll-behavior: none;
+}
+
+/* Electron frameless titlebar drag region */
+[data-desktop-drag-region] {
+  -webkit-app-region: drag;
+}
+
+[data-desktop-drag-region] button,
+[data-desktop-drag-region] a,
+[data-desktop-drag-region] input,
+[data-desktop-drag-region] textarea,
+[data-desktop-drag-region] select,
+[data-desktop-drag-region] [role='button'],
+[data-desktop-drag-region] [data-no-drag] {
+  -webkit-app-region: no-drag;
 }
 
 /* 1) THEME TOKENS */

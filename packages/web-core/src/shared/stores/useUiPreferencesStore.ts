@@ -7,6 +7,8 @@ export const RIGHT_MAIN_PANEL_MODES = {
   CHANGES: 'changes',
   LOGS: 'logs',
   PREVIEW: 'preview',
+  ARTIFACTS: 'artifacts',
+  GIT: 'git',
 } as const;
 
 export type RightMainPanelMode =
@@ -20,6 +22,7 @@ export type MobileTab =
   | 'changes'
   | 'logs'
   | 'preview'
+  | 'artifacts'
   | 'git';
 
 export type MobileFontScale = 'default' | 'small' | 'smaller';
@@ -107,12 +110,18 @@ export type ContextBarPosition =
 
 // Workspace-specific panel state
 export type WorkspacePanelState = {
+  openTabs: RightMainPanelMode[];
   rightMainPanelMode: RightMainPanelMode | null;
   isLeftMainPanelVisible: boolean;
 };
 
+const DEFAULT_OPEN_TABS: RightMainPanelMode[] = [
+  RIGHT_MAIN_PANEL_MODES.CHANGES,
+];
+
 const DEFAULT_WORKSPACE_PANEL_STATE: WorkspacePanelState = {
-  rightMainPanelMode: null,
+  openTabs: DEFAULT_OPEN_TABS,
+  rightMainPanelMode: RIGHT_MAIN_PANEL_MODES.CHANGES,
   isLeftMainPanelVisible: true,
 };
 
@@ -413,6 +422,8 @@ type State = {
     mode: RightMainPanelMode | null,
     workspaceId?: string
   ) => void;
+  openAuxiliaryTab: (mode: RightMainPanelMode, workspaceId?: string) => void;
+  closeAuxiliaryTab: (mode: RightMainPanelMode, workspaceId?: string) => void;
   setLeftSidebarVisible: (value: boolean) => void;
   setLeftMainPanelVisible: (value: boolean, workspaceId?: string) => void;
   triggerPreviewRefresh: () => void;
@@ -593,23 +604,11 @@ export const useUiPreferencesStore = create<State>()((set, get) => ({
     const wsState =
       state.workspacePanelStates[workspaceId] ?? DEFAULT_WORKSPACE_PANEL_STATE;
     const isCurrentlyActive = wsState.rightMainPanelMode === mode;
-    const isMobile = window.matchMedia('(max-width: 767px)').matches;
-    set({
-      workspacePanelStates: {
-        ...state.workspacePanelStates,
-        [workspaceId]: {
-          ...wsState,
-          rightMainPanelMode: isCurrentlyActive ? null : mode,
-        },
-      },
-      isLeftSidebarVisible: isCurrentlyActive
-        ? true
-        : isWideScreen()
-          ? state.isLeftSidebarVisible
-          : false,
-      ...(isMobile &&
-        !isCurrentlyActive && { mobileActiveTab: mode as MobileTab }),
-    });
+    if (isCurrentlyActive) {
+      state.closeAuxiliaryTab(mode, workspaceId);
+    } else {
+      state.openAuxiliaryTab(mode, workspaceId);
+    }
   },
 
   setRightMainPanelMode: (mode, workspaceId) => {
@@ -617,12 +616,18 @@ export const useUiPreferencesStore = create<State>()((set, get) => ({
     const state = get();
     const wsState =
       state.workspacePanelStates[workspaceId] ?? DEFAULT_WORKSPACE_PANEL_STATE;
+    const currentTabs = wsState.openTabs ?? DEFAULT_OPEN_TABS;
+    const nextTabs =
+      mode !== null && !currentTabs.includes(mode)
+        ? [...currentTabs, mode]
+        : currentTabs;
     const isMobile = window.matchMedia('(max-width: 767px)').matches;
     set({
       workspacePanelStates: {
         ...state.workspacePanelStates,
         [workspaceId]: {
           ...wsState,
+          openTabs: nextTabs,
           rightMainPanelMode: mode,
         },
       },
@@ -632,6 +637,61 @@ export const useUiPreferencesStore = create<State>()((set, get) => ({
           : false,
       }),
       ...(isMobile && mode !== null && { mobileActiveTab: mode as MobileTab }),
+    });
+  },
+
+  openAuxiliaryTab: (mode, workspaceId) => {
+    if (!workspaceId) return;
+    const state = get();
+    const wsState =
+      state.workspacePanelStates[workspaceId] ?? DEFAULT_WORKSPACE_PANEL_STATE;
+    const currentTabs = wsState.openTabs ?? DEFAULT_OPEN_TABS;
+    const nextTabs = currentTabs.includes(mode)
+      ? currentTabs
+      : [...currentTabs, mode];
+    const isMobile = window.matchMedia('(max-width: 767px)').matches;
+    set({
+      workspacePanelStates: {
+        ...state.workspacePanelStates,
+        [workspaceId]: {
+          ...wsState,
+          openTabs: nextTabs,
+          rightMainPanelMode: mode,
+        },
+      },
+      isLeftSidebarVisible: isWideScreen()
+        ? state.isLeftSidebarVisible
+        : false,
+      ...(isMobile && { mobileActiveTab: mode as MobileTab }),
+    });
+  },
+
+  closeAuxiliaryTab: (mode, workspaceId) => {
+    if (!workspaceId) return;
+    const state = get();
+    const wsState =
+      state.workspacePanelStates[workspaceId] ?? DEFAULT_WORKSPACE_PANEL_STATE;
+    const currentTabs = wsState.openTabs ?? DEFAULT_OPEN_TABS;
+    const idx = currentTabs.indexOf(mode);
+    const nextTabs = currentTabs.filter((t) => t !== mode);
+    const wasActive = wsState.rightMainPanelMode === mode;
+    const nextActive = wasActive
+      ? (nextTabs[Math.min(Math.max(idx, 0), Math.max(nextTabs.length - 1, 0))] ??
+        null)
+      : wsState.rightMainPanelMode;
+    const keepLeftVisible =
+      nextActive === null ? true : wsState.isLeftMainPanelVisible;
+
+    set({
+      workspacePanelStates: {
+        ...state.workspacePanelStates,
+        [workspaceId]: {
+          ...wsState,
+          openTabs: nextTabs,
+          rightMainPanelMode: nextActive,
+          isLeftMainPanelVisible: keepLeftVisible,
+        },
+      },
     });
   },
 
@@ -1066,6 +1126,8 @@ export function useWorkspacePanelState(workspaceId: string | undefined) {
   const setRightMainPanelMode = useUiPreferencesStore(
     (s) => s.setRightMainPanelMode
   );
+  const openAuxiliaryTab = useUiPreferencesStore((s) => s.openAuxiliaryTab);
+  const closeAuxiliaryTab = useUiPreferencesStore((s) => s.closeAuxiliaryTab);
   const setLeftMainPanelVisible = useUiPreferencesStore(
     (s) => s.setLeftMainPanelVisible
   );
@@ -1085,6 +1147,16 @@ export function useWorkspacePanelState(workspaceId: string | undefined) {
     [setRightMainPanelMode, workspaceId]
   );
 
+  const openAuxiliaryTabForWorkspace = useCallback(
+    (mode: RightMainPanelMode) => openAuxiliaryTab(mode, workspaceId),
+    [openAuxiliaryTab, workspaceId]
+  );
+
+  const closeAuxiliaryTabForWorkspace = useCallback(
+    (mode: RightMainPanelMode) => closeAuxiliaryTab(mode, workspaceId),
+    [closeAuxiliaryTab, workspaceId]
+  );
+
   const setLeftMainPanelVisibleForWorkspace = useCallback(
     (value: boolean) => setLeftMainPanelVisible(value, workspaceId),
     [setLeftMainPanelVisible, workspaceId]
@@ -1092,6 +1164,7 @@ export function useWorkspacePanelState(workspaceId: string | undefined) {
 
   return {
     // Workspace-specific state
+    openTabs: wsState.openTabs ?? DEFAULT_OPEN_TABS,
     rightMainPanelMode: wsState.rightMainPanelMode,
     isLeftMainPanelVisible: wsState.isLeftMainPanelVisible,
 
@@ -1103,6 +1176,8 @@ export function useWorkspacePanelState(workspaceId: string | undefined) {
     // Workspace-specific actions
     toggleRightMainPanelMode: toggleRightMainPanelModeForWorkspace,
     setRightMainPanelMode: setRightMainPanelModeForWorkspace,
+    openAuxiliaryTab: openAuxiliaryTabForWorkspace,
+    closeAuxiliaryTab: closeAuxiliaryTabForWorkspace,
     setLeftMainPanelVisible: setLeftMainPanelVisibleForWorkspace,
 
     // Global actions

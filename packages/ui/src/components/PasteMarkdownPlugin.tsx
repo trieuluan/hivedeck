@@ -12,7 +12,7 @@ import {
   $convertFromMarkdownString,
   type Transformer,
 } from '@lexical/markdown';
-import { getTauriInvoke, isTauriRuntime } from '../lib/platform';
+import { getDesktopBridge, isDesktopRuntime } from '../lib/platform';
 
 type Props = {
   transformers: Transformer[];
@@ -31,11 +31,11 @@ export function PasteMarkdownPlugin({ transformers }: Props) {
   const shiftHeldRef = useRef(false);
 
   const readRawClipboardText = async (): Promise<string> => {
-    const tauriInvoke = getTauriInvoke();
+    const bridge = getDesktopBridge();
 
-    if (tauriInvoke) {
+    if (bridge) {
       try {
-        const text = await tauriInvoke('read_clipboard_text');
+        const text = await bridge.readClipboardText();
         if (typeof text === 'string') {
           return text;
         }
@@ -54,13 +54,9 @@ export function PasteMarkdownPlugin({ transformers }: Props) {
         const isRawPasteCombo = e.shiftKey;
         shiftHeldRef.current = e.shiftKey;
 
-        // Tauri/WebKit may not dispatch a paste ClipboardEvent for Cmd+Shift+V.
-        // Fallback: handle raw paste directly from clipboard on keydown.
+        // Desktop app fallback for Cmd+Shift+V raw paste.
         if (isRawPasteCombo) {
-          // Browser should use native paste event path (no clipboard-read
-          // permission prompts). Tauri may not emit paste events, so keep
-          // fallback there only.
-          if (!isTauriRuntime()) {
+          if (!isDesktopRuntime()) {
             return;
           }
 
@@ -102,7 +98,7 @@ export function PasteMarkdownPlugin({ transformers }: Props) {
       shiftHeldRef.current = false;
     };
 
-    // Use window capture listeners so Tauri/WebKit shortcut handling does not
+    // Use window capture listeners so desktop shortcut handling does not
     // bypass tracking when the event target is outside the editor root.
     window.addEventListener('keydown', handleKeyDown, true);
     window.addEventListener('keyup', handleKeyUp, true);

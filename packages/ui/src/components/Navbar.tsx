@@ -58,7 +58,7 @@ interface NavbarIconButtonProps
   shortcut?: string;
 }
 
-function NavbarIconButton({
+export function NavbarIconButton({
   icon: IconComponent,
   isActive = false,
   tooltip,
@@ -70,9 +70,10 @@ function NavbarIconButton({
     <button
       type="button"
       className={cn(
-        'flex min-h-8 min-w-8 items-center justify-center rounded-sm',
-        'text-low hover:text-normal',
-        isActive && 'text-normal',
+        'flex min-h-7 min-w-7 items-center justify-center rounded-sm',
+        'text-low hover:bg-primary/60 hover:text-high',
+        'transition-[transform,background-color,color,box-shadow] duration-150 ease-out active:scale-95 disabled:active:scale-100 motion-reduce:transition-none',
+        isActive && 'bg-primary/80 text-high shadow-2xs',
         className
       )}
       {...props}
@@ -428,18 +429,16 @@ export function Navbar({
   }
 
   // ---- Desktop layout ----
-  // data-tauri-drag-region must be on every non-interactive element for Tauri 2
-  // window dragging to work (the attribute does not propagate to children).
   return (
     <nav
-      data-tauri-drag-region
+      data-desktop-drag-region
       className={cn(
         'flex items-center justify-between px-base py-half bg-secondary border-b shrink-0',
         className
       )}
     >
       {/* Left - Brand + Archive & Old UI Link + optional slot */}
-      <div data-tauri-drag-region className="flex-1 flex items-center gap-base">
+      <div data-desktop-drag-region className="flex-1 flex items-center gap-base">
         {brand}
         {leftItems.map((item, index) =>
           renderItem(
@@ -452,7 +451,7 @@ export function Navbar({
 
       {/* Center - Breadcrumbs or Workspace Title */}
       <div
-        data-tauri-drag-region
+        data-desktop-drag-region
         className="flex-1 flex items-center justify-center min-w-0"
       >
         {breadcrumbs && breadcrumbs.length > 0 ? (
@@ -462,7 +461,7 @@ export function Navbar({
           />
         ) : (
           <p
-            data-tauri-drag-region
+            data-desktop-drag-region
             className="text-base text-low truncate cursor-default select-none"
           >
             {workspaceTitle ?? ''}
@@ -472,7 +471,7 @@ export function Navbar({
 
       {/* Right - Sync Error Indicator + Diff Controls + Panel Toggles (dividers inline) */}
       <div
-        data-tauri-drag-region
+        data-desktop-drag-region
         className="flex-1 flex items-center justify-end gap-base"
       >
         <SyncErrorIndicator errors={syncErrors} />

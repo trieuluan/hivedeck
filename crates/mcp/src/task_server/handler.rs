@@ -24,6 +24,9 @@ impl ServerHandler for McpServer {
             McpMode::Orchestrator => {
                 "An orchestrator-scoped HiveDeck MCP server with tools limited to the configured workspace and orchestrator session context."
             }
+            McpMode::Preview => {
+                "A HiveDeck Chromium CDP Preview Browser MCP server scoped to the workspace's Auxiliary Pane browser."
+            }
         };
         let mut instruction = format!(
             "{} Use list/read tools first when you need IDs or current state. TOOLS: {}.",

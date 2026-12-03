@@ -1823,6 +1823,7 @@ mod tests {
             tool_router: ToolRouter::default(),
             context: None,
             mode: McpMode::Global,
+            default_workspace_id: None,
             headed_local_control: false,
         };
         let proposal_id = Uuid::new_v4();
@@ -2725,6 +2726,7 @@ mod tests {
                 tool_router: ToolRouter::default(),
                 context: None,
                 mode: McpMode::Global,
+                default_workspace_id: None,
                 headed_local_control: false,
             };
 
@@ -2873,6 +2875,7 @@ mod tests {
                 tool_router: ToolRouter::default(),
                 context: None,
                 mode: McpMode::Global,
+                default_workspace_id: None,
                 headed_local_control: false,
             };
 
@@ -3203,6 +3206,7 @@ mod tests {
                 tool_router: ToolRouter::default(),
                 context: None,
                 mode: McpMode::Global,
+                default_workspace_id: None,
                 headed_local_control: false,
             }
         }

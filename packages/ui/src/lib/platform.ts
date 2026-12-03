@@ -1,12 +1,85 @@
+export type ElectronBrowserUiEvent =
+  | {
+      type: 'open_tab';
+      workspaceId: string;
+      url: string;
+      tabId?: string;
+      agentControlled?: boolean;
+      activate?: boolean;
+    }
+  | {
+      type: 'agent_cursor';
+      workspaceId: string;
+      tabId?: string;
+      x: number;
+      y: number;
+      label: string;
+    }
+  | {
+      type: 'agent_state';
+      workspaceId: string;
+      tabId?: string;
+      agentActive: boolean;
+      userTookOver: boolean;
+      awaitingSignIn?: boolean;
+      consoleErrorCount?: number;
+      networkErrorCount?: number;
+    }
+  | {
+      type: 'screenshot_saved';
+      workspaceId: string;
+      name: string;
+      path: string;
+    };
+
+export interface DesktopBridge {
+  isElectron: true;
+  platform: string;
+  readClipboardText: () => Promise<string>;
+  isWindowFullscreen: () => Promise<boolean>;
+  showNotification: (payload: {
+    title: string;
+    body: string;
+    deeplinkPath?: string | null;
+  }) => Promise<void>;
+  onFullscreenChanged: (cb: (fs: boolean) => void) => () => void;
+  onNotificationClicked: (
+    cb: (payload: { deeplinkPath: string }) => void
+  ) => () => void;
+  onUpdateReady: (cb: (payload: { newVersion: string }) => void) => () => void;
+  restartAndInstallUpdate: () => Promise<void>;
+  openExternal: (url: string) => Promise<void>;
+  registerWebview: (payload: {
+    workspaceId: string;
+    tabId: string;
+    projectKey: string;
+    webContentsId: number;
+  }) => Promise<void>;
+  unregisterWebview: (payload: {
+    workspaceId: string;
+    tabId: string;
+    webContentsId?: number;
+  }) => Promise<void>;
+  openWebviewDevTools: (webContentsId: number) => Promise<void>;
+  captureWebviewScreenshot: (
+    webContentsId: number,
+    fullPage?: boolean
+  ) => Promise<string | null>;
+  setBrowserTakeOver: (payload: {
+    workspaceId: string;
+    tabId?: string;
+    active: boolean;
+  }) => Promise<void>;
+  onBrowserCommand: (cb: (event: ElectronBrowserUiEvent) => void) => () => void;
+}
+
 export function isMac(): boolean {
-  // Modern API (Chrome, Edge) - not supported in Safari.
   const nav = navigator as Navigator & {
     userAgentData?: { platform?: string };
   };
   if (nav.userAgentData?.platform) {
     return nav.userAgentData.platform === 'macOS';
   }
-  // Fallback for Safari and older browsers.
   return /Mac|iPhone|iPad|iPod/.test(navigator.userAgent);
 }
 
@@ -14,19 +87,17 @@ export function getModifierKey(): string {
   return isMac() ? '\u2318' : 'Ctrl';
 }
 
-type TauriInvoke = (
-  cmd: string,
-  args?: Record<string, unknown>
-) => Promise<unknown>;
-
-export function getTauriInvoke(): TauriInvoke | null {
+export function getDesktopBridge(): DesktopBridge | null {
   if (typeof window === 'undefined') return null;
-  const maybeInvoke = (
-    window as Window & { __TAURI_INTERNALS__?: { invoke?: TauriInvoke } }
-  ).__TAURI_INTERNALS__?.invoke;
-  return typeof maybeInvoke === 'function' ? maybeInvoke : null;
+  const bridge = (window as Window & { hivedeckDesktop?: DesktopBridge })
+    .hivedeckDesktop;
+  return bridge?.isElectron ? bridge : null;
 }
 
-export function isTauriRuntime(): boolean {
-  return getTauriInvoke() !== null;
+export function isDesktopRuntime(): boolean {
+  return getDesktopBridge() !== null;
+}
+
+export function isDesktopMac(): boolean {
+  return isDesktopRuntime() && isMac();
 }

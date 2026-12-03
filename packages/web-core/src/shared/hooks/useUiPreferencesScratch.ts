@@ -113,9 +113,11 @@ function scratchDataToStore(data: UiPreferencesData): {
   if (data.workspace_panel_states) {
     for (const [key, value] of Object.entries(data.workspace_panel_states)) {
       if (value) {
+        const activeMode =
+          (value.right_main_panel_mode as RightMainPanelMode) ?? null;
         workspacePanelStates[key] = {
-          rightMainPanelMode:
-            (value.right_main_panel_mode as RightMainPanelMode) ?? null,
+          openTabs: activeMode ? [activeMode] : ['changes'],
+          rightMainPanelMode: activeMode,
           isLeftMainPanelVisible: value.is_left_main_panel_visible ?? true,
         };
       }

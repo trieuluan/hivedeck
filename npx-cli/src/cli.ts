@@ -11,7 +11,7 @@ import {
   LOCAL_DIST_DIR,
   getLatestVersion,
 } from "./download";
-import { getTauriPlatform, installAndLaunch } from "./desktop";
+import { getDesktopPlatform, installAndLaunch } from "./desktop";
 
 const CLI_VERSION: string = require("../package.json").version;
 
@@ -238,11 +238,11 @@ async function runMain(desktopMode: boolean): Promise<void> {
   checkForUpdates();
 
   const modeLabel = LOCAL_DEV_MODE ? " (local dev)" : "";
-  const tauriPlatform = getTauriPlatform(platformDir);
+  const desktopPlatform = getDesktopPlatform(platformDir);
 
   // Default: browser mode (headless server + opens browser).
   // Use --desktop to launch the desktop app instead.
-  if (desktopMode && tauriPlatform) {
+  if (desktopMode && desktopPlatform) {
     if (!LOCAL_DEV_MODE) {
       // Desktop bundles are not published for hivedeck — the release
       // workflow ships CLI binaries only. Skip the doomed fetch and fall back.
@@ -255,7 +255,7 @@ async function runMain(desktopMode: boolean): Promise<void> {
           `Starting hivedeck desktop v${CLI_VERSION}${modeLabel}...`,
         );
         const bundleInfo = await ensureDesktopBundle(
-          tauriPlatform,
+          desktopPlatform,
           showProgress,
         );
         console.error(""); // newline after progress

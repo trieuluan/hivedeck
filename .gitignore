@@ -106,3 +106,7 @@ Caddyfile.dev
 IMPLEMENTATION_PLAN.md
 .codemap
 .target-isolated/
+
+# Electron Builder outputs
+packages/desktop-electron/release/
+packages/desktop-electron/resources/

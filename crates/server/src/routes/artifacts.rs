@@ -7,12 +7,14 @@ use std::{
 use axum::{
     Json, Router,
     body::Body,
-    extract::{Path as AxumPath, Query, Request},
+    extract::{Path as AxumPath, Query, Request, State},
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::get,
 };
 use chrono::{DateTime, Utc};
+use db::models::issue_workspace::IssueWorkspace;
+use deployment::Deployment;
 use serde::{Deserialize, Serialize};
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
@@ -390,6 +392,132 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/issues/{issue_id}/artifacts/file", get(file))
 }
 
+fn sandboxed_preview_response(mut response: Response, target: &Path) -> Response {
+    let ext = target
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let current_ct = response
+        .headers()
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+
+    if (ext == "html" || ext == "htm")
+        && current_ct
+            .as_deref()
+            .is_none_or(|ct| !ct.to_ascii_lowercase().starts_with("text/html"))
+    {
+        if let Ok(val) = "text/html; charset=utf-8".parse() {
+            response
+                .headers_mut()
+                .insert(axum::http::header::CONTENT_TYPE, val);
+        }
+    } else if let Some(ct_str) = current_ct {
+        let lower = ct_str.to_ascii_lowercase();
+        let needs_utf8 = (lower.starts_with("text/")
+            || lower.starts_with("application/json")
+            || lower.starts_with("application/javascript"))
+            && !lower.contains("charset=");
+        if needs_utf8 && let Ok(updated) = format!("{ct_str}; charset=utf-8").parse() {
+            response
+                .headers_mut()
+                .insert(axum::http::header::CONTENT_TYPE, updated);
+        }
+    }
+
+    if !response
+        .headers()
+        .contains_key(axum::http::header::CONTENT_DISPOSITION)
+        && let Some(file_name) = target.file_name().and_then(|n| n.to_str())
+    {
+        let sanitized: String = file_name
+            .chars()
+            .filter(|c| !matches!(c, '"' | '\r' | '\n' | '\\'))
+            .collect();
+        if !sanitized.is_empty()
+            && let Ok(val) = format!("inline; filename=\"{sanitized}\"").parse()
+        {
+            response
+                .headers_mut()
+                .insert(axum::http::header::CONTENT_DISPOSITION, val);
+        }
+    }
+
+    response.headers_mut().insert(
+        axum::http::header::CONTENT_SECURITY_POLICY,
+        "sandbox allow-scripts allow-forms allow-modals; default-src 'self' https: http: data: blob: 'unsafe-inline' 'unsafe-eval'; img-src * data: blob:; font-src * data:; style-src * 'unsafe-inline'; media-src * data: blob:; connect-src 'none'"
+            .parse()
+            .unwrap(),
+    );
+    response.headers_mut().insert(
+        axum::http::header::X_CONTENT_TYPE_OPTIONS,
+        "nosniff".parse().unwrap(),
+    );
+    response
+}
+
+async fn preview_file(
+    AxumPath((workspace_id, rel_path)): AxumPath<(Uuid, String)>,
+    State(deployment): State<crate::DeploymentImpl>,
+    request: Request,
+) -> Result<Response, Error> {
+    let trimmed_rel = rel_path.trim_start_matches(['/', '\\']);
+    let root = utils::path::artifacts_dir().map_err(io_error)?;
+
+    let issue_id = IssueWorkspace::find_issue_and_project_by_workspace(
+        &deployment.db().pool,
+        workspace_id,
+    )
+    .await
+    .ok()
+    .flatten()
+    .map(|(iid, _)| iid);
+
+    let mut candidates = Vec::new();
+    if let Some(iid) = issue_id {
+        candidates.push(root.join(iid.to_string()).join(workspace_id.to_string()));
+        candidates.push(root.join(iid.to_string()));
+    }
+    candidates.push(root.join(workspace_id.to_string()).join(workspace_id.to_string()));
+    candidates.push(root.join(workspace_id.to_string()));
+
+    let mut target: Option<PathBuf> = None;
+    for dir in candidates {
+        if !dir.is_dir() {
+            continue;
+        }
+        match resolve(&dir, trimmed_rel) {
+            Ok(resolved) => {
+                target = Some(resolved);
+                break;
+            }
+            Err((StatusCode::BAD_REQUEST, msg)) => {
+                return Err((StatusCode::BAD_REQUEST, msg));
+            }
+            Err(_) => continue,
+        }
+    }
+
+    let Some(target) = target else {
+        return Err((StatusCode::NOT_FOUND, "Artifact not found".into()));
+    };
+
+    let response = ServeFile::new(&target)
+        .oneshot(request.map(Body::new))
+        .await
+        .unwrap_or_else(|error| match error {});
+    Ok(sandboxed_preview_response(response.into_response(), &target))
+}
+
+pub fn preview_router(deployment: &crate::DeploymentImpl) -> Router {
+    Router::new()
+        .route("/{workspace_id}/{*rel_path}", get(preview_file))
+        .layer(axum::middleware::from_fn(crate::middleware::log_server_errors))
+        .with_state(deployment.clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -577,5 +705,25 @@ mod tests {
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         assert!(!issue_dir.exists());
+    }
+
+    #[test]
+    fn sandboxed_preview_allows_scripts_with_null_origin_and_blocks_connect() {
+        let raw = Response::new(Body::empty());
+        let response = sandboxed_preview_response(raw, Path::new("/tmp/mockup.html"));
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "text/html; charset=utf-8"
+        );
+        let csp = response.headers()[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap();
+        assert!(csp.contains("sandbox allow-scripts"));
+        assert!(!csp.contains("allow-same-origin"));
+        assert!(csp.contains("connect-src 'none'"));
+        assert_eq!(
+            response.headers()[header::X_CONTENT_TYPE_OPTIONS],
+            "nosniff"
+        );
     }
 }

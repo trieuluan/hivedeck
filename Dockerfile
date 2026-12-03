@@ -64,7 +64,6 @@ COPY crates/review/Cargo.toml crates/review/Cargo.toml
 COPY crates/server/Cargo.toml crates/server/Cargo.toml
 COPY crates/server-info/Cargo.toml crates/server-info/Cargo.toml
 COPY crates/services/Cargo.toml crates/services/Cargo.toml
-COPY crates/tauri-app/Cargo.toml crates/tauri-app/Cargo.toml
 COPY crates/telegram-bridge/Cargo.toml crates/telegram-bridge/Cargo.toml
 COPY crates/tui/Cargo.toml crates/tui/Cargo.toml
 COPY crates/utils/Cargo.toml crates/utils/Cargo.toml

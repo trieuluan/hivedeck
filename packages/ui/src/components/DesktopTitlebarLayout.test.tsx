@@ -1,0 +1,274 @@
+import { createRef } from 'react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AuxiliaryPaneHeader } from './AuxiliaryPaneHeader';
+import { DesktopSidebarHeader } from './DesktopSidebarHeader';
+import { DesktopTitlebar } from './DesktopTitlebar';
+import { ElectronBrowserView } from './ElectronBrowserView';
+import { PreviewBrowser } from './PreviewBrowser';
+import { SidebarProjectCards } from './SidebarProjectCards';
+
+afterEach(cleanup);
+
+describe('DesktopSidebarHeader', () => {
+  it('renders macOS clearance, Hide Sidebar, right-aligned Back/Forward, and drag region', () => {
+    const onToggleSidebar = vi.fn();
+    const onGoBack = vi.fn();
+    const onGoForward = vi.fn();
+
+    const { container } = render(
+      <DesktopSidebarHeader
+        isMacWindowed
+        isSidebarOpen
+        onToggleSidebar={onToggleSidebar}
+        sidebarShortcut="⌘B"
+        canGoBack
+        canGoForward={false}
+        onGoBack={onGoBack}
+        onGoForward={onGoForward}
+      />
+    );
+
+    const root = container.firstElementChild as HTMLElement;
+    expect(root.hasAttribute('data-desktop-drag-region')).toBe(true);
+    expect(root.className).toContain('h-[40px]');
+    expect(root.className).toContain('pl-[80px]');
+
+    const toggleBtn = screen.getByRole('button', { name: 'Hide Sidebar' });
+    fireEvent.click(toggleBtn);
+    expect(onToggleSidebar).toHaveBeenCalledTimes(1);
+
+    const backBtn = screen.getByRole('button', { name: 'Back' });
+    const forwardBtn = screen.getByRole('button', { name: 'Forward' });
+    expect((backBtn.parentElement as HTMLElement).className).toContain('ml-auto');
+    expect((forwardBtn as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.click(backBtn);
+    expect(onGoBack).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('DesktopTitlebar', () => {
+  const baseProps = {
+    brand: <span>HIVE DECK</span>,
+    isMacWindowed: true,
+    isSidebarOpen: true,
+    onToggleSidebar: vi.fn(),
+    canGoBack: true,
+    canGoForward: false,
+    onGoBack: vi.fn(),
+    onGoForward: vi.fn(),
+    onReload: vi.fn(),
+    onOpenCommandBar: vi.fn(),
+  };
+
+  it('omits sidebar toggle, Back/Forward, and short divider when hideNavigationCluster is true', () => {
+    render(<DesktopTitlebar {...baseProps} hideNavigationCluster />);
+
+    expect(screen.getByText('HIVE DECK')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Hide Sidebar' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Forward' })).toBeNull();
+  });
+
+  it('renders Show Sidebar and history navigation when hideNavigationCluster is false', () => {
+    render(
+      <DesktopTitlebar
+        {...baseProps}
+        isSidebarOpen={false}
+        hideNavigationCluster={false}
+      />
+    );
+
+    expect(screen.getByRole('button', { name: 'Show Sidebar' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Back' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Forward' })).toBeTruthy();
+  });
+});
+
+describe('AuxiliaryPaneHeader', () => {
+  it('renders a 40px draggable header, unclipped add-tab launcher menu, and traffic-light clearance when maximized with sidebar collapsed', () => {
+    const onToggleLeftSidebar = vi.fn();
+
+    const { container } = render(
+      <AuxiliaryPaneHeader
+        openTabs={['preview', 'changes']}
+        activeMode="preview"
+        onSelectMode={vi.fn()}
+        onOpenTab={vi.fn()}
+        onCloseTab={vi.fn()}
+        isMaximized
+        onToggleMaximize={vi.fn()}
+        onClose={vi.fn()}
+        isDesktopDragEnabled
+        showTrafficLightClearance
+        onToggleLeftSidebar={onToggleLeftSidebar}
+        leftSidebarShortcut="⌘B"
+      />
+    );
+
+    const root = container.firstElementChild as HTMLElement;
+    expect(root.hasAttribute('data-desktop-drag-region')).toBe(true);
+    expect(root.className).toContain('h-[40px]');
+    expect(root.className).toContain('pl-[80px]');
+
+    const showSidebarBtn = screen.getByRole('button', { name: 'Show Sidebar' });
+    fireEvent.click(showSidebarBtn);
+    expect(onToggleLeftSidebar).toHaveBeenCalledTimes(1);
+
+    const addTabBtn = screen.getByTestId('aux-add-tab');
+    fireEvent.click(addTabBtn);
+    expect(
+      screen.getByRole('menu', { name: 'Open workbench tab' })
+    ).toBeTruthy();
+  });
+});
+
+describe('SidebarProjectCards accordion transitions', () => {
+  it('toggles rotate-90 chevron and aria-hidden grid accordion smoothly on expand/collapse', () => {
+    const tasksByProject = new Map([
+      [
+        'proj-1',
+        {
+          statuses: [{ id: 'st-1', name: 'Todo', is_terminal: false }],
+          issues: [
+            {
+              id: 'iss-1',
+              simple_id: 'HD-1',
+              title: 'Smooth UI animations',
+              status_id: 'st-1',
+              parent_issue_id: null,
+            },
+          ],
+        },
+      ],
+    ]);
+
+    render(
+      <SidebarProjectCards
+        projects={[
+          {
+            id: 'proj-1',
+            name: 'HiveDeck',
+            sortOrder: 0,
+            color: null,
+            parentId: null,
+          } as any,
+        ]}
+        activeProjectId={null}
+        workspaces={[]}
+        membership={new Map()}
+        activeWorkspaceId={null}
+        tasksByProject={tasksByProject as any}
+        onSelectWorkspace={vi.fn()}
+      />
+    );
+
+    const toggleBtn = screen.getByRole('button', {
+      name: 'Thu gọn / mở rộng',
+    });
+    const chevron = toggleBtn.querySelector('svg');
+    const issueRow = screen.getByText('HD-1 · Smooth UI animations');
+    const accordionWrapper = issueRow.closest('[aria-hidden]') as HTMLElement;
+
+    expect(chevron?.getAttribute('class')).not.toContain('rotate-90');
+    expect(accordionWrapper.getAttribute('aria-hidden')).toBe('true');
+
+    fireEvent.click(toggleBtn);
+    expect(chevron?.getAttribute('class')).toContain('rotate-90');
+    expect(accordionWrapper.getAttribute('aria-hidden')).toBe('false');
+  });
+});
+
+describe('PreviewBrowser and ElectronBrowserView virtual desktop 1280px mode', () => {
+  it('scales webview surface to 1280px while scaling agentCursor and keeping Floating Pill outside scaler', () => {
+    render(
+      <ElectronBrowserView
+        workspaceId="ws-1"
+        projectKey="proj-1"
+        tabs={[
+          {
+            id: 'tab-1',
+            initialUrl: 'https://example.com',
+            url: 'https://example.com',
+            title: 'Example',
+            isLoading: false,
+            canGoBack: false,
+            canGoForward: false,
+          },
+        ]}
+        activeTabId="tab-1"
+        onTabUpdate={vi.fn()}
+        desktopViewport={{ width: 1280, height: 1200, scale: 0.5 }}
+        agentCursor={{
+          x: 600,
+          y: 400,
+          label: 'Click @e1',
+          timestamp: Date.now(),
+          tabId: 'tab-1',
+        }}
+        agentActive
+        onToggleTakeOver={vi.fn()}
+      />
+    );
+
+    const scaler = screen.getByTestId('browser-surface-scaler');
+    expect(scaler.style.width).toBe('1280px');
+    expect(scaler.style.height).toBe('1200px');
+    expect(scaler.style.transform).toBe('scale(0.5)');
+
+    const cursorLabel = screen.getByText('Click @e1');
+    const cursorContainer = cursorLabel.closest('.pointer-events-none') as HTMLElement;
+    expect(cursorContainer.style.left).toBe('300px');
+    expect(cursorContainer.style.top).toBe('200px');
+    expect(scaler.contains(cursorContainer)).toBe(false);
+
+    const pillText = screen.getByText('Agent đang thao tác qua CDP...');
+    expect(scaler.contains(pillText)).toBe(false);
+  });
+
+  it('shows auto-fit percentage in Desktop mode and lets user switch to Fluid (100%)', () => {
+    const onScreenSizeChange = vi.fn();
+
+    render(
+      <PreviewBrowser
+        url="https://example.com"
+        urlInputValue="https://example.com"
+        urlInputRef={createRef<HTMLInputElement>()}
+        onUrlInputChange={vi.fn()}
+        onUrlSubmit={vi.fn()}
+        onOpenInNewTab={vi.fn()}
+        onRefresh={vi.fn()}
+        onStart={vi.fn()}
+        onStop={vi.fn()}
+        isStarting={false}
+        isStopping={false}
+        isServerRunning={false}
+        screenSize="desktop"
+        localDimensions={{ width: 800, height: 600 }}
+        onScreenSizeChange={onScreenSizeChange}
+        onResizeStart={() => vi.fn()}
+        containerRef={createRef<HTMLDivElement>()}
+        repos={[]}
+        handleEditDevScript={vi.fn()}
+        mobileScale={1}
+        desktopScale={0.5}
+        navigation={null}
+        onNavigateBack={vi.fn()}
+        onNavigateForward={vi.fn()}
+        browserSlot={<div>Slot</div>}
+      />
+    );
+
+    const viewportBtn = screen.getByRole('button', {
+      name: 'Viewport & Dev Server',
+    });
+    expect(viewportBtn.textContent).toContain('50%');
+
+    fireEvent.click(viewportBtn);
+    expect(screen.getByText('Auto-fit: 1280px (50%)')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Fluid (100%)' }));
+    expect(onScreenSizeChange).toHaveBeenCalledWith('fluid');
+  });
+});

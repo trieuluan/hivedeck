@@ -42,15 +42,21 @@ export const SidebarBarButton = forwardRef<
       aria-label={ariaLabel}
       {...rest}
       className={cn(
-        'relative flex flex-col items-center justify-center gap-0.5 rounded-sm',
-        'h-10 px-1 cursor-pointer transition-colors',
+        'group relative flex flex-col items-center justify-center gap-0.5 rounded-sm',
+        'h-10 px-1 cursor-pointer transition-[transform,background-color,color,border-color,box-shadow] duration-150 ease-out active:scale-95 disabled:active:scale-100 motion-reduce:transition-none',
         'text-normal hover:bg-accent hover:text-high',
         'focus:outline-none focus-visible:ring-2 focus-visible:ring-brand',
         className
       )}
     >
       <span className="relative">
-        <Icon className={cn('size-4 shrink-0', iconClass)} weight="bold" />
+        <Icon
+          className={cn(
+            'size-4 shrink-0 transition-transform duration-150 ease-out group-hover:scale-105 motion-reduce:transition-none',
+            iconClass
+          )}
+          weight="bold"
+        />
         {count > 0 && (
           <CountBadge size="sm" count={count} className={badgeClass} />
         )}

@@ -671,6 +671,27 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
   const { uploadFiles, localAttachments, clearUploadedAttachments } =
     useSessionAttachments(workspaceId, sessionId, handleInsertMarkdown);
 
+  // Allow Browser pane's Screenshot button to attach captured viewport PNG straight to Chat
+  useEffect(() => {
+    const onAttachChatFiles = (ev: Event) => {
+      const detail = (
+        ev as CustomEvent<{ workspaceId?: string; files?: File[] }>
+      ).detail;
+      if (!detail || !Array.isArray(detail.files) || detail.files.length === 0) {
+        return;
+      }
+      if (detail.workspaceId && detail.workspaceId !== workspaceId) return;
+      void uploadFiles(detail.files);
+    };
+    window.addEventListener('hivedeck:attach-chat-files', onAttachChatFiles);
+    return () => {
+      window.removeEventListener(
+        'hivedeck:attach-chat-files',
+        onAttachChatFiles
+      );
+    };
+  }, [uploadFiles, workspaceId]);
+
   // Unified executor + variant + model selector options resolution
   const {
     executorConfig,

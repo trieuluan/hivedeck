@@ -1,6 +1,5 @@
 import { useMemo, useState } from "react";
 import {
-  CaretDownIcon,
   CaretRightIcon,
   CheckCircleIcon,
   DotsThreeIcon,
@@ -190,7 +189,7 @@ export function SidebarProjectCards({
           <div
             key={project.id}
             className={cn(
-              "rounded-xl border p-2.5 transition-colors",
+              "rounded-xl border p-2.5 transition-[background-color,border-color,box-shadow,transform] duration-200 ease-out hover:shadow-sm motion-reduce:transition-none",
               isActive
                 ? !accentColor && "border-brand/70 bg-brand/[0.06]"
                 : "border-border/80 bg-overlay/70 hover:border-border-strong",
@@ -231,21 +230,24 @@ export function SidebarProjectCards({
                   <button
                     type="button"
                     onClick={() => toggleExpanded(project.id)}
-                    className="rounded p-1 text-low hover:bg-secondary hover:text-normal"
+                    className="rounded p-1 text-low hover:bg-secondary hover:text-normal transition-[transform,background-color,color] duration-150 active:scale-90 motion-reduce:transition-none"
                     aria-label="Thu gọn / mở rộng"
+                    aria-expanded={isExpanded}
                   >
-                    {isExpanded ? (
-                      <CaretDownIcon className="size-3" weight="bold" />
-                    ) : (
-                      <CaretRightIcon className="size-3" weight="bold" />
-                    )}
+                    <CaretRightIcon
+                      className={cn(
+                        "size-3 transition-transform duration-200 ease-out motion-reduce:transition-none",
+                        isExpanded && "rotate-90",
+                      )}
+                      weight="bold"
+                    />
                   </button>
                 )}
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <button
                       type="button"
-                      className="rounded p-1 text-low hover:bg-secondary hover:text-normal"
+                      className="rounded p-1 text-low hover:bg-secondary hover:text-normal transition-[transform,background-color,color] duration-150 active:scale-90 motion-reduce:transition-none"
                       aria-label="Tùy chọn project"
                     >
                       <DotsThreeIcon className="size-3.5" weight="bold" />
@@ -304,7 +306,7 @@ export function SidebarProjectCards({
                 type="button"
                 onClick={() => onOpenProjectPage?.(project.id)}
                 className={cn(
-                  "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium transition-colors",
+                  "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium transition-[transform,background-color,color] duration-150 active:scale-95 motion-reduce:transition-none",
                   captainStatus.pillClass,
                 )}
               >
@@ -319,8 +321,18 @@ export function SidebarProjectCards({
             </div>
 
             {/* Expanded items */}
-            {isExpanded && hasExpandedItems && (
-              <div className="mt-2.5 flex flex-col gap-1 border-t border-border/60 pt-2">
+            {hasExpandedItems && (
+              <div
+                aria-hidden={!isExpanded}
+                className={cn(
+                  "grid transition-[grid-template-rows,opacity,margin] duration-200 ease-out motion-reduce:transition-none",
+                  isExpanded
+                    ? "mt-2.5 grid-rows-[1fr] opacity-100"
+                    : "mt-0 grid-rows-[0fr] opacity-0 pointer-events-none",
+                )}
+              >
+                <div className="min-h-0 overflow-hidden">
+                  <div className="flex flex-col gap-1 border-t border-border/60 pt-2">
                 {isTasksLoading && issues.length === 0 ? (
                   <div className="flex items-center gap-1.5 px-1 py-1 text-[11px] text-low">
                     <SpinnerIcon className="size-3 animate-spin" />
@@ -342,7 +354,7 @@ export function SidebarProjectCards({
                             onSelectIssue?.(project.id, issue.id, null)
                           }
                           className={cn(
-                            "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors",
+                            "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-[transform,background-color,color] duration-150 ease-out active:scale-[0.985] motion-reduce:transition-none",
                             isRowActive
                               ? "bg-brand/15 text-high font-medium"
                               : "text-normal hover:bg-secondary/70",
@@ -368,7 +380,7 @@ export function SidebarProjectCards({
                       <button
                         type="button"
                         onClick={() => onOpenProjectPage?.(project.id)}
-                        className="px-2 py-0.5 text-left text-[11px] text-low hover:text-brand"
+                        className="px-2 py-0.5 text-left text-[11px] text-low hover:text-brand transition-colors"
                       >
                         +{openIssues.length - 6} issue khác...
                       </button>
@@ -380,7 +392,7 @@ export function SidebarProjectCards({
                           <button
                             type="button"
                             onClick={() => onOpenProjectPage?.(project.id)}
-                            className="flex items-center justify-between rounded-md px-2 py-1 text-[11px] text-low hover:bg-secondary/50 hover:text-normal"
+                            className="flex items-center justify-between rounded-md px-2 py-1 text-[11px] text-low hover:bg-secondary/50 hover:text-normal transition-colors"
                           >
                             <span className="inline-flex items-center gap-1.5">
                               <CheckCircleIcon
@@ -395,7 +407,7 @@ export function SidebarProjectCards({
                           <button
                             type="button"
                             onClick={() => onOpenProjectPage?.(project.id)}
-                            className="flex items-center justify-between rounded-md px-2 py-1 text-[11px] text-low hover:bg-secondary/50 hover:text-normal"
+                            className="flex items-center justify-between rounded-md px-2 py-1 text-[11px] text-low hover:bg-secondary/50 hover:text-normal transition-colors"
                           >
                             <span className="inline-flex items-center gap-1.5">
                               <XCircleIcon
@@ -410,6 +422,8 @@ export function SidebarProjectCards({
                     )}
                   </>
                 )}
+                  </div>
+                </div>
               </div>
             )}
           </div>
@@ -422,35 +436,48 @@ export function SidebarProjectCards({
           <button
             type="button"
             onClick={() => setStandaloneOpen((prev) => !prev)}
-            className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-medium text-low hover:bg-secondary/60 hover:text-normal"
+            aria-expanded={standaloneOpen}
+            className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-medium text-low hover:bg-secondary/60 hover:text-normal transition-[transform,background-color,color] duration-150 active:scale-[0.985] motion-reduce:transition-none"
           >
-            {standaloneOpen ? (
-              <CaretDownIcon className="size-3 shrink-0" weight="bold" />
-            ) : (
-              <CaretRightIcon className="size-3 shrink-0" weight="bold" />
-            )}
+            <CaretRightIcon
+              className={cn(
+                "size-3 shrink-0 transition-transform duration-200 ease-out motion-reduce:transition-none",
+                standaloneOpen && "rotate-90",
+              )}
+              weight="bold"
+            />
             <span>Workspace khác ({standaloneWorkspaces.length})</span>
           </button>
-          {standaloneOpen && (
-            <div className="mt-1 flex flex-col gap-0.5 pl-2">
-              {standaloneWorkspaces.map((ws) => (
-                <button
-                  key={ws.id}
-                  type="button"
-                  onClick={() => onSelectWorkspace(ws.id)}
-                  className={cn(
-                    "flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors",
-                    ws.id === activeWorkspaceId
-                      ? "bg-brand/15 text-high font-medium"
-                      : "text-low hover:bg-secondary/60 hover:text-normal",
-                  )}
-                >
-                  <FolderSimpleIcon className="size-3.5 shrink-0" />
-                  <span className="truncate">{ws.name}</span>
-                </button>
-              ))}
+          <div
+            aria-hidden={!standaloneOpen}
+            className={cn(
+              "grid transition-[grid-template-rows,opacity,margin] duration-200 ease-out motion-reduce:transition-none",
+              standaloneOpen
+                ? "mt-1 grid-rows-[1fr] opacity-100"
+                : "mt-0 grid-rows-[0fr] opacity-0 pointer-events-none",
+            )}
+          >
+            <div className="min-h-0 overflow-hidden">
+              <div className="flex flex-col gap-0.5 pl-2">
+                {standaloneWorkspaces.map((ws) => (
+                  <button
+                    key={ws.id}
+                    type="button"
+                    onClick={() => onSelectWorkspace(ws.id)}
+                    className={cn(
+                      "flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs transition-[transform,background-color,color] duration-150 ease-out active:scale-[0.985] motion-reduce:transition-none",
+                      ws.id === activeWorkspaceId
+                        ? "bg-brand/15 text-high font-medium"
+                        : "text-low hover:bg-secondary/60 hover:text-normal",
+                    )}
+                  >
+                    <FolderSimpleIcon className="size-3.5 shrink-0" />
+                    <span className="truncate">{ws.name}</span>
+                  </button>
+                ))}
+              </div>
             </div>
-          )}
+          </div>
         </div>
       )}
     </div>

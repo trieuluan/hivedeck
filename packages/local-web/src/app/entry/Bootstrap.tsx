@@ -6,12 +6,12 @@ import App from '@web/app/entry/App';
 import '@/i18n';
 import '@/shared/types/modals';
 import { queryClient } from '@/shared/lib/queryClient';
-import { isTauriApp } from '@/shared/lib/platform';
+import { isDesktopApp } from '@/shared/lib/platform';
 import { initZoom, zoomIn, zoomOut, zoomReset } from '@/shared/lib/zoom';
 
-// In the Tauri desktop app, implement custom zoom (Cmd/Ctrl + =/–/0) via root
+// In the Electron desktop app, implement custom zoom (Cmd/Ctrl + =/–/0) via root
 // font-size scaling and block trackpad/touchpad pinch-to-zoom.
-if (isTauriApp()) {
+if (isDesktopApp()) {
   initZoom();
 
   document.addEventListener('keydown', (e) => {

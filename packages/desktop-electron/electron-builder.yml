@@ -1,0 +1,28 @@
+appId: dev.hivedeck.app
+productName: HiveDeck
+directories:
+  output: release
+files:
+  - dist/**/*
+  - assets/**/*
+  - package.json
+extraResources:
+  - from: ../../target/release/server
+    to: bin/server
+    filter:
+      - "**/*"
+mac:
+  icon: assets/icon.icns
+  category: public.app-category.developer-tools
+  target:
+    - dmg
+    - zip
+linux:
+  icon: assets/icon.png
+  target:
+    - AppImage
+    - deb
+win:
+  icon: assets/icon.ico
+  target:
+    - nsis

@@ -31,7 +31,7 @@ MCP_MODE         ?= global
 .PHONY: help install install-server install-all build build-mcp build-server \
         mcp-register mcp-unregister uninstall clean \
         release-check check-backend check-schema check-test check-frontend \
-        check-tauri
+        check-electron
 
 # cargo-nextest is what CI uses; fall back to plain `cargo test` if it's absent.
 NEXTEST := $(shell command -v cargo-nextest 2>/dev/null)
@@ -96,19 +96,19 @@ clean: ## cargo clean
 # running tests, so a broken `main` ships unless you catch it here first.
 # (v0.2.4 carried a clippy error + missing i18n keys that only CI caught.)
 #
-#   make release-check                # full gate (backend + frontend + tauri)
-#   make release-check SKIP_TAURI=1   # skip the heavy tauri leg
+#   make release-check                  # full gate (backend + frontend + electron)
+#   make release-check SKIP_ELECTRON=1  # skip the electron build leg
 #
 # Frontend gates assume `pnpm install` has already been run.
 # ---------------------------------------------------------------------------
 
-release-check: check-backend check-schema check-test check-frontend $(if $(SKIP_TAURI),,check-tauri) ## Run all CI gates locally before tagging a release
+release-check: check-backend check-schema check-test check-frontend $(if $(SKIP_ELECTRON),,check-electron) ## Run all CI gates locally before tagging a release
 	@echo
 	@echo "✅ release-check passed — safe to tag and push."
 
 check-backend: ## fmt + clippy (mirrors the backend-clippy CI job)
 	$(CARGO) fmt --all -- --check
-	$(CARGO) clippy --workspace --all-targets --exclude hivedeck-tauri -- -D warnings
+	$(CARGO) clippy --workspace --all-targets -- -D warnings
 
 check-schema: ## generated types + sqlx offline data (mirrors backend-schema-checks)
 	pnpm run generate-types:check
@@ -116,9 +116,9 @@ check-schema: ## generated types + sqlx offline data (mirrors backend-schema-che
 
 check-test: ## workspace tests (mirrors backend-test)
 ifeq ($(NEXTEST),)
-	$(CARGO) test --workspace --exclude hivedeck-tauri
+	$(CARGO) test --workspace
 else
-	$(CARGO) nextest run --workspace --exclude hivedeck-tauri
+	$(CARGO) nextest run --workspace
 endif
 
 check-frontend: ## lint / format / build / i18n (mirrors frontend-checks)
@@ -129,7 +129,6 @@ check-frontend: ## lint / format / build / i18n (mirrors frontend-checks)
 	node scripts/check-unused-i18n-keys.mjs
 	./scripts/check-legacy-frontend-paths.sh
 
-check-tauri: ## tauri fmt / clippy / check (mirrors tauri-checks)
-	$(CARGO) fmt --all --manifest-path crates/tauri-app/Cargo.toml -- --check
-	$(CARGO) clippy --all-targets --manifest-path crates/tauri-app/Cargo.toml -- -D warnings
-	$(CARGO) check -p hivedeck-tauri
+check-electron: ## electron desktop typecheck & bundle
+	pnpm --filter @vibe/desktop-electron run check
+	pnpm --filter @vibe/desktop-electron run build

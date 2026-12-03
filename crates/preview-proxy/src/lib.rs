@@ -88,6 +88,11 @@ const CLICK_TO_COMPONENT_SCRIPT: &str = include_str!("click_to_component_script.
 /// and listens for toggle commands from parent window.
 const ERUDA_INIT: &str = include_str!("eruda_init.js");
 
+/// Single-session MCP agent bridge script injected after <head> so
+/// console/network logs, snapshots, and direct DOM interactions execute in the
+/// live 60fps preview iframe.
+const MCP_AGENT_BRIDGE_SCRIPT: &str = include_str!("mcp_agent_bridge.js");
+
 /// Collect response headers to forward to the iframe response.
 /// Keeps duplicate headers (e.g. `Set-Cookie`) by preserving each entry.
 fn collect_response_headers(
@@ -522,11 +527,14 @@ async fn http_proxy_handler(
             Ok(body_bytes) => {
                 let mut html = String::from_utf8_lossy(&body_bytes).to_string();
 
-                // Inject bippy bundle after <head> (must load before React)
+                // Inject bippy bundle & MCP agent bridge after <head> (must load before React/fetch calls)
                 if let Some(pos) = html.to_lowercase().find("<head>") {
                     let head_end = pos + "<head>".len();
-                    let bippy_tag = format!("<script>{}</script>", BIPPY_BUNDLE);
-                    html.insert_str(head_end, &bippy_tag);
+                    let head_scripts = format!(
+                        "<script>{}</script><script>{}</script>",
+                        BIPPY_BUNDLE, MCP_AGENT_BRIDGE_SCRIPT
+                    );
+                    html.insert_str(head_end, &head_scripts);
                 }
 
                 // Inject Eruda CDN, init, devtools and click-to-component scripts before </body>
@@ -1252,5 +1260,11 @@ mod tests {
         let body = b"0:\"$Sreact.suspense\"\n1:I[\"456\",[]]\"]\n2:{\"name\":\"MyComponent\"}";
         let result = detect_rsc_redirect_in_body(body);
         assert_eq!(result, None);
+    }
+
+    #[test]
+    fn test_mcp_agent_bridge_script_bundled() {
+        assert!(MCP_AGENT_BRIDGE_SCRIPT.contains("hivedeck-mcp-bridge"));
+        assert!(MCP_AGENT_BRIDGE_SCRIPT.contains("export_state"));
     }
 }

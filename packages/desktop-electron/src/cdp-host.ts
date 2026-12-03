@@ -1,0 +1,1078 @@
+import { BrowserWindow, webContents, type WebContents } from 'electron';
+import WebSocket from 'ws';
+import type {
+  ElectronBrowserUiEvent,
+  RegisterWebviewPayload,
+  SetTakeOverPayload,
+  UnregisterWebviewPayload,
+} from './types';
+
+interface ConsoleLogEntry {
+  level: string;
+  text: string;
+  timestamp_ms: number;
+}
+
+interface NetworkErrorEntry {
+  url: string;
+  method: string | null;
+  status: number | null;
+  error_text: string | null;
+  timestamp_ms: number;
+}
+
+interface ElementBox {
+  ref_id: string;
+  tag: string;
+  role: string;
+  label: string;
+  placeholder: string | null;
+  value: string | null;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+interface SnapshotResult {
+  url: string;
+  title: string;
+  viewport_width: number;
+  viewport_height: number;
+  elements: ElementBox[];
+}
+
+interface BrowserStateSnapshot {
+  workspace_id: string;
+  project_key: string;
+  engine_status: {
+    status: 'ready';
+    executable: string;
+    source: string;
+  };
+  url: string;
+  title: string;
+  viewport_width: number;
+  viewport_height: number;
+  mobile: boolean;
+  can_go_back: boolean;
+  can_go_forward: boolean;
+  console_error_count: number;
+  network_error_count: number;
+  agent_active: boolean;
+  user_took_over: boolean;
+}
+
+interface TabSession {
+  workspaceId: string;
+  tabId: string;
+  projectKey: string;
+  webContentsId: number;
+  isHiddenFallback: boolean;
+  hiddenWindow?: BrowserWindow;
+  consoleLogs: ConsoleLogEntry[];
+  networkErrors: NetworkErrorEntry[];
+  pendingRequestMeta: Map<string, { url: string; method?: string }>;
+  refCoords: Map<string, { x: number; y: number }>;
+  mobile: boolean;
+  viewportWidth: number;
+  viewportHeight: number;
+  agentActive: boolean;
+  userTookOver: boolean;
+  awaitingSignIn: boolean;
+  debuggerAttached: boolean;
+  agentHoldTimer?: NodeJS.Timeout;
+}
+
+type RpcEnvelope = {
+  req_id: number;
+  workspace_id: string;
+  project_key: string;
+  request: {
+    action: string;
+    url?: string;
+    mobile?: boolean | null;
+    width?: number | null;
+    height?: number | null;
+    reset?: boolean;
+    target?: string;
+    text?: string;
+    submit?: boolean;
+    key?: string;
+    delta_x?: number;
+    delta_y?: number;
+    clear?: boolean;
+    expression?: string;
+    filename?: string | null;
+    full_page?: boolean;
+  };
+};
+
+const MAX_LOGS = 200;
+
+function sanitizeKey(raw: string): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '_');
+  return cleaned || 'default';
+}
+
+function isAuthWallUrl(rawUrl: string): boolean {
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.toLowerCase();
+    const path = u.pathname.toLowerCase();
+    return (
+      host === 'accounts.google.com' ||
+      host === 'login.microsoftonline.com' ||
+      host === 'appleid.apple.com' ||
+      host.endsWith('.okta.com') ||
+      host.endsWith('.auth0.com') ||
+      path.includes('/oauth/') ||
+      path.includes('/signin') ||
+      path.includes('/login')
+    );
+  } catch {
+    return false;
+  }
+}
+
+export class CdpDebuggerHost {
+  private tabs = new Map<string, TabSession>();
+  private preferredTabByWorkspace = new Map<string, string>();
+  private waitersByWorkspace = new Map<string, Array<(session: TabSession) => void>>();
+  private ws: WebSocket | null = null;
+  private reconnectTimer: NodeJS.Timeout | null = null;
+  private stopped = false;
+  private backendPort = 3002;
+  private secret: string;
+  private getMainWindow: () => BrowserWindow | null;
+
+  constructor(
+    getMainWindow: () => BrowserWindow | null,
+    secret: string
+  ) {
+    this.getMainWindow = getMainWindow;
+    this.secret = secret;
+  }
+
+  start(backendPort: number): void {
+    this.backendPort = backendPort;
+    this.stopped = false;
+    this.connectWs();
+  }
+
+  stop(): void {
+    this.stopped = true;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.ws) {
+      try {
+        this.ws.close();
+      } catch {
+        // ignore
+      }
+      this.ws = null;
+    }
+    for (const session of this.tabs.values()) {
+      if (session.hiddenWindow && !session.hiddenWindow.isDestroyed()) {
+        session.hiddenWindow.close();
+      }
+    }
+    this.tabs.clear();
+  }
+
+  private tabKey(workspaceId: string, tabId: string): string {
+    return `${workspaceId}:${tabId}`;
+  }
+
+  private emitUiEvent(event: ElectronBrowserUiEvent): void {
+    const win = this.getMainWindow();
+    if (!win || win.isDestroyed()) return;
+    win.webContents.send('browser:ui-event', event);
+  }
+
+  private scheduleReconnect(): void {
+    if (this.stopped || this.reconnectTimer) return;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      this.connectWs();
+    }, 1000);
+  }
+
+  private connectWs(): void {
+    if (this.stopped) return;
+    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+      return;
+    }
+    const url = `ws://127.0.0.1:${this.backendPort}/api/electron-browser/ws`;
+    const headers: Record<string, string> = {};
+    if (this.secret) {
+      headers['x-hivedeck-electron-secret'] = this.secret;
+    }
+
+    const socket = new WebSocket(url, { headers });
+    this.ws = socket;
+
+    socket.on('open', () => {
+      // Ready to receive RPC calls from Rust backend
+    });
+
+    socket.on('message', (raw) => {
+      void this.handleBackendMessage(socket, raw.toString());
+    });
+
+    socket.on('close', () => {
+      if (this.ws === socket) {
+        this.ws = null;
+      }
+      this.scheduleReconnect();
+    });
+
+    socket.on('error', () => {
+      // close handler will schedule reconnect
+    });
+  }
+
+  async registerWebview(payload: RegisterWebviewPayload): Promise<void> {
+    const wc = webContents.fromId(payload.webContentsId);
+    if (!wc || wc.isDestroyed()) return;
+
+    const key = this.tabKey(payload.workspaceId, payload.tabId);
+    const existing = this.tabs.get(key);
+    if (existing && existing.webContentsId === payload.webContentsId) {
+      this.preferredTabByWorkspace.set(payload.workspaceId, key);
+      return;
+    }
+
+    // Close any hidden fallback session for this workspace once a visible webview mounts
+    const hiddenKey = this.tabKey(payload.workspaceId, '__hidden__');
+    const hidden = this.tabs.get(hiddenKey);
+    if (hidden) {
+      this.tabs.delete(hiddenKey);
+      if (hidden.hiddenWindow && !hidden.hiddenWindow.isDestroyed()) {
+        hidden.hiddenWindow.close();
+      }
+    }
+
+    const session: TabSession = {
+      workspaceId: payload.workspaceId,
+      tabId: payload.tabId,
+      projectKey: payload.projectKey,
+      webContentsId: payload.webContentsId,
+      isHiddenFallback: false,
+      consoleLogs: existing?.consoleLogs ?? [],
+      networkErrors: existing?.networkErrors ?? [],
+      pendingRequestMeta: new Map(),
+      refCoords: new Map(),
+      mobile: existing?.mobile ?? false,
+      viewportWidth: existing?.viewportWidth ?? 1280,
+      viewportHeight: existing?.viewportHeight ?? 800,
+      agentActive: existing?.agentActive ?? false,
+      userTookOver: existing?.userTookOver ?? false,
+      awaitingSignIn: false,
+      debuggerAttached: false,
+    };
+
+    this.tabs.set(key, session);
+    this.preferredTabByWorkspace.set(payload.workspaceId, key);
+
+    await this.attachDebugger(session, wc);
+
+    wc.once('destroyed', () => {
+      const cur = this.tabs.get(key);
+      if (cur && cur.webContentsId === payload.webContentsId) {
+        this.tabs.delete(key);
+      }
+    });
+
+    const waiters = this.waitersByWorkspace.get(payload.workspaceId);
+    if (waiters && waiters.length > 0) {
+      this.waitersByWorkspace.delete(payload.workspaceId);
+      for (const resolve of waiters) {
+        resolve(session);
+      }
+    }
+  }
+
+  unregisterWebview(payload: UnregisterWebviewPayload): void {
+    const key = this.tabKey(payload.workspaceId, payload.tabId);
+    const cur = this.tabs.get(key);
+    if (!cur) return;
+    if (
+      payload.webContentsId != null &&
+      cur.webContentsId !== payload.webContentsId
+    ) {
+      return;
+    }
+    this.tabs.delete(key);
+    if (this.preferredTabByWorkspace.get(payload.workspaceId) === key) {
+      this.preferredTabByWorkspace.delete(payload.workspaceId);
+      for (const [k, s] of this.tabs.entries()) {
+        if (s.workspaceId === payload.workspaceId) {
+          this.preferredTabByWorkspace.set(payload.workspaceId, k);
+          break;
+        }
+      }
+    }
+  }
+
+  openDevTools(webContentsId: number): void {
+    const wc = webContents.fromId(webContentsId);
+    if (!wc || wc.isDestroyed()) return;
+    wc.openDevTools({ mode: 'detach' });
+  }
+
+  async captureScreenshotPngBase64(
+    webContentsId: number,
+    fullPage = false
+  ): Promise<string | null> {
+    const wc = webContents.fromId(webContentsId);
+    if (!wc || wc.isDestroyed()) return null;
+
+    try {
+      if (!wc.debugger.isAttached()) {
+        wc.debugger.attach('1.3');
+      }
+      const res = (await wc.debugger.sendCommand('Page.captureScreenshot', {
+        format: 'png',
+        captureBeyondViewport: Boolean(fullPage),
+      })) as { data?: string };
+      return res.data ?? null;
+    } catch {
+      const image = await wc.capturePage();
+      return image.toPNG().toString('base64');
+    }
+  }
+
+  setUserTakeOver(payload: SetTakeOverPayload): void {
+    for (const session of this.tabs.values()) {
+      if (session.workspaceId !== payload.workspaceId) continue;
+      if (payload.tabId && session.tabId !== payload.tabId) continue;
+      session.userTookOver = payload.active;
+      if (!payload.active) {
+        session.awaitingSignIn = false;
+      } else {
+        session.agentActive = false;
+      }
+      this.emitAgentState(session);
+    }
+  }
+
+  private emitAgentState(session: TabSession): void {
+    if (session.isHiddenFallback) return;
+    this.emitUiEvent({
+      type: 'agent_state',
+      workspaceId: session.workspaceId,
+      tabId: session.tabId,
+      agentActive: session.agentActive,
+      userTookOver: session.userTookOver,
+      awaitingSignIn: session.awaitingSignIn,
+      consoleErrorCount: session.consoleLogs.filter((l) => l.level === 'error').length,
+      networkErrorCount: session.networkErrors.length,
+    });
+  }
+
+  private markAgentBusy(session: TabSession, busy: boolean): void {
+    session.agentActive = busy;
+    if (session.agentHoldTimer) {
+      clearTimeout(session.agentHoldTimer);
+      session.agentHoldTimer = undefined;
+    }
+    this.emitAgentState(session);
+    if (busy) {
+      session.agentHoldTimer = setTimeout(() => {
+        session.agentActive = false;
+        this.emitAgentState(session);
+      }, 4500);
+    }
+  }
+
+  private async attachDebugger(session: TabSession, wc: WebContents): Promise<void> {
+    if (session.debuggerAttached && wc.debugger.isAttached()) return;
+    try {
+      if (!wc.debugger.isAttached()) {
+        wc.debugger.attach('1.3');
+      }
+      session.debuggerAttached = true;
+
+      wc.debugger.on('message', (_event, method, params) => {
+        if (method === 'Runtime.consoleAPICalled') {
+          const args = Array.isArray(params?.args) ? params.args : [];
+          const text = args
+            .map((a: { value?: unknown; description?: string }) =>
+              a.value !== undefined ? String(a.value) : (a.description ?? '')
+            )
+            .filter(Boolean)
+            .join(' ');
+          const level = String(params?.type ?? 'log').toLowerCase();
+          if (text) {
+            this.pushConsoleLog(session, {
+              level,
+              text,
+              timestamp_ms: Date.now(),
+            });
+          }
+        } else if (method === 'Log.entryAdded') {
+          const entry = params?.entry;
+          if (entry?.text) {
+            this.pushConsoleLog(session, {
+              level: String(entry.level ?? 'info').toLowerCase(),
+              text: String(entry.text),
+              timestamp_ms: Date.now(),
+            });
+          }
+        } else if (method === 'Network.requestWillBeSent') {
+          const reqId = String(params?.requestId ?? '');
+          if (reqId && params?.request?.url) {
+            session.pendingRequestMeta.set(reqId, {
+              url: String(params.request.url),
+              method: params.request.method ? String(params.request.method) : undefined,
+            });
+            if (session.pendingRequestMeta.size > 400) {
+              const firstKey = session.pendingRequestMeta.keys().next().value;
+              if (firstKey) session.pendingRequestMeta.delete(firstKey);
+            }
+          }
+        } else if (method === 'Network.responseReceived') {
+          const status = Number(params?.response?.status ?? 0);
+          if (status >= 400) {
+            const reqId = String(params?.requestId ?? '');
+            const meta = session.pendingRequestMeta.get(reqId);
+            this.pushNetworkError(session, {
+              url: String(params?.response?.url ?? meta?.url ?? ''),
+              method: meta?.method ?? null,
+              status,
+              error_text: params?.response?.statusText
+                ? String(params.response.statusText)
+                : null,
+              timestamp_ms: Date.now(),
+            });
+          }
+        } else if (method === 'Network.loadingFailed') {
+          const reqId = String(params?.requestId ?? '');
+          const meta = session.pendingRequestMeta.get(reqId);
+          this.pushNetworkError(session, {
+            url: meta?.url ?? '',
+            method: meta?.method ?? null,
+            status: null,
+            error_text: params?.errorText ? String(params.errorText) : 'Failed',
+            timestamp_ms: Date.now(),
+          });
+        }
+      });
+
+      const withTimeout = <T,>(p: Promise<T>, ms = 2500): Promise<T | undefined> =>
+        Promise.race([
+          p,
+          new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), ms)),
+        ]);
+
+      await withTimeout(
+        Promise.allSettled([
+          wc.debugger.sendCommand('Page.enable'),
+          wc.debugger.sendCommand('Runtime.enable'),
+          wc.debugger.sendCommand('Log.enable'),
+          wc.debugger.sendCommand('Network.enable'),
+          wc.debugger.sendCommand('DOM.enable'),
+          wc.debugger.sendCommand('Accessibility.enable'),
+        ])
+      );
+    } catch {
+      session.debuggerAttached = wc.debugger.isAttached();
+    }
+  }
+
+  private pushConsoleLog(session: TabSession, entry: ConsoleLogEntry): void {
+    session.consoleLogs.push(entry);
+    if (session.consoleLogs.length > MAX_LOGS) {
+      session.consoleLogs.shift();
+    }
+    if (entry.level === 'error') {
+      this.emitAgentState(session);
+    }
+  }
+
+  private pushNetworkError(session: TabSession, entry: NetworkErrorEntry): void {
+    session.networkErrors.push(entry);
+    if (session.networkErrors.length > MAX_LOGS) {
+      session.networkErrors.shift();
+    }
+    this.emitAgentState(session);
+  }
+
+  private findSessionForWorkspace(workspaceId: string): TabSession | null {
+    const preferredKey = this.preferredTabByWorkspace.get(workspaceId);
+    if (preferredKey) {
+      const s = this.tabs.get(preferredKey);
+      if (s && webContents.fromId(s.webContentsId) && !webContents.fromId(s.webContentsId)!.isDestroyed()) {
+        return s;
+      }
+    }
+    for (const s of this.tabs.values()) {
+      if (s.workspaceId === workspaceId) {
+        const wc = webContents.fromId(s.webContentsId);
+        if (wc && !wc.isDestroyed()) return s;
+      }
+    }
+    return null;
+  }
+
+  private async ensureHiddenFallbackSession(
+    workspaceId: string,
+    projectKey: string
+  ): Promise<TabSession> {
+    const existing = this.findSessionForWorkspace(workspaceId);
+    if (existing) return existing;
+
+    const win = new BrowserWindow({
+      show: false,
+      width: 1280,
+      height: 800,
+      webPreferences: {
+        partition: `persist:project-${sanitizeKey(projectKey)}`,
+        contextIsolation: true,
+        sandbox: true,
+      },
+    });
+    const key = this.tabKey(workspaceId, '__hidden__');
+    const session: TabSession = {
+      workspaceId,
+      tabId: '__hidden__',
+      projectKey,
+      webContentsId: win.webContents.id,
+      isHiddenFallback: true,
+      hiddenWindow: win,
+      consoleLogs: [],
+      networkErrors: [],
+      pendingRequestMeta: new Map(),
+      refCoords: new Map(),
+      mobile: false,
+      viewportWidth: 1280,
+      viewportHeight: 800,
+      agentActive: false,
+      userTookOver: false,
+      awaitingSignIn: false,
+      debuggerAttached: false,
+    };
+    this.tabs.set(key, session);
+    this.preferredTabByWorkspace.set(workspaceId, key);
+    await win.loadURL('about:blank').catch(() => undefined);
+    await this.attachDebugger(session, win.webContents);
+    return session;
+  }
+
+  private waitForRegisteredTab(workspaceId: string, timeoutMs = 1500): Promise<TabSession | null> {
+    const immediate = this.findSessionForWorkspace(workspaceId);
+    if (immediate && !immediate.isHiddenFallback) return Promise.resolve(immediate);
+
+    return new Promise((resolve) => {
+      const list = this.waitersByWorkspace.get(workspaceId) ?? [];
+      const timer = setTimeout(() => {
+        resolve(this.findSessionForWorkspace(workspaceId));
+      }, timeoutMs);
+      list.push((session) => {
+        clearTimeout(timer);
+        resolve(session);
+      });
+      this.waitersByWorkspace.set(workspaceId, list);
+    });
+  }
+
+  private async getStateSnapshot(session: TabSession, wc: WebContents): Promise<BrowserStateSnapshot> {
+    let vpW = session.viewportWidth;
+    let vpH = session.viewportHeight;
+    try {
+      const evalRes = (await wc.debugger.sendCommand('Runtime.evaluate', {
+        expression: '({ w: window.innerWidth, h: window.innerHeight })',
+        returnByValue: true,
+      })) as { result?: { value?: { w?: number; h?: number } } };
+      if (evalRes.result?.value?.w) vpW = Math.round(evalRes.result.value.w);
+      if (evalRes.result?.value?.h) vpH = Math.round(evalRes.result.value.h);
+    } catch {
+      // keep cached
+    }
+    session.viewportWidth = vpW;
+    session.viewportHeight = vpH;
+
+    const currentUrl = wc.getURL() || 'about:blank';
+    if (isAuthWallUrl(currentUrl) && session.agentActive) {
+      session.awaitingSignIn = true;
+      this.emitAgentState(session);
+    }
+
+    return {
+      workspace_id: session.workspaceId,
+      project_key: session.projectKey,
+      engine_status: {
+        status: 'ready',
+        executable: 'electron-webview',
+        source: 'electron-in-process',
+      },
+      url: currentUrl,
+      title: wc.getTitle() || currentUrl,
+      viewport_width: vpW,
+      viewport_height: vpH,
+      mobile: session.mobile,
+      can_go_back: wc.canGoBack(),
+      can_go_forward: wc.canGoForward(),
+      console_error_count: session.consoleLogs.filter((l) => l.level === 'error').length,
+      network_error_count: session.networkErrors.length,
+      agent_active: session.agentActive,
+      user_took_over: session.userTookOver,
+    };
+  }
+
+  private ensureNotTakenOver(session: TabSession): void {
+    if (session.userTookOver) {
+      throw new Error(
+        'User took over browser control; wait for user to hand control back before acting.'
+      );
+    }
+  }
+
+  private async applyViewportEmulation(
+    session: TabSession,
+    wc: WebContents,
+    opts: {
+      width?: number | null;
+      height?: number | null;
+      mobile?: boolean | null;
+      reset?: boolean;
+    }
+  ): Promise<void> {
+    if (opts.reset) {
+      await wc.debugger
+        .sendCommand('Emulation.clearDeviceMetricsOverride')
+        .catch(() => undefined);
+      session.mobile = false;
+      return;
+    }
+
+    if (
+      typeof opts.width === 'number' &&
+      typeof opts.height === 'number' &&
+      opts.width >= 200 &&
+      opts.height >= 200
+    ) {
+      const w = Math.round(opts.width);
+      const h = Math.round(opts.height);
+      const isMobile = typeof opts.mobile === 'boolean' ? opts.mobile : w <= 480;
+      await wc.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
+        width: w,
+        height: h,
+        deviceScaleFactor: 2,
+        mobile: isMobile,
+      });
+      session.viewportWidth = w;
+      session.viewportHeight = h;
+      session.mobile = isMobile;
+      return;
+    }
+
+    if (typeof opts.mobile === 'boolean') {
+      session.mobile = opts.mobile;
+      if (opts.mobile) {
+        await wc.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
+          width: 390,
+          height: 844,
+          deviceScaleFactor: 2,
+          mobile: true,
+        });
+        session.viewportWidth = 390;
+        session.viewportHeight = 844;
+      } else {
+        await wc.debugger
+          .sendCommand('Emulation.clearDeviceMetricsOverride')
+          .catch(() => undefined);
+      }
+    }
+  }
+
+  private async resolveTargetPoint(
+    session: TabSession,
+    wc: WebContents,
+    target: string
+  ): Promise<{ x: number; y: number }> {
+    const cached = session.refCoords.get(target);
+    if (cached) return cached;
+
+    const escaped = JSON.stringify(target);
+    const evalRes = (await wc.debugger.sendCommand('Runtime.evaluate', {
+      expression: `(() => {
+        const el = document.querySelector(${escaped});
+        if (!el) return null;
+        el.scrollIntoView({ block: 'center', inline: 'center' });
+        const r = el.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      })()`,
+      returnByValue: true,
+    })) as { result?: { value?: { x: number; y: number } | null } };
+
+    const pt = evalRes.result?.value;
+    if (!pt) {
+      throw new Error(`Target element not found: ${target}`);
+    }
+    return { x: Math.round(pt.x), y: Math.round(pt.y) };
+  }
+
+  private async handleBackendMessage(socket: WebSocket, raw: string): Promise<void> {
+    let msg: RpcEnvelope;
+    try {
+      msg = JSON.parse(raw) as RpcEnvelope;
+    } catch {
+      return;
+    }
+
+    const reply = (ok: boolean, response?: unknown, error?: string) => {
+      if (socket.readyState !== WebSocket.OPEN) return;
+      socket.send(
+        JSON.stringify({
+          req_id: msg.req_id,
+          ok,
+          response,
+          error,
+        })
+      );
+    };
+
+    try {
+      const result = await this.executeRpc(msg);
+      reply(true, result);
+    } catch (err) {
+      reply(false, undefined, err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  private async executeRpc(msg: RpcEnvelope): Promise<unknown> {
+    const { workspace_id: workspaceId, project_key: projectKey, request } = msg;
+
+    if (request.action === 'state') {
+      const existing = this.findSessionForWorkspace(workspaceId);
+      if (!existing) {
+        return {
+          workspace_id: workspaceId,
+          project_key: projectKey,
+          engine_status: {
+            status: 'ready',
+            executable: 'electron-webview',
+            source: 'electron-in-process',
+          },
+          url: 'about:blank',
+          title: 'Browser',
+          viewport_width: 1280,
+          viewport_height: 800,
+          mobile: false,
+          can_go_back: false,
+          can_go_forward: false,
+          console_error_count: 0,
+          network_error_count: 0,
+          agent_active: false,
+          user_took_over: false,
+        };
+      }
+      const wc = webContents.fromId(existing.webContentsId);
+      if (!wc || wc.isDestroyed()) throw new Error('WebContents destroyed');
+      return this.getStateSnapshot(existing, wc);
+    }
+
+    if (request.action === 'open') {
+      const targetUrl = request.url || 'about:blank';
+      this.emitUiEvent({
+        type: 'open_tab',
+        workspaceId,
+        url: targetUrl,
+        agentControlled: true,
+        activate: false,
+      });
+
+      let session = await this.waitForRegisteredTab(workspaceId, 700);
+      if (!session) {
+        session = await this.ensureHiddenFallbackSession(workspaceId, projectKey);
+      }
+      const wc = webContents.fromId(session.webContentsId);
+      if (!wc || wc.isDestroyed()) throw new Error('WebContents destroyed');
+      await this.attachDebugger(session, wc);
+      this.ensureNotTakenOver(session);
+      this.markAgentBusy(session, true);
+
+      await this.applyViewportEmulation(session, wc, request);
+
+      const currentUrl = wc.getURL();
+      if (currentUrl !== targetUrl) {
+        await wc.loadURL(targetUrl).catch(() => undefined);
+      }
+
+      if (isAuthWallUrl(wc.getURL() || targetUrl)) {
+        session.awaitingSignIn = true;
+        this.emitAgentState(session);
+      }
+      return this.getStateSnapshot(session, wc);
+    }
+
+    const session =
+      this.findSessionForWorkspace(workspaceId) ??
+      (await this.ensureHiddenFallbackSession(workspaceId, projectKey));
+    const wc = webContents.fromId(session.webContentsId);
+    if (!wc || wc.isDestroyed()) {
+      throw new Error('Active Electron webview session not found');
+    }
+    await this.attachDebugger(session, wc);
+
+    switch (request.action) {
+      case 'resize': {
+        this.ensureNotTakenOver(session);
+        this.markAgentBusy(session, true);
+        await this.applyViewportEmulation(session, wc, request);
+        return this.getStateSnapshot(session, wc);
+      }
+      case 'snapshot': {
+        this.markAgentBusy(session, true);
+        // Extract interactive viewport elements directly via DOM + AX roles
+        const evalRes = (await wc.debugger.sendCommand('Runtime.evaluate', {
+          expression: `(() => {
+            const vw = window.innerWidth || 1280;
+            const vh = window.innerHeight || 800;
+            const selector = 'a, button, input, select, textarea, [role="button"], [role="link"], [role="textbox"], [role="checkbox"], [role="radio"], [role="switch"], [role="tab"], [role="menuitem"], [tabindex]';
+            const nodes = Array.from(document.querySelectorAll(selector));
+            const out = [];
+            let idx = 1;
+            for (const el of nodes) {
+              const style = window.getComputedStyle(el);
+              if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) continue;
+              const r = el.getBoundingClientRect();
+              if (r.width < 2 || r.height < 2) continue;
+              if (r.bottom < 0 || r.top > vh || r.right < 0 || r.left > vw) continue;
+              const refId = '@e' + idx++;
+              const tag = el.tagName.toLowerCase();
+              const role = el.getAttribute('role') || (tag === 'a' ? 'link' : tag === 'input' ? (el.type || 'textbox') : tag);
+              const aria = el.getAttribute('aria-label') || el.getAttribute('title') || '';
+              const label = (aria || el.innerText || el.value || el.getAttribute('placeholder') || '').replace(/\\s+/g, ' ').trim().slice(0, 100);
+              const placeholder = el.getAttribute('placeholder') || null;
+              const val = 'value' in el && el.type !== 'password' && el.value ? String(el.value).slice(0, 80) : null;
+              out.push({
+                ref_id: refId,
+                tag,
+                role,
+                label: label || tag,
+                placeholder,
+                value: val,
+                x: Math.round(r.left + r.width / 2),
+                y: Math.round(r.top + r.height / 2),
+                width: Math.round(r.width),
+                height: Math.round(r.height),
+              });
+              if (out.length >= 160) break;
+            }
+            return {
+              url: location.href,
+              title: document.title || location.href,
+              viewport_width: vw,
+              viewport_height: vh,
+              elements: out,
+            };
+          })()`,
+          returnByValue: true,
+        })) as { result?: { value?: SnapshotResult } };
+
+        const snap = evalRes.result?.value ?? {
+          url: wc.getURL(),
+          title: wc.getTitle(),
+          viewport_width: session.viewportWidth,
+          viewport_height: session.viewportHeight,
+          elements: [],
+        };
+        session.refCoords.clear();
+        for (const el of snap.elements) {
+          session.refCoords.set(el.ref_id, { x: el.x, y: el.y });
+        }
+        return snap;
+      }
+
+      case 'click': {
+        this.ensureNotTakenOver(session);
+        this.markAgentBusy(session, true);
+        const pt = await this.resolveTargetPoint(session, wc, request.target ?? '');
+        this.emitUiEvent({
+          type: 'agent_cursor',
+          workspaceId,
+          tabId: session.tabId,
+          x: pt.x,
+          y: pt.y,
+          label: `Click ${request.target}`,
+        });
+        await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
+          type: 'mouseMoved',
+          x: pt.x,
+          y: pt.y,
+        });
+        await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
+          type: 'mousePressed',
+          x: pt.x,
+          y: pt.y,
+          button: 'left',
+          clickCount: 1,
+        });
+        await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
+          type: 'mouseReleased',
+          x: pt.x,
+          y: pt.y,
+          button: 'left',
+          clickCount: 1,
+        });
+        return { x: pt.x, y: pt.y };
+      }
+
+      case 'hover': {
+        this.ensureNotTakenOver(session);
+        this.markAgentBusy(session, true);
+        const pt = await this.resolveTargetPoint(session, wc, request.target ?? '');
+        this.emitUiEvent({
+          type: 'agent_cursor',
+          workspaceId,
+          tabId: session.tabId,
+          x: pt.x,
+          y: pt.y,
+          label: `Hover ${request.target}`,
+        });
+        await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
+          type: 'mouseMoved',
+          x: pt.x,
+          y: pt.y,
+        });
+        return { x: pt.x, y: pt.y };
+      }
+
+      case 'type': {
+        this.ensureNotTakenOver(session);
+        this.markAgentBusy(session, true);
+        const pt = await this.resolveTargetPoint(session, wc, request.target ?? '');
+        this.emitUiEvent({
+          type: 'agent_cursor',
+          workspaceId,
+          tabId: session.tabId,
+          x: pt.x,
+          y: pt.y,
+          label: `Type into ${request.target}`,
+        });
+        await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
+          type: 'mousePressed',
+          x: pt.x,
+          y: pt.y,
+          button: 'left',
+          clickCount: 1,
+        });
+        await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
+          type: 'mouseReleased',
+          x: pt.x,
+          y: pt.y,
+          button: 'left',
+          clickCount: 1,
+        });
+        await wc.debugger.sendCommand('Input.insertText', {
+          text: request.text ?? '',
+        });
+        if (request.submit) {
+          await wc.debugger.sendCommand('Input.dispatchKeyEvent', {
+            type: 'keyDown',
+            key: 'Enter',
+            code: 'Enter',
+            windowsVirtualKeyCode: 13,
+          });
+          await wc.debugger.sendCommand('Input.dispatchKeyEvent', {
+            type: 'keyUp',
+            key: 'Enter',
+            code: 'Enter',
+            windowsVirtualKeyCode: 13,
+          });
+        }
+        return { ok: true };
+      }
+
+      case 'press_key': {
+        this.ensureNotTakenOver(session);
+        this.markAgentBusy(session, true);
+        const key = request.key ?? 'Enter';
+        await wc.debugger.sendCommand('Input.dispatchKeyEvent', {
+          type: 'keyDown',
+          key,
+        });
+        await wc.debugger.sendCommand('Input.dispatchKeyEvent', {
+          type: 'keyUp',
+          key,
+        });
+        return { ok: true };
+      }
+
+      case 'scroll': {
+        this.ensureNotTakenOver(session);
+        this.markAgentBusy(session, true);
+        const pt = request.target
+          ? await this.resolveTargetPoint(session, wc, request.target)
+          : {
+              x: Math.round(session.viewportWidth / 2),
+              y: Math.round(session.viewportHeight / 2),
+            };
+        await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
+          type: 'mouseWheel',
+          x: pt.x,
+          y: pt.y,
+          deltaX: request.delta_x ?? 0,
+          deltaY: request.delta_y ?? 0,
+        });
+        return { ok: true };
+      }
+
+      case 'console': {
+        const entries = [...session.consoleLogs];
+        if (request.clear) {
+          session.consoleLogs = [];
+          this.emitAgentState(session);
+        }
+        return { entries };
+      }
+
+      case 'network': {
+        const errors = [...session.networkErrors];
+        if (request.clear) {
+          session.networkErrors = [];
+          this.emitAgentState(session);
+        }
+        return { errors };
+      }
+
+      case 'eval': {
+        this.ensureNotTakenOver(session);
+        this.markAgentBusy(session, true);
+        const res = (await wc.debugger.sendCommand('Runtime.evaluate', {
+          expression: request.expression ?? 'undefined',
+          returnByValue: true,
+          awaitPromise: true,
+        })) as {
+          result?: { value?: unknown; description?: string };
+          exceptionDetails?: { text?: string };
+        };
+        if (res.exceptionDetails) {
+          throw new Error(res.exceptionDetails.text ?? 'Eval exception');
+        }
+        return {
+          value: res.result?.value ?? res.result?.description ?? null,
+        };
+      }
+
+      case 'screenshot': {
+        const png_base64 = await this.captureScreenshotPngBase64(
+          session.webContentsId,
+          Boolean(request.full_page)
+        );
+        if (!png_base64) {
+          throw new Error('Failed to capture screenshot from webview');
+        }
+        return { png_base64 };
+      }
+
+      default:
+        throw new Error(`Unsupported RPC action: ${request.action}`);
+    }
+  }
+}

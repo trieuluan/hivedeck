@@ -7,7 +7,7 @@ import {
   type ScratchPayload,
 } from 'shared/types';
 
-export type ScreenSize = 'desktop' | 'mobile' | 'responsive';
+export type ScreenSize = 'desktop' | 'fluid' | 'mobile' | 'responsive';
 
 export interface ResponsiveDimensions {
   width: number;
@@ -61,8 +61,14 @@ export function usePreviewSettings(
   const overrideUrl = scratchData?.url ?? null;
   const hasOverride = overrideUrl !== null && overrideUrl.trim() !== '';
 
+  const rawSize = scratchData?.screen_size;
   const screenSize: ScreenSize =
-    (scratchData?.screen_size as ScreenSize) ?? 'desktop';
+    rawSize === 'desktop' ||
+    rawSize === 'fluid' ||
+    rawSize === 'mobile' ||
+    rawSize === 'responsive'
+      ? rawSize
+      : 'desktop';
   const responsiveDimensions: ResponsiveDimensions = useMemo(
     () => ({
       width:

@@ -27,19 +27,22 @@ import {
   type WorkspacesMainContainerHandle,
 } from './WorkspacesMainContainer';
 import { RightSidebar } from './RightSidebar';
+import { AuxiliaryPaneContainer } from './AuxiliaryPaneContainer';
+import { WorkspaceArtifactsContainer } from './WorkspaceArtifactsContainer';
 import { ChangesPanelContainer } from './ChangesPanelContainer';
 import { CreateChatBoxContainer } from '@/shared/components/CreateChatBoxContainer';
 import { PreviewBrowserContainer } from './PreviewBrowserContainer';
+import { useDesktopShell } from '@/shared/components/ui-new/containers/DesktopShellContext';
 
 import {
   PERSIST_KEYS,
   usePaneSize,
   useWorkspacePanelState,
-  RIGHT_MAIN_PANEL_MODES,
 } from '@/shared/stores/useUiPreferencesStore';
 import { useAppNavigation } from '@/shared/hooks/useAppNavigation';
 
 export function WorkspacesLayout() {
+  const desktopShell = useDesktopShell();
   const appNavigation = useAppNavigation();
   const {
     workspaceId,
@@ -120,7 +123,6 @@ export function WorkspacesLayout() {
   // flag in case a future panel reuses it).
   const {
     isLeftMainPanelVisible,
-    isRightSidebarVisible,
     rightMainPanelMode,
     setLeftMainPanelVisible,
   } = useWorkspacePanelState(isCreateMode ? undefined : workspaceId);
@@ -243,6 +245,21 @@ export function WorkspacesLayout() {
               )}
             </div>
 
+            {/* Artifacts tab */}
+            <div
+              className={cn(
+                'flex-1 min-h-0 overflow-hidden',
+                mobileTab !== 'artifacts' && 'hidden'
+              )}
+            >
+              {selectedWorkspace?.id && (
+                <WorkspaceArtifactsContainer
+                  workspaceId={selectedWorkspace.id}
+                  className=""
+                />
+              )}
+            </div>
+
             {/* Git tab */}
             <div
               className={cn(
@@ -281,6 +298,10 @@ export function WorkspacesLayout() {
     );
   }
 
+  const isRightPanelVisible =
+    rightMainPanelMode !== null && !isCreateMode && Boolean(selectedWorkspace);
+  const effectiveLeftMainVisible = isLeftMainPanelVisible || !isRightPanelVisible;
+
   const mainContent = (
     <ReviewProvider workspaceId={selectedWorkspace?.id}>
       <ChangesViewProvider>
@@ -291,77 +312,60 @@ export function WorkspacesLayout() {
             defaultLayout={defaultLayout}
             onLayoutChange={onLayoutChange}
           >
-            {isLeftMainPanelVisible && (
+            {effectiveLeftMainVisible && (
               <Panel
                 id="left-main"
                 minSize="20%"
-                className="min-w-0 h-full overflow-hidden"
+                className="flex flex-col min-w-0 h-full overflow-hidden"
               >
-                {isCreateMode ? (
-                  <CreateChatBoxContainer
-                    onWorkspaceCreated={handleWorkspaceCreated}
-                  />
-                ) : (
-                  <WorkspacesMainContainer
-                    ref={mainContainerRef}
-                    selectedWorkspace={selectedWorkspace ?? null}
-                    selectedSession={selectedSession}
-                    selectedSessionId={selectedSessionId}
-                    sessions={sessions}
-                    repos={repos}
-                    onSelectSession={selectSession}
-                    isLoading={isLoading}
-                    isSessionsLoading={isSessionsLoading}
-                    isNewSessionMode={isNewSessionMode}
-                    onStartNewSession={startNewSession}
-                  />
-                )}
+                {desktopShell?.ownsCenterHeader ? desktopShell.centerHeader : null}
+                <div className="flex-1 min-h-0 overflow-hidden">
+                  {isCreateMode ? (
+                    <CreateChatBoxContainer
+                      onWorkspaceCreated={handleWorkspaceCreated}
+                    />
+                  ) : (
+                    <WorkspacesMainContainer
+                      ref={mainContainerRef}
+                      selectedWorkspace={selectedWorkspace ?? null}
+                      selectedSession={selectedSession}
+                      selectedSessionId={selectedSessionId}
+                      sessions={sessions}
+                      repos={repos}
+                      onSelectSession={selectSession}
+                      isLoading={isLoading}
+                      isSessionsLoading={isSessionsLoading}
+                      isNewSessionMode={isNewSessionMode}
+                      onStartNewSession={startNewSession}
+                    />
+                  )}
+                </div>
               </Panel>
             )}
 
-            {isLeftMainPanelVisible && rightMainPanelMode !== null && (
+            {effectiveLeftMainVisible && isRightPanelVisible && (
               <Separator
                 id="main-separator"
-                className="w-1 bg-transparent hover:bg-brand/50 transition-colors cursor-col-resize"
+                className="relative z-20 w-px bg-border transition-colors hover:bg-brand after:absolute after:inset-y-0 after:-inset-x-1.5 after:cursor-col-resize after:hover:bg-brand/25 cursor-col-resize"
               />
             )}
 
-            {rightMainPanelMode !== null && (
+            {isRightPanelVisible &&
+              selectedWorkspace &&
+              rightMainPanelMode !== null && (
               <Panel
                 id="right-main"
-                minSize="20%"
+                minSize="25%"
                 className="min-w-0 h-full overflow-hidden"
               >
-                {rightMainPanelMode === RIGHT_MAIN_PANEL_MODES.CHANGES &&
-                  selectedWorkspace?.id && (
-                    <ChangesPanelContainer
-                      className=""
-                      workspaceId={selectedWorkspace.id}
-                    />
-                  )}
-                {rightMainPanelMode === RIGHT_MAIN_PANEL_MODES.LOGS && (
-                  <LogsContentContainer className="" />
-                )}
-                {rightMainPanelMode === RIGHT_MAIN_PANEL_MODES.PREVIEW &&
-                  selectedWorkspace?.id && (
-                    <PreviewBrowserContainer
-                      workspaceId={selectedWorkspace.id}
-                      className=""
-                    />
-                  )}
+                <AuxiliaryPaneContainer
+                  workspace={selectedWorkspace}
+                  repos={repos}
+                  activeMode={rightMainPanelMode}
+                />
               </Panel>
             )}
           </Group>
-
-          {isRightSidebarVisible && !isCreateMode && selectedWorkspace && (
-            <div className="w-[300px] shrink-0 h-full overflow-hidden">
-              <RightSidebar
-                rightMainPanelMode={rightMainPanelMode}
-                selectedWorkspace={selectedWorkspace}
-                repos={repos}
-              />
-            </div>
-          )}
         </div>
       </ChangesViewProvider>
     </ReviewProvider>

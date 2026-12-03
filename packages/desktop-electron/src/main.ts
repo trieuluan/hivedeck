@@ -1,0 +1,402 @@
+import {
+  app,
+  BrowserWindow,
+  clipboard,
+  ipcMain,
+  Menu,
+  nativeImage,
+  Notification,
+  shell,
+} from 'electron';
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+import { autoUpdater } from 'electron-updater';
+import { CdpDebuggerHost } from './cdp-host';
+import type {
+  RegisterWebviewPayload,
+  SetTakeOverPayload,
+  UnregisterWebviewPayload,
+} from './types';
+
+let mainWindow: BrowserWindow | null = null;
+let backendProcess: ChildProcessWithoutNullStreams | null = null;
+let isQuitting = false;
+const isDev = process.env.ELECTRON_DEV === '1';
+
+app.setName('HiveDeck');
+
+function resolveAppIconPngPath(): string {
+  return path.resolve(__dirname, '../assets/icon.png');
+}
+
+function applyAppBranding(): void {
+  app.setName('HiveDeck');
+  const iconPath = resolveAppIconPngPath();
+  if (fs.existsSync(iconPath) && process.platform === 'darwin' && app.dock) {
+    const iconImg = nativeImage.createFromPath(iconPath);
+    if (!iconImg.isEmpty()) {
+      app.dock.setIcon(iconImg);
+    }
+  }
+
+  if (process.platform === 'darwin') {
+    const template: Electron.MenuItemConstructorOptions[] = [
+      {
+        label: 'HiveDeck',
+        submenu: [
+          { role: 'about', label: 'About HiveDeck' },
+          { type: 'separator' },
+          { role: 'hide', label: 'Hide HiveDeck' },
+          { role: 'hideOthers' },
+          { role: 'unhide' },
+          { type: 'separator' },
+          { role: 'quit', label: 'Quit HiveDeck' },
+        ],
+      },
+      { role: 'editMenu' },
+      { role: 'viewMenu' },
+      { role: 'windowMenu' },
+    ];
+    Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+  }
+}
+
+const electronSecret =
+  process.env.HIVEDECK_ELECTRON_SECRET ||
+  crypto.randomBytes(24).toString('hex');
+
+const cdpHost = new CdpDebuggerHost(() => mainWindow, electronSecret);
+
+function findFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      if (addr && typeof addr !== 'string') {
+        const { port } = addr;
+        srv.close(() => resolve(port));
+      } else {
+        srv.close(() => reject(new Error('Could not bind free port')));
+      }
+    });
+  });
+}
+
+function resolveSidecarBinary(): string {
+  if (app.isPackaged) {
+    const exeName = process.platform === 'win32' ? 'server.exe' : 'server';
+    return path.join(process.resourcesPath, 'bin', exeName);
+  }
+  const exeName = process.platform === 'win32' ? 'server.exe' : 'server';
+  const releaseBin = path.resolve(__dirname, '../../../target/release', exeName);
+  if (fs.existsSync(releaseBin)) return releaseBin;
+  return path.resolve(__dirname, '../../../target/debug', exeName);
+}
+
+async function waitForHealth(port: number, timeoutMs = 15000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/api/health`);
+      if (res.ok) return;
+    } catch {
+      // retry
+    }
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  throw new Error(`HiveDeck server did not respond on port ${port}`);
+}
+
+async function startEmbeddedServer(): Promise<{ port: number; url: string }> {
+  const port = await findFreePort();
+  const binPath = resolveSidecarBinary();
+  if (!fs.existsSync(binPath)) {
+    throw new Error(`Backend sidecar binary not found at ${binPath}`);
+  }
+
+  const child = spawn(binPath, [], {
+    env: {
+      ...process.env,
+      BACKEND_PORT: String(port),
+      HOST: '127.0.0.1',
+      DISABLE_WORKTREE_CLEANUP: process.env.DISABLE_WORKTREE_CLEANUP ?? '1',
+      HIVEDECK_ELECTRON_SECRET: electronSecret,
+    },
+    stdio: 'pipe',
+  });
+  backendProcess = child;
+
+  child.stdout.on('data', (chunk) => {
+    process.stdout.write(`[server] ${chunk}`);
+  });
+  child.stderr.on('data', (chunk) => {
+    process.stderr.write(`[server] ${chunk}`);
+  });
+  child.on('exit', (code) => {
+    if (!isQuitting && code !== 0) {
+      console.error(`Backend server exited unexpectedly with code ${code}`);
+    }
+    backendProcess = null;
+  });
+
+  await waitForHealth(port);
+  return { port, url: `http://localhost:${port}` };
+}
+
+function createMainWindow(startUrl: string): BrowserWindow {
+  const iconPath = resolveAppIconPngPath();
+  const win = new BrowserWindow({
+    width: 1400,
+    height: 860,
+    minWidth: 800,
+    minHeight: 600,
+    title: 'HiveDeck',
+    ...(fs.existsSync(iconPath) ? { icon: iconPath } : {}),
+    show: false,
+    ...(process.platform === 'darwin'
+      ? {
+          titleBarStyle: 'hiddenInset' as const,
+          trafficLightPosition: { x: 14, y: 14 },
+        }
+      : {}),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      webviewTag: true,
+    },
+  });
+
+  win.once('ready-to-show', () => {
+    win.show();
+  });
+
+  win.on('enter-full-screen', () => {
+    win.webContents.send('desktop:fullscreen-changed', true);
+  });
+  win.on('leave-full-screen', () => {
+    win.webContents.send('desktop:fullscreen-changed', false);
+  });
+
+  // On macOS, hide window instead of quitting when clicking traffic light close
+  win.on('close', (event) => {
+    if (!isQuitting && process.platform === 'darwin') {
+      event.preventDefault();
+      win.hide();
+    }
+  });
+
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith('http://') || url.startsWith('https://')) {
+      void shell.openExternal(url);
+    }
+    return { action: 'deny' };
+  });
+
+  void win.loadURL(startUrl);
+  return win;
+}
+
+function isOAuthPopupUrl(rawUrl: string): boolean {
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.toLowerCase();
+    const pathname = u.pathname.toLowerCase();
+    return (
+      host === 'accounts.google.com' ||
+      host === 'github.com' ||
+      host === 'appleid.apple.com' ||
+      host === 'login.microsoftonline.com' ||
+      pathname.includes('/oauth') ||
+      pathname.includes('/authorize') ||
+      pathname.includes('/signin')
+    );
+  } catch {
+    return false;
+  }
+}
+
+function registerWebviewGuards(): void {
+  app.on('web-contents-created', (_event, contents) => {
+    if (contents.getType() !== 'webview') return;
+
+    contents.on('will-navigate', (navEvent, navUrl) => {
+      if (navUrl.startsWith('file://')) {
+        navEvent.preventDefault();
+      }
+    });
+
+    contents.setWindowOpenHandler(({ url, disposition }) => {
+      if (!url.startsWith('http://') && !url.startsWith('https://')) {
+        return { action: 'deny' };
+      }
+
+      // Allow OAuth/SSO popups sharing the same session partition so window.opener works natively
+      if (disposition === 'new-window' || isOAuthPopupUrl(url)) {
+        return {
+          action: 'allow',
+          overrideBrowserWindowOptions: {
+            width: 520,
+            height: 680,
+            autoHideMenuBar: true,
+            webPreferences: {
+              contextIsolation: true,
+              nodeIntegration: false,
+            },
+          },
+        };
+      }
+
+      // Open regular target="_blank" links as new Workbench tabs in HiveDeck
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('browser:ui-event', {
+          type: 'open_tab',
+          workspaceId: '',
+          url,
+          activate: true,
+        });
+      }
+      return { action: 'deny' };
+    });
+  });
+}
+
+function registerIpcHandlers(): void {
+  ipcMain.handle('desktop:read-clipboard-text', () => clipboard.readText());
+  ipcMain.handle('desktop:is-fullscreen', () => mainWindow?.isFullScreen() ?? false);
+
+  ipcMain.handle(
+    'desktop:show-notification',
+    (_e, payload: { title: string; body: string; deeplinkPath?: string | null }) => {
+      if (!Notification.isSupported()) return;
+      const n = new Notification({
+        title: payload.title,
+        body: payload.body,
+      });
+      n.on('click', () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.show();
+          mainWindow.focus();
+          if (payload.deeplinkPath) {
+            mainWindow.webContents.send('desktop:notification-clicked', {
+              deeplinkPath: payload.deeplinkPath,
+            });
+          }
+        }
+      });
+      n.show();
+    }
+  );
+
+  ipcMain.handle('desktop:open-external', (_e, rawUrl: string) => {
+    if (
+      rawUrl.startsWith('http://') ||
+      rawUrl.startsWith('https://') ||
+      rawUrl.startsWith('mailto:')
+    ) {
+      return shell.openExternal(rawUrl);
+    }
+    return undefined;
+  });
+
+  ipcMain.handle('desktop:install-update-and-restart', () => {
+    isQuitting = true;
+    autoUpdater.quitAndInstall();
+  });
+
+  ipcMain.handle(
+    'browser:register-webview',
+    async (_e, payload: RegisterWebviewPayload) => {
+      await cdpHost.registerWebview(payload);
+    }
+  );
+
+  ipcMain.handle(
+    'browser:unregister-webview',
+    (_e, payload: UnregisterWebviewPayload) => {
+      cdpHost.unregisterWebview(payload);
+    }
+  );
+
+  ipcMain.handle(
+    'browser:open-devtools',
+    (_e, payload: { webContentsId: number }) => {
+      cdpHost.openDevTools(payload.webContentsId);
+    }
+  );
+
+  ipcMain.handle(
+    'browser:capture-screenshot',
+    (_e, payload: { webContentsId: number; fullPage?: boolean }) =>
+      cdpHost.captureScreenshotPngBase64(payload.webContentsId, payload.fullPage)
+  );
+
+  ipcMain.handle(
+    'browser:set-take-over',
+    (_e, payload: SetTakeOverPayload) => {
+      cdpHost.setUserTakeOver(payload);
+    }
+  );
+}
+
+function setupAutoUpdater(): void {
+  if (isDev || !app.isPackaged) return;
+  autoUpdater.autoDownload = true;
+  autoUpdater.on('update-downloaded', (info) => {
+    mainWindow?.webContents.send('desktop:update-installed', {
+      newVersion: info.version,
+    });
+  });
+  void autoUpdater.checkForUpdatesAndNotify().catch(() => undefined);
+}
+
+app.on('before-quit', () => {
+  isQuitting = true;
+  cdpHost.stop();
+  if (backendProcess && !backendProcess.killed) {
+    backendProcess.kill('SIGTERM');
+  }
+});
+
+app.on('activate', () => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.show();
+    mainWindow.focus();
+  }
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') {
+    app.quit();
+  }
+});
+
+void app.whenReady().then(async () => {
+  applyAppBranding();
+  registerWebviewGuards();
+  registerIpcHandlers();
+
+  if (isDev) {
+    const frontendPort = Number(process.env.FRONTEND_PORT || 3001);
+    const backendPort = Number(process.env.BACKEND_PORT || 3002);
+    mainWindow = createMainWindow(`http://localhost:${frontendPort}`);
+    cdpHost.start(backendPort);
+    return;
+  }
+
+  try {
+    const { port, url } = await startEmbeddedServer();
+    mainWindow = createMainWindow(url);
+    cdpHost.start(port);
+    setupAutoUpdater();
+  } catch (err) {
+    console.error('Failed to start HiveDeck desktop:', err);
+    app.quit();
+  }
+});

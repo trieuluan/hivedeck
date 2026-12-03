@@ -1,23 +1,20 @@
-export function isMac(): boolean {
-  // Modern API (Chrome, Edge) - not supported in Safari
-  const nav = navigator as Navigator & {
-    userAgentData?: { platform?: string };
-  };
-  if (nav.userAgentData?.platform) {
-    return nav.userAgentData.platform === 'macOS';
-  }
-  // Fallback for Safari and older browsers
-  return /Mac|iPhone|iPad|iPod/.test(navigator.userAgent);
-}
+import {
+  getDesktopBridge,
+  getModifierKey,
+  isDesktopMac,
+  isDesktopRuntime,
+  isMac,
+  type DesktopBridge,
+} from '@vibe/ui/lib/platform';
 
-export function getModifierKey(): string {
-  return isMac() ? '⌘' : 'Ctrl';
-}
+export {
+  getDesktopBridge,
+  getModifierKey,
+  isDesktopMac,
+  isMac,
+  type DesktopBridge,
+};
 
-export function isTauriApp(): boolean {
-  return '__TAURI_INTERNALS__' in window;
-}
-
-export function isTauriMac(): boolean {
-  return isTauriApp() && isMac();
+export function isDesktopApp(): boolean {
+  return isDesktopRuntime();
 }

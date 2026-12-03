@@ -1,38 +1,47 @@
-import type { CSSProperties, MouseEvent, RefObject, TouchEvent } from 'react';
 import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MouseEvent,
+  type ReactNode,
+  type RefObject,
+  type TouchEvent,
+} from 'react';
+import {
+  ArrowClockwiseIcon,
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ArrowSquareOutIcon,
+  ArrowsOutCardinalIcon,
+  CameraIcon,
+  CaretDownIcon,
+  CheckIcon,
+  DeviceMobileIcon,
+  GlobeIcon,
+  LightningIcon,
+  LockKeyIcon,
+  MonitorIcon,
+  PauseIcon,
   PlayIcon,
   SpinnerIcon,
-  WrenchIcon,
-  ArrowSquareOutIcon,
-  ArrowClockwiseIcon,
-  CopyIcon,
-  XIcon,
-  CrosshairIcon,
-  MonitorIcon,
-  DeviceMobileIcon,
-  ArrowsOutCardinalIcon,
-  PauseIcon,
-  CheckIcon,
   TerminalIcon,
-  GlobeIcon,
+  WrenchIcon,
 } from '@phosphor-icons/react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../lib/cn';
-import { PrimaryButton } from './PrimaryButton';
-import { IconButtonGroup, IconButtonGroupItem } from './IconButtonGroup';
-import {
-  PreviewNavigation,
-  type PreviewNavigationState,
-} from './PreviewNavigation';
+import type { PreviewNavigationState } from './PreviewNavigation';
 
+export const DESKTOP_MIN_WIDTH = 1280;
 export const MOBILE_WIDTH = 390;
 export const MOBILE_HEIGHT = 844;
-// Phone frame adds padding (p-3 = 12px * 2) and rounded corners
 export const PHONE_FRAME_PADDING = 24;
-const PREVIEW_IFRAME_SANDBOX =
-  'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals';
 
-export type PreviewBrowserScreenSize = 'desktop' | 'mobile' | 'responsive';
+export type PreviewBrowserScreenSize =
+  | 'desktop'
+  | 'fluid'
+  | 'mobile'
+  | 'responsive';
 
 export interface PreviewBrowserResponsiveDimensions {
   width: number;
@@ -48,12 +57,9 @@ interface PreviewBrowserProps {
   autoDetectedUrl?: string;
   urlInputValue: string;
   urlInputRef: RefObject<HTMLInputElement>;
-  isUsingOverride?: boolean;
   onUrlInputChange: (value: string) => void;
   onUrlSubmit: () => void;
   onUrlEscape?: () => void;
-  onClearOverride?: () => void;
-  onCopyUrl: () => void;
   onOpenInNewTab: () => void;
   onRefresh: () => void;
   onStart: () => void;
@@ -61,34 +67,32 @@ interface PreviewBrowserProps {
   isStarting: boolean;
   isStopping: boolean;
   isServerRunning: boolean;
-  showIframe: boolean;
-  allowManualUrl?: boolean;
   screenSize: PreviewBrowserScreenSize;
   localDimensions: PreviewBrowserResponsiveDimensions;
   onScreenSizeChange: (size: PreviewBrowserScreenSize) => void;
   onResizeStart: (
     direction: 'right' | 'bottom' | 'corner'
   ) => (e: MouseEvent | TouchEvent) => void;
-  isResizing: boolean;
   containerRef: RefObject<HTMLDivElement>;
   repos: PreviewBrowserRepo[];
   handleEditDevScript: () => void;
   handleFixDevScript?: () => void;
   hasFailedDevServer?: boolean;
   mobileScale: number;
+  desktopScale?: number;
   className?: string;
-  iframeRef: RefObject<HTMLIFrameElement>;
   navigation: PreviewNavigationState | null;
   onNavigateBack: () => void;
   onNavigateForward: () => void;
-  isInspectMode: boolean;
-  onToggleInspectMode: () => void;
-  isErudaVisible: boolean;
-  onToggleEruda: () => void;
-  onIframeLoad?: () => void;
-  isMobile?: boolean;
-  mobileUrlExpanded?: boolean;
-  onMobileUrlExpandedChange?: (expanded: boolean) => void;
+  isPageLoading?: boolean;
+  onQuickOpenUrl?: (url: string) => void;
+  browserSlot: ReactNode;
+  inspectorSlot?: ReactNode;
+  isInspectorOpen?: boolean;
+  onToggleInspector?: () => void;
+  errorCount?: number;
+  onCaptureScreenshot?: () => void;
+  screenshotSavedLabel?: string | null;
 }
 
 export function PreviewBrowser({
@@ -96,12 +100,9 @@ export function PreviewBrowser({
   autoDetectedUrl,
   urlInputValue,
   urlInputRef,
-  isUsingOverride,
   onUrlInputChange,
   onUrlSubmit,
   onUrlEscape,
-  onClearOverride,
-  onCopyUrl,
   onOpenInNewTab,
   onRefresh,
   onStart,
@@ -109,521 +110,528 @@ export function PreviewBrowser({
   isStarting,
   isStopping,
   isServerRunning,
-  showIframe,
-  allowManualUrl,
   screenSize,
   localDimensions,
   onScreenSizeChange,
   onResizeStart,
-  isResizing,
   containerRef,
   repos,
   handleEditDevScript,
   handleFixDevScript,
   hasFailedDevServer,
   mobileScale,
+  desktopScale = 1,
   className,
-  iframeRef,
   navigation,
   onNavigateBack,
   onNavigateForward,
-  isInspectMode,
-  onToggleInspectMode,
-  isErudaVisible,
-  onToggleEruda,
-  onIframeLoad,
-  isMobile,
-  mobileUrlExpanded,
-  onMobileUrlExpandedChange,
+  isPageLoading = false,
+  onQuickOpenUrl,
+  browserSlot,
+  inspectorSlot,
+  isInspectorOpen = false,
+  onToggleInspector,
+  errorCount = 0,
+  onCaptureScreenshot,
+  screenshotSavedLabel,
 }: PreviewBrowserProps) {
   const { t } = useTranslation(['tasks', 'common']);
-  const isLoading = isStarting || (isServerRunning && !url);
-  // Use the showIframe prop from container which handles the 2-second delay
-  const showIframeContent = showIframe && url && !isLoading && isServerRunning;
-  // Show loading when URL detected but waiting for delay
-  const isWaitingForDelay = isServerRunning && url && !showIframe;
+  const [viewportMenuOpen, setViewportMenuOpen] = useState(false);
+  const [omniboxFocused, setOmniboxFocused] = useState(false);
+  const viewportMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!viewportMenuOpen) return;
+    const onPointerDown = (e: globalThis.MouseEvent) => {
+      if (
+        viewportMenuRef.current &&
+        !viewportMenuRef.current.contains(e.target as Node)
+      ) {
+        setViewportMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    return () => window.removeEventListener('mousedown', onPointerDown);
+  }, [viewportMenuOpen]);
 
   const hasDevScript = repos.some(
     (repo) => repo.dev_server_script && repo.dev_server_script.trim() !== ''
   );
 
-  const getIframeContainerStyle = (): CSSProperties => {
+  const displayUrl = url ?? urlInputValue;
+  const isHttps = displayUrl.startsWith('https://');
+  const isLoopback =
+    displayUrl.includes('localhost') || displayUrl.includes('127.0.0.1');
+
+  const getViewportContainerStyle = (): CSSProperties => {
     switch (screenSize) {
       case 'mobile':
-        return {
-          width: MOBILE_WIDTH,
-          height: MOBILE_HEIGHT,
-        };
+        return { width: MOBILE_WIDTH, height: MOBILE_HEIGHT };
       case 'responsive':
         return {
           width: localDimensions.width,
           height: localDimensions.height,
         };
       case 'desktop':
+      case 'fluid':
       default:
-        return {
-          width: '100%',
-          height: '100%',
-        };
+        return { width: '100%', height: '100%' };
     }
   };
+  const isFullBleed = screenSize === 'desktop' || screenSize === 'fluid';
 
   return (
     <div
       className={cn(
-        'bg-brand/20 w-full h-full flex flex-col overflow-hidden',
+        'w-full h-full flex flex-col overflow-hidden bg-primary',
         className
       )}
     >
-      {/* Floating Toolbar */}
-      <div className="p-double">
-        <div className="backdrop-blur-sm bg-primary/80 border border-brand/20 flex items-center gap-base p-base rounded-md shadow-md shrink-0">
-          {/* Mobile: URL expanded mode — full-width URL input with submit/close */}
-          {isMobile && mobileUrlExpanded ? (
-            <>
-              <div className="flex items-center gap-half rounded-sm px-base py-half flex-1 min-w-0">
-                <input
-                  ref={urlInputRef}
-                  type="text"
-                  value={urlInputValue}
-                  onChange={(e) => onUrlInputChange(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      onUrlSubmit();
-                      onMobileUrlExpandedChange?.(false);
-                    }
-                    if (e.key === 'Escape') {
-                      e.stopPropagation();
-                      onUrlEscape?.();
-                      onMobileUrlExpandedChange?.(false);
-                    }
-                  }}
-                  placeholder={autoDetectedUrl ?? 'Enter URL...'}
-                  disabled={!isServerRunning}
-                  className={cn(
-                    'flex-1 font-mono text-sm bg-transparent border-none outline-none min-w-0',
-                    isUsingOverride
-                      ? 'text-normal'
-                      : 'text-low placeholder:text-low',
-                    !isServerRunning && 'cursor-not-allowed'
-                  )}
-                  autoFocus
-                />
-              </div>
-              <IconButtonGroup>
-                <IconButtonGroupItem
-                  icon={CheckIcon}
-                  onClick={() => {
-                    onUrlSubmit();
-                    onMobileUrlExpandedChange?.(false);
-                  }}
-                  disabled={!isServerRunning}
-                  aria-label={t('preview.toolbar.submitUrl')}
-                  title={t('preview.toolbar.submitUrl')}
-                />
-                <IconButtonGroupItem
-                  icon={XIcon}
-                  onClick={() => onMobileUrlExpandedChange?.(false)}
-                  aria-label={t('common:buttons.close')}
-                  title={t('common:buttons.close')}
-                />
-              </IconButtonGroup>
-            </>
-          ) : isMobile ? (
-            /* Mobile: URL collapsed mode — globe, refresh, open-in-tab, start/stop */
-            <>
-              <IconButtonGroup>
-                <IconButtonGroupItem
-                  icon={GlobeIcon}
-                  onClick={() => onMobileUrlExpandedChange?.(true)}
-                  disabled={!isServerRunning}
-                  aria-label={t('common:ui.showUrl')}
-                  title={t('common:ui.showUrl')}
-                />
-              </IconButtonGroup>
+      {/* Single-Row Slim 40px Browser Toolbar (Antigravity Style) */}
+      <div className="h-10 px-2 border-b border-border bg-secondary/40 flex items-center gap-1.5 shrink-0 relative z-20">
+        {/* Back / Forward / Reload */}
+        <div className="flex items-center gap-0.5 shrink-0">
+          <button
+            type="button"
+            onClick={onNavigateBack}
+            disabled={!navigation?.canGoBack}
+            aria-label={t('preview.navigation.back', 'Back')}
+            title={t('preview.navigation.back', 'Back')}
+            className="size-7 rounded-sm inline-flex items-center justify-center text-low hover:text-normal hover:bg-primary/70 disabled:opacity-35 disabled:pointer-events-none transition-[transform,background-color,color] duration-150 ease-out active:scale-95 disabled:active:scale-100 motion-reduce:transition-none"
+          >
+            <ArrowLeftIcon className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={onNavigateForward}
+            disabled={!navigation?.canGoForward}
+            aria-label={t('preview.navigation.forward', 'Forward')}
+            title={t('preview.navigation.forward', 'Forward')}
+            className="size-7 rounded-sm inline-flex items-center justify-center text-low hover:text-normal hover:bg-primary/70 disabled:opacity-35 disabled:pointer-events-none transition-[transform,background-color,color] duration-150 ease-out active:scale-95 disabled:active:scale-100 motion-reduce:transition-none"
+          >
+            <ArrowRightIcon className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={onRefresh}
+            aria-label={t('preview.toolbar.refresh')}
+            title={t('preview.toolbar.refresh')}
+            className="size-7 rounded-sm inline-flex items-center justify-center text-low hover:text-normal hover:bg-primary/70 transition-[transform,background-color,color] duration-150 ease-out active:scale-95 motion-reduce:transition-none"
+          >
+            <ArrowClockwiseIcon
+              className={cn('size-3.5', isPageLoading && 'animate-spin text-brand')}
+            />
+          </button>
+        </div>
 
-              <IconButtonGroup>
-                <IconButtonGroupItem
-                  icon={ArrowClockwiseIcon}
-                  onClick={onRefresh}
-                  disabled={!isServerRunning}
-                  aria-label={t('preview.toolbar.refresh')}
-                  title={t('preview.toolbar.refresh')}
-                />
-                <IconButtonGroupItem
-                  icon={ArrowSquareOutIcon}
-                  onClick={onOpenInNewTab}
-                  disabled={!isServerRunning}
-                  aria-label={t('preview.toolbar.openInTab')}
-                  title={t('preview.toolbar.openInTab')}
-                />
-              </IconButtonGroup>
-
-              <div className="flex-1" />
-
-              <IconButtonGroup>
-                <IconButtonGroupItem
-                  icon={
-                    isServerRunning
-                      ? isStopping
-                        ? SpinnerIcon
-                        : PauseIcon
-                      : isStarting
-                        ? SpinnerIcon
-                        : PlayIcon
-                  }
-                  iconClassName={
-                    (isServerRunning && isStopping) ||
-                    (!isServerRunning && isStarting)
-                      ? 'animate-spin'
-                      : undefined
-                  }
-                  onClick={isServerRunning ? onStop : onStart}
-                  disabled={
-                    isServerRunning ? isStopping : isStarting || !hasDevScript
-                  }
-                  aria-label={
-                    isServerRunning
-                      ? t('preview.toolbar.stopDevServer')
-                      : t('preview.toolbar.startDevServer')
-                  }
-                  title={
-                    isServerRunning
-                      ? t('preview.toolbar.stopDevServer')
-                      : t('preview.toolbar.startDevServer')
-                  }
-                />
-              </IconButtonGroup>
-            </>
-          ) : (
-            /* Desktop: Full toolbar */
-            <>
-              {/* Navigation (Back/Forward) */}
-              <PreviewNavigation
-                navigation={navigation}
-                onBack={onNavigateBack}
-                onForward={onNavigateForward}
-                disabled={!isServerRunning}
+        {/* Unified Omnibox */}
+        <div className="flex-1 min-w-0 relative">
+          <div className="h-7 px-2.5 rounded-md border border-border bg-primary focus-within:border-brand flex items-center gap-1.5 transition-colors">
+            {isLoopback ? (
+              <LightningIcon
+                className="size-3.5 text-brand shrink-0"
+                weight="fill"
               />
+            ) : isHttps ? (
+              <LockKeyIcon
+                className="size-3.5 text-emerald-400 shrink-0"
+                weight="fill"
+              />
+            ) : (
+              <GlobeIcon className="size-3.5 text-low shrink-0" />
+            )}
+            <input
+              ref={urlInputRef}
+              type="text"
+              value={urlInputValue}
+              onFocus={() => setOmniboxFocused(true)}
+              onBlur={() => {
+                window.setTimeout(() => setOmniboxFocused(false), 150);
+              }}
+              onChange={(e) => onUrlInputChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  onUrlSubmit();
+                  setOmniboxFocused(false);
+                }
+                if (e.key === 'Escape') {
+                  e.stopPropagation();
+                  onUrlEscape?.();
+                  setOmniboxFocused(false);
+                }
+              }}
+              placeholder={
+                autoDetectedUrl ??
+                'Tìm kiếm hoặc nhập địa chỉ web (https:// hoặc localhost)...'
+              }
+              className="flex-1 min-w-0 bg-transparent border-none outline-none font-mono text-xs text-normal placeholder:text-low"
+            />
+            {isPageLoading && (
+              <SpinnerIcon className="size-3 text-brand animate-spin shrink-0" />
+            )}
+          </div>
 
-              {/* Inspect Mode & DevTools */}
-              <IconButtonGroup>
-                <IconButtonGroupItem
-                  icon={CrosshairIcon}
-                  onClick={onToggleInspectMode}
-                  active={isInspectMode}
-                  disabled={!isServerRunning}
-                  aria-label={t('common:ui.selectElementAsContext')}
-                  title={t('common:ui.selectElementAsContext')}
-                />
-                <IconButtonGroupItem
-                  icon={TerminalIcon}
-                  onClick={onToggleEruda}
-                  active={isErudaVisible}
-                  disabled={!isServerRunning}
-                  aria-label={t('preview.toolbar.toggleDevTools')}
-                  title={t('preview.toolbar.toggleDevTools')}
-                />
-              </IconButtonGroup>
-
-              {/* URL Input */}
-              <div
-                className={cn(
-                  'flex items-center gap-half rounded-sm px-base py-half flex-1 min-w-0',
-                  !isServerRunning && 'opacity-50'
-                )}
-              >
-                <input
-                  ref={urlInputRef}
-                  type="text"
-                  value={urlInputValue}
-                  onChange={(e) => onUrlInputChange(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') onUrlSubmit();
-                    if (e.key === 'Escape') {
-                      e.stopPropagation();
-                      onUrlEscape?.();
-                    }
+          {omniboxFocused && (autoDetectedUrl || onQuickOpenUrl) && (
+            <div className="absolute left-0 right-0 top-8 z-40 rounded-md border border-border bg-primary shadow-xl p-1 space-y-0.5 origin-top animate-in fade-in-0 zoom-in-95 slide-in-from-top-1 duration-150 ease-out motion-reduce:animate-none">
+              {autoDetectedUrl && (
+                <button
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    onQuickOpenUrl?.(autoDetectedUrl);
+                    setOmniboxFocused(false);
                   }}
-                  placeholder={autoDetectedUrl ?? 'Enter URL...'}
-                  disabled={!isServerRunning}
-                  className={cn(
-                    'flex-1 font-mono text-sm bg-transparent border-none outline-none min-w-0',
-                    isUsingOverride
-                      ? 'text-normal'
-                      : 'text-low placeholder:text-low',
-                    !isServerRunning && 'cursor-not-allowed'
-                  )}
-                />
-              </div>
+                  className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-sm text-xs text-normal hover:bg-secondary/70 transition-colors"
+                >
+                  <span className="flex items-center gap-1.5 font-mono truncate">
+                    <LightningIcon
+                      className="size-3.5 text-emerald-400 shrink-0"
+                      weight="fill"
+                    />
+                    <span className="truncate">{autoDetectedUrl}</span>
+                  </span>
+                  <span className="text-[10px] text-emerald-400 shrink-0">
+                    {isServerRunning ? 'Running' : 'Dev URL'}
+                  </span>
+                </button>
+              )}
+              {onQuickOpenUrl && (
+                <button
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    onQuickOpenUrl('https://www.google.com');
+                    setOmniboxFocused(false);
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-sm text-xs text-normal hover:bg-secondary/70 transition-colors"
+                >
+                  <span className="flex items-center gap-1.5 font-mono truncate">
+                    <GlobeIcon className="size-3.5 text-low shrink-0" />
+                    <span>https://www.google.com</span>
+                  </span>
+                  <span className="text-[10px] text-low shrink-0">Google</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
 
-              {/* URL Actions */}
-              <IconButtonGroup>
-                <IconButtonGroupItem
-                  icon={CheckIcon}
-                  onClick={onUrlSubmit}
-                  disabled={!isServerRunning}
-                  aria-label={t('preview.toolbar.submitUrl')}
-                  title={t('preview.toolbar.submitUrl')}
-                />
-                {isUsingOverride && (
-                  <IconButtonGroupItem
-                    icon={XIcon}
-                    onClick={onClearOverride}
-                    disabled={!isServerRunning}
-                    aria-label={t('preview.toolbar.clearUrlOverride')}
-                    title={t('preview.toolbar.resetUrl')}
-                  />
-                )}
-                <IconButtonGroupItem
-                  icon={CopyIcon}
-                  onClick={onCopyUrl}
-                  disabled={!isServerRunning}
-                  aria-label={t('preview.toolbar.copyUrl')}
-                  title={t('preview.toolbar.copyUrl')}
-                />
-                <IconButtonGroupItem
-                  icon={ArrowSquareOutIcon}
-                  onClick={onOpenInNewTab}
-                  disabled={!isServerRunning}
-                  aria-label={t('preview.toolbar.openInTab')}
-                  title={t('preview.toolbar.openInTab')}
-                />
-                <IconButtonGroupItem
-                  icon={ArrowClockwiseIcon}
-                  onClick={onRefresh}
-                  disabled={!isServerRunning}
-                  aria-label={t('preview.toolbar.refresh')}
-                  title={t('preview.toolbar.refresh')}
-                />
-              </IconButtonGroup>
-
-              {/* Screen Size Toggle */}
-              <IconButtonGroup>
-                <IconButtonGroupItem
-                  icon={MonitorIcon}
-                  onClick={() => onScreenSizeChange('desktop')}
-                  active={screenSize === 'desktop'}
-                  disabled={!isServerRunning}
-                  aria-label={t('preview.toolbar.desktopView')}
-                  title={t('preview.toolbar.desktopView')}
-                />
-                <IconButtonGroupItem
-                  icon={DeviceMobileIcon}
-                  onClick={() => onScreenSizeChange('mobile')}
-                  active={screenSize === 'mobile'}
-                  disabled={!isServerRunning}
-                  aria-label={t('preview.toolbar.mobileView')}
-                  title={t('preview.toolbar.mobileView')}
-                />
-                <IconButtonGroupItem
-                  icon={ArrowsOutCardinalIcon}
-                  onClick={() => onScreenSizeChange('responsive')}
-                  active={screenSize === 'responsive'}
-                  disabled={!isServerRunning}
-                  aria-label={t('preview.toolbar.responsiveView')}
-                  title={t('preview.toolbar.responsiveView')}
-                />
-              </IconButtonGroup>
-
-              {/* Dimensions display for responsive mode */}
+        {/* Right Compact Controls: Viewport + DevServer Popover | Console/F12 | Camera | External */}
+        <div className="flex items-center gap-1 shrink-0">
+          <div ref={viewportMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setViewportMenuOpen((v) => !v)}
+              title={
+                screenSize === 'desktop' && desktopScale < 0.995
+                  ? `Desktop ${DESKTOP_MIN_WIDTH}px (${Math.round(desktopScale * 100)}%) — Viewport & Dev Server`
+                  : 'Kích thước Viewport & Dev Server'
+              }
+              aria-label="Viewport & Dev Server"
+              className="h-7 px-2 rounded-sm border border-border bg-primary hover:bg-secondary text-normal inline-flex items-center gap-1 text-xs transition-[transform,background-color,color,border-color] duration-150 ease-out active:scale-95 motion-reduce:transition-none"
+            >
+              {screenSize === 'mobile' ? (
+                <DeviceMobileIcon className="size-3.5" />
+              ) : screenSize === 'responsive' || screenSize === 'fluid' ? (
+                <ArrowsOutCardinalIcon className="size-3.5" />
+              ) : (
+                <MonitorIcon className="size-3.5" />
+              )}
+              {screenSize === 'desktop' && desktopScale < 0.995 && (
+                <span className="font-mono text-[11px] text-low">
+                  {Math.round(desktopScale * 100)}%
+                </span>
+              )}
               {screenSize === 'responsive' && (
-                <span className="text-xs text-low font-mono whitespace-nowrap">
-                  {Math.round(localDimensions.width)} &times;{' '}
+                <span className="font-mono text-[11px] text-low">
+                  {Math.round(localDimensions.width)}×
                   {Math.round(localDimensions.height)}
                 </span>
               )}
+              {isServerRunning && (
+                <span className="size-1.5 rounded-full bg-emerald-400" />
+              )}
+              <CaretDownIcon
+                className={cn(
+                  'size-3 text-low transition-transform duration-150 ease-out motion-reduce:transition-none',
+                  viewportMenuOpen && 'rotate-180'
+                )}
+              />
+            </button>
 
-              {/* Start/Stop Button */}
-              <IconButtonGroup>
-                <IconButtonGroupItem
-                  icon={
-                    isServerRunning
-                      ? isStopping
-                        ? SpinnerIcon
-                        : PauseIcon
-                      : isStarting
-                        ? SpinnerIcon
-                        : PlayIcon
-                  }
-                  iconClassName={
-                    (isServerRunning && isStopping) ||
-                    (!isServerRunning && isStarting)
-                      ? 'animate-spin'
-                      : undefined
-                  }
-                  onClick={isServerRunning ? onStop : onStart}
-                  disabled={
-                    isServerRunning ? isStopping : isStarting || !hasDevScript
-                  }
-                  aria-label={
-                    isServerRunning
-                      ? t('preview.toolbar.stopDevServer')
-                      : t('preview.toolbar.startDevServer')
-                  }
-                  title={
-                    isServerRunning
-                      ? t('preview.toolbar.stopDevServer')
-                      : t('preview.toolbar.startDevServer')
-                  }
-                />
-              </IconButtonGroup>
-            </>
+            {viewportMenuOpen && (
+              <div className="absolute right-0 top-8 w-64 rounded-md border border-border bg-primary shadow-xl p-2 space-y-2.5 z-40 origin-top-right animate-in fade-in-0 zoom-in-95 slide-in-from-top-1 duration-150 ease-out motion-reduce:animate-none">
+                <div className="space-y-1">
+                  <div className="text-[11px] font-medium text-low px-0.5">
+                    Kích thước hiển thị
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onScreenSizeChange('desktop');
+                        setViewportMenuOpen(false);
+                      }}
+                      className={cn(
+                        'px-2 py-1 rounded-sm border text-xs font-medium transition-colors',
+                        screenSize === 'desktop'
+                          ? 'bg-brand text-white border-brand'
+                          : 'bg-secondary/40 text-normal border-border hover:bg-secondary'
+                      )}
+                    >
+                      Desktop (1280)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onScreenSizeChange('fluid');
+                        setViewportMenuOpen(false);
+                      }}
+                      className={cn(
+                        'px-2 py-1 rounded-sm border text-xs font-medium transition-colors',
+                        screenSize === 'fluid'
+                          ? 'bg-brand text-white border-brand'
+                          : 'bg-secondary/40 text-normal border-border hover:bg-secondary'
+                      )}
+                    >
+                      Fluid (100%)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onScreenSizeChange('mobile');
+                        setViewportMenuOpen(false);
+                      }}
+                      className={cn(
+                        'px-2 py-1 rounded-sm border text-xs font-medium transition-colors',
+                        screenSize === 'mobile'
+                          ? 'bg-brand text-white border-brand'
+                          : 'bg-secondary/40 text-normal border-border hover:bg-secondary'
+                      )}
+                    >
+                      Mobile (390)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onScreenSizeChange('responsive');
+                        setViewportMenuOpen(false);
+                      }}
+                      className={cn(
+                        'px-2 py-1 rounded-sm border text-xs font-medium transition-colors',
+                        screenSize === 'responsive'
+                          ? 'bg-brand text-white border-brand'
+                          : 'bg-secondary/40 text-normal border-border hover:bg-secondary'
+                      )}
+                    >
+                      Custom
+                    </button>
+                  </div>
+                  {screenSize === 'desktop' && (
+                    <div className="text-[11px] text-low px-0.5 font-ibm-plex-mono">
+                      {desktopScale < 0.995
+                        ? `Auto-fit: 1280px (${Math.round(desktopScale * 100)}%)`
+                        : 'Tỉ lệ chuẩn: 100% (>= 1280px)'}
+                    </div>
+                  )}
+                </div>
+
+                <div className="border-t border-border pt-2 space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] px-0.5">
+                    <span className="text-low">Dev Server</span>
+                    <span
+                      className={cn(
+                        'font-medium',
+                        isServerRunning ? 'text-emerald-400' : 'text-low'
+                      )}
+                    >
+                      {isServerRunning ? '● Running' : '○ Stopped'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {hasDevScript && (
+                      <button
+                        type="button"
+                        disabled={
+                          isServerRunning ? isStopping : isStarting
+                        }
+                        onClick={isServerRunning ? onStop : onStart}
+                        className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1 rounded-sm border border-border bg-secondary/50 hover:bg-secondary text-xs text-normal transition-colors disabled:opacity-50"
+                      >
+                        {isServerRunning ? (
+                          isStopping ? (
+                            <SpinnerIcon className="size-3 animate-spin" />
+                          ) : (
+                            <PauseIcon className="size-3" />
+                          )
+                        ) : isStarting ? (
+                          <SpinnerIcon className="size-3 animate-spin" />
+                        ) : (
+                          <PlayIcon className="size-3" />
+                        )}
+                        <span>
+                          {isServerRunning
+                            ? t('preview.toolbar.stopDevServer', 'Stop')
+                            : t('preview.toolbar.startDevServer', 'Start')}
+                        </span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleEditDevScript();
+                        setViewportMenuOpen(false);
+                      }}
+                      className="px-2 py-1 rounded-sm border border-border bg-secondary/50 hover:bg-secondary text-xs text-low hover:text-normal transition-colors"
+                    >
+                      Script
+                    </button>
+                    {hasFailedDevServer && handleFixDevScript && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleFixDevScript();
+                          setViewportMenuOpen(false);
+                        }}
+                        title={t('scriptFixer.fixScript')}
+                        className="p-1 rounded-sm border border-border bg-secondary/50 hover:bg-secondary text-warning"
+                      >
+                        <WrenchIcon className="size-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {onToggleInspector && (
+            <button
+              type="button"
+              onClick={onToggleInspector}
+              aria-label="Console & DevTools"
+              title="Console & Network / Chromium DevTools (F12)"
+              className={cn(
+                'h-7 px-2 rounded-sm inline-flex items-center gap-1 text-xs transition-[transform,background-color,color,border-color] duration-150 ease-out active:scale-95 motion-reduce:transition-none',
+                isInspectorOpen
+                  ? 'bg-primary text-high border border-border'
+                  : 'text-low hover:text-normal hover:bg-primary/70'
+              )}
+            >
+              <TerminalIcon className="size-3.5" weight="bold" />
+              {errorCount > 0 && (
+                <span className="rounded-full bg-error/20 px-1 text-[10px] font-ibm-plex-mono text-error">
+                  {errorCount}
+                </span>
+              )}
+            </button>
           )}
+
+          {onCaptureScreenshot && (
+            <button
+              type="button"
+              onClick={onCaptureScreenshot}
+              aria-label="Chụp ảnh đính kèm vào Chat"
+              title={
+                screenshotSavedLabel
+                  ? `Đã đính kèm: ${screenshotSavedLabel}`
+                  : 'Chụp ảnh màn hình đính kèm vào Chat & Artifacts'
+              }
+              className={cn(
+                'size-7 rounded-sm inline-flex items-center justify-center transition-[transform,background-color,color] duration-150 ease-out active:scale-95 motion-reduce:transition-none',
+                screenshotSavedLabel
+                  ? 'text-emerald-400 bg-emerald-500/15'
+                  : 'text-low hover:text-normal hover:bg-primary/70'
+              )}
+            >
+              {screenshotSavedLabel ? (
+                <CheckIcon className="size-3.5" weight="bold" />
+              ) : (
+                <CameraIcon className="size-3.5" />
+              )}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onOpenInNewTab}
+            aria-label={t('preview.toolbar.openInTab')}
+            title={t('preview.toolbar.openInTab')}
+            className="size-7 rounded-sm inline-flex items-center justify-center text-low hover:text-normal hover:bg-primary/70 transition-[transform,background-color,color] duration-150 ease-out active:scale-95 motion-reduce:transition-none"
+          >
+            <ArrowSquareOutIcon className="size-3.5" />
+          </button>
         </div>
       </div>
 
-      {/* Content area */}
+      {/* Full-Bleed Edge-to-Edge Viewport Area */}
       <div
         ref={containerRef}
         className={cn(
-          'flex-1 min-h-0 relative px-double pb-double',
-          screenSize === 'mobile' ? 'overflow-hidden' : 'overflow-auto'
+          'flex-1 min-h-0 relative flex flex-col',
+          isFullBleed
+            ? 'p-0 overflow-hidden'
+            : screenSize === 'mobile'
+              ? 'p-4 overflow-hidden bg-secondary/40'
+              : 'p-4 overflow-auto bg-secondary/40'
         )}
       >
-        {showIframeContent ? (
-          <div
-            className={cn(
-              'h-full',
-              screenSize === 'desktop' ? '' : 'flex items-center justify-center'
-            )}
-          >
-            {screenSize === 'mobile' ? (
-              // Phone frame for mobile mode - scales down to fit container
+        <div
+          className={cn(
+            'flex-1 min-h-0',
+            isFullBleed
+              ? 'w-full h-full'
+              : 'flex items-center justify-center'
+          )}
+        >
+          {screenSize === 'mobile' ? (
+            <div
+              className="bg-primary rounded-[2rem] p-3 shadow-xl border border-border origin-center"
+              style={{
+                transform:
+                  mobileScale < 1 ? `scale(${mobileScale})` : undefined,
+              }}
+            >
               <div
-                className="bg-primary rounded-[2rem] p-3 shadow-xl origin-center"
-                style={{
-                  transform:
-                    mobileScale < 1 ? `scale(${mobileScale})` : undefined,
-                }}
+                className="rounded-[1.5rem] overflow-hidden"
+                style={{ width: MOBILE_WIDTH, height: MOBILE_HEIGHT }}
               >
-                <div
-                  className="rounded-[1.5rem] overflow-hidden"
-                  style={{ width: MOBILE_WIDTH, height: MOBILE_HEIGHT }}
-                >
-                  <iframe
-                    ref={iframeRef}
-                    src={url}
-                    title={t('preview.browser.title')}
-                    className="w-full h-full border-0"
-                    sandbox={PREVIEW_IFRAME_SANDBOX}
-                    referrerPolicy="no-referrer"
-                    onLoad={onIframeLoad}
-                  />
-                </div>
+                {browserSlot}
               </div>
-            ) : (
-              // Desktop and responsive modes
-              <div
-                className={cn(
-                  'rounded-sm border overflow-hidden relative',
-                  screenSize === 'responsive' && 'shadow-lg'
-                )}
-                style={getIframeContainerStyle()}
-              >
-                <iframe
-                  ref={iframeRef}
-                  src={url}
-                  title={t('preview.browser.title')}
-                  className={cn(
-                    'w-full h-full border-0',
-                    isResizing && 'pointer-events-none'
-                  )}
-                  sandbox={PREVIEW_IFRAME_SANDBOX}
-                  referrerPolicy="no-referrer"
-                  onLoad={onIframeLoad}
-                />
-
-                {/* Resize handles for responsive mode */}
-                {screenSize === 'responsive' && (
-                  <>
-                    {/* Right edge handle */}
-                    <div
-                      className="absolute top-0 right-0 w-2 h-full cursor-ew-resize hover:bg-brand/30 transition-colors"
-                      onMouseDown={onResizeStart('right')}
-                      onTouchStart={onResizeStart('right')}
-                    />
-                    {/* Bottom edge handle */}
-                    <div
-                      className="absolute bottom-0 left-0 w-full h-2 cursor-ns-resize hover:bg-brand/30 transition-colors"
-                      onMouseDown={onResizeStart('bottom')}
-                      onTouchStart={onResizeStart('bottom')}
-                    />
-                    {/* Corner handle */}
-                    <div
-                      className="absolute bottom-0 right-0 w-4 h-4 cursor-nwse-resize hover:bg-brand/30 transition-colors"
-                      onMouseDown={onResizeStart('corner')}
-                      onTouchStart={onResizeStart('corner')}
-                    />
-                  </>
-                )}
-              </div>
-            )}
-          </div>
-        ) : (
-          <div className="w-full h-full flex flex-col items-center justify-center gap-base text-low">
-            {isLoading || isWaitingForDelay ? (
-              <>
-                <SpinnerIcon className="size-icon-lg animate-spin text-brand" />
-                <p className="text-sm">
-                  {isStarting
-                    ? t('preview.loading.startingServer')
-                    : isWaitingForDelay
-                      ? t('preview.loading.loadingPreview')
-                      : t('preview.loading.waitingForServer')}
-                </p>
-                {allowManualUrl && !autoDetectedUrl && (
-                  <p className="text-sm text-low mt-base">
-                    {t('preview.loading.manualUrlHint')}
-                  </p>
-                )}
-              </>
-            ) : hasDevScript ? (
-              <>
-                <p>{t('preview.noServer.title')}</p>
-                {hasFailedDevServer && handleFixDevScript ? (
-                  <PrimaryButton
-                    variant="tertiary"
-                    value={t('scriptFixer.fixScript')}
-                    actionIcon={WrenchIcon}
-                    onClick={handleFixDevScript}
+            </div>
+          ) : (
+            <div
+              className={cn(
+                'relative w-full h-full overflow-hidden',
+                screenSize === 'responsive' &&
+                  'rounded-md border border-border shadow-lg'
+              )}
+              style={getViewportContainerStyle()}
+            >
+              {browserSlot}
+              {screenSize === 'responsive' && (
+                <>
+                  <div
+                    className="absolute top-0 right-0 w-2 h-full cursor-ew-resize hover:bg-brand/30 transition-colors"
+                    onMouseDown={onResizeStart('right')}
+                    onTouchStart={onResizeStart('right')}
                   />
-                ) : (
-                  <PrimaryButton
-                    value={t('attempt.actions.startDevServer')}
-                    actionIcon={PlayIcon}
-                    onClick={onStart}
+                  <div
+                    className="absolute bottom-0 left-0 w-full h-2 cursor-ns-resize hover:bg-brand/30 transition-colors"
+                    onMouseDown={onResizeStart('bottom')}
+                    onTouchStart={onResizeStart('bottom')}
                   />
-                )}
-              </>
-            ) : (
-              <div className="flex flex-col gap-double p-double max-w-md">
-                <div className="flex flex-col gap-base">
-                  <p className="text-xl text-high max-w-xs">
-                    {t('preview.noServer.setupTitle')}
-                  </p>
-                  <p>{t('preview.noServer.setupPrompt')}</p>
-                </div>
-                <div className="flex flex-col gap-base">
-                  <div>
-                    <PrimaryButton
-                      value={t('preview.noServer.editDevScript')}
-                      onClick={handleEditDevScript}
-                    />
-                  </div>
-                  <a
-                    href="https://www.vibekanban.com/docs/core-features/testing-your-application"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-brand hover:text-brand-hover underline"
-                  >
-                    {t('preview.noServer.learnMore')}
-                  </a>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
+                  <div
+                    className="absolute bottom-0 right-0 w-4 h-4 cursor-nwse-resize hover:bg-brand/30 transition-colors"
+                    onMouseDown={onResizeStart('corner')}
+                    onTouchStart={onResizeStart('corner')}
+                  />
+                </>
+              )}
+            </div>
+          )}
+        </div>
+        {isInspectorOpen && inspectorSlot}
       </div>
     </div>
   );

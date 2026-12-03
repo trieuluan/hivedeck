@@ -47,8 +47,8 @@
     "build:npx-cli": "cd npx-cli && npm ci && npm run build",
     "check:npx-cli": "tsc --noEmit -p npx-cli/tsconfig.json",
     "prepack": "pnpm run build:npx && pnpm run build:npx-cli",
-    "tauri:dev": "if [ -f .env ]; then set -a && . ./.env && set +a; fi && export FRONTEND_PORT=3001 && export BACKEND_PORT=3002 && export VK_ALLOWED_ORIGINS=\"http://localhost:${FRONTEND_PORT}\" && export DISABLE_WORKTREE_CLEANUP=1 && export RUST_LOG=debug && cd crates/tauri-app && cargo tauri dev --config '{\"build\":{\"devUrl\":\"http://localhost:'\"${FRONTEND_PORT}\"'\"}}'",
-    "tauri:build": "cd crates/tauri-app && cargo tauri build",
+    "electron:dev": "if [ -f .env ]; then set -a && . ./.env && set +a; fi && bash scripts/dev-isolated.sh pnpm --filter @vibe/desktop-electron run dev",
+    "electron:build": "cargo build --release --bin server && pnpm --filter @vibe/local-web run build && pnpm --filter @vibe/desktop-electron run dist",
     "dev:isolated": "HIVEDECK_ISOLATED=1 pnpm run dev",
     "test:dev-isolated": "node --test scripts/dev-isolated.test.mjs",
     "probe:isolated": "python3 scripts/probe-isolated-mcp.py"

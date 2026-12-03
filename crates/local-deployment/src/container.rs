@@ -3068,6 +3068,30 @@ impl ContainerService for LocalContainerService {
                     instructions: None,
                 });
             }
+            if !captain && !servers.iter().any(|s| s.name == "hivedeck-preview") {
+                if let Ok(port) = utils::port_file::read_port_file("hivedeck").await {
+                    servers.push(executors::mcp_registry::InjectedMcpServer {
+                        name: "hivedeck-preview".to_string(),
+                        transport: "http".to_string(),
+                        command: None,
+                        args: vec![],
+                        url: Some(format!(
+                            "http://127.0.0.1:{port}/mcp/preview/{}",
+                            workspace.id
+                        )),
+                        headers: Default::default(),
+                        env: Default::default(),
+                        instructions: Some(
+                            "Built-in Chromium CDP browser in the user's HiveDeck Right Workbench. Use this closed loop for UI/UX mockups and live UI QA:\n\
+                            1. Live UI audit / QA: call preview_open(url), navigate with preview_snapshot + preview_click + preview_type + preview_scroll, verify preview_console & preview_network, then capture PNGs with preview_screenshot(filename) into $HIVEDECK_ARTIFACTS_DIR.\n\
+                            2. Visual self-inspection: preview_screenshot returns the absolute PNG file path—ALWAYS inspect those PNGs directly with your file-reading tool before designing or declaring UI work complete.\n\
+                            3. Interactive HTML mockups: write mockup.html / preview.html (and sibling assets) directly inside $HIVEDECK_ARTIFACTS_DIR and open them in the Chromium CDP browser via preview_open(url: \"artifact://mockup.html\")—never spin up an ad-hoc HTTP server or leave drafts in /tmp.\n\
+                            4. Multi-viewport verification: use preview_resize(width, height) (e.g. 1440x900 desktop, 768x1024 tablet, 390x844 mobile) + preview_screenshot to verify spacing, contrast, and overflow across viewports."
+                                .to_string(),
+                        ),
+                    });
+                }
+            }
             executors::mcp_oauth::spawn_background_instruction_probe(dir.clone(), plugins.clone());
             if matches!(cli, "gemini" | "qwen_code") && !servers.is_empty() {
                 let qwen = cli == "qwen_code";

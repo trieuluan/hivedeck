@@ -59,7 +59,7 @@ pub mod terminal;
 pub mod workspaces;
 
 pub fn router(deployment: DeploymentImpl) -> IntoMakeService<Router> {
-    let api_routes = Router::new()
+    let protected_api_routes = Router::new()
         .route("/health", get(health::health_check))
         .merge(config::router())
         .merge(artifacts::router())
@@ -67,6 +67,7 @@ pub fn router(deployment: DeploymentImpl) -> IntoMakeService<Router> {
         .merge(recurrent::router())
         .merge(kanban::router(&deployment))
         .merge(workspaces::router(&deployment))
+        .nest("/electron-browser", workspaces::browser::electron_host_router())
         .merge(execution_processes::router(&deployment))
         .merge(tags::router(&deployment))
         .merge(telegram::router())
@@ -90,6 +91,10 @@ pub fn router(deployment: DeploymentImpl) -> IntoMakeService<Router> {
         ))
         .layer(axum::middleware::from_fn(middleware::log_server_errors))
         .with_state(deployment.clone());
+
+    let api_routes = Router::new()
+        .nest("/artifact-preview", artifacts::preview_router(&deployment))
+        .merge(protected_api_routes);
 
     // ADR-030: MCP over streamable HTTP for the captain (loopback clients).
     let mcp_routes = mcp_http::router(&deployment).layer(ValidateRequestHeaderLayer::custom(

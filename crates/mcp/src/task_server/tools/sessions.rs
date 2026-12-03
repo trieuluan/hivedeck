@@ -1218,6 +1218,7 @@ mod tests {
                 workspace_repos: vec![],
             }),
             mode: McpMode::Global,
+            default_workspace_id: None,
             headed_local_control: false,
         };
 

@@ -164,6 +164,7 @@ mod tests {
                 }],
             }),
             mode: McpMode::Orchestrator,
+            default_workspace_id: None,
             headed_local_control: false,
         }
     }

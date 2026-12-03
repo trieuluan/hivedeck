@@ -1,0 +1,28 @@
+{
+  "name": "@vibe/desktop-electron",
+  "productName": "HiveDeck",
+  "version": "0.3.0",
+  "private": true,
+  "description": "HiveDeck Electron desktop shell with in-process Chromium webview CDP bridge",
+  "main": "dist/main.cjs",
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "tsc --noEmit",
+    "dev": "node dev-runner.mjs",
+    "dev:window-only": "pnpm run build && ELECTRON_DEV=1 electron .",
+    "pack:app": "pnpm run build && electron-builder --dir",
+    "dist": "pnpm run build && electron-builder"
+  },
+  "dependencies": {
+    "electron-updater": "^6.3.9",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/ws": "^8.5.13",
+    "electron": "^35.2.0",
+    "electron-builder": "^26.0.12",
+    "esbuild": "^0.27.2",
+    "typescript": "^5.7.0"
+  }
+}

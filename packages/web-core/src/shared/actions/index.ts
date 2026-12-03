@@ -42,6 +42,8 @@ import {
   ArrowBendUpRightIcon,
   ProhibitIcon,
   RobotIcon,
+  ImageIcon,
+  GitBranchIcon,
 } from '@phosphor-icons/react';
 import { useDiffViewStore } from '@/shared/stores/useDiffViewStore';
 import { useWorkspaceDiffStore } from '@/shared/stores/useWorkspaceDiffStore';
@@ -569,16 +571,27 @@ export const Actions = {
 
   ToggleRightSidebar: {
     id: 'toggle-right-sidebar',
-    label: () =>
-      useUiPreferencesStore.getState().isRightSidebarVisible
-        ? 'Hide Right Sidebar'
-        : 'Show Right Sidebar',
+    label: 'Toggle Auxiliary Pane',
     icon: RightSidebarIcon,
     requiresTarget: ActionTargetType.NONE,
     isVisible: (ctx) => ctx.layoutMode === 'workspaces',
-    isActive: (ctx) => ctx.isRightSidebarVisible,
-    execute: () => {
-      useUiPreferencesStore.getState().toggleRightSidebar();
+    isActive: (ctx) => ctx.rightMainPanelMode !== null,
+    getLabel: (ctx) =>
+      ctx.rightMainPanelMode !== null
+        ? 'Hide Auxiliary Pane'
+        : 'Show Auxiliary Pane',
+    execute: (ctx) => {
+      const store = useUiPreferencesStore.getState();
+      const wsId = ctx.currentWorkspaceId ?? undefined;
+      if (!wsId) return;
+      const wsState = store.getWorkspacePanelState(wsId);
+      if (wsState.rightMainPanelMode !== null) {
+        store.setRightMainPanelMode(null, wsId);
+      } else {
+        const restoreTab =
+          wsState.openTabs[0] ?? RIGHT_MAIN_PANEL_MODES.CHANGES;
+        store.openAuxiliaryTab(restoreTab, wsId);
+      }
     },
   },
 
@@ -641,13 +654,60 @@ export const Actions = {
     isEnabled: (ctx) => !ctx.isCreateMode,
     getLabel: (ctx) =>
       ctx.rightMainPanelMode === RIGHT_MAIN_PANEL_MODES.PREVIEW
-        ? 'Hide Preview Panel'
-        : 'Show Preview Panel',
+        ? 'Hide Browser Panel'
+        : 'Show Browser Panel',
     execute: (ctx) => {
       useUiPreferencesStore
         .getState()
         .toggleRightMainPanelMode(
           RIGHT_MAIN_PANEL_MODES.PREVIEW,
+          ctx.currentWorkspaceId ?? undefined
+        );
+    },
+  },
+
+  ToggleArtifactsMode: {
+    id: 'toggle-artifacts-mode',
+    label: 'Toggle Artifacts Panel',
+    icon: ImageIcon,
+    shortcut: 'V A',
+    requiresTarget: ActionTargetType.NONE,
+    isVisible: (ctx) => !ctx.isCreateMode && ctx.layoutMode === 'workspaces',
+    isActive: (ctx) =>
+      ctx.rightMainPanelMode === RIGHT_MAIN_PANEL_MODES.ARTIFACTS,
+    isEnabled: (ctx) => !ctx.isCreateMode,
+    getLabel: (ctx) =>
+      ctx.rightMainPanelMode === RIGHT_MAIN_PANEL_MODES.ARTIFACTS
+        ? 'Hide Artifacts Panel'
+        : 'Show Artifacts Panel',
+    execute: (ctx) => {
+      useUiPreferencesStore
+        .getState()
+        .toggleRightMainPanelMode(
+          RIGHT_MAIN_PANEL_MODES.ARTIFACTS,
+          ctx.currentWorkspaceId ?? undefined
+        );
+    },
+  },
+
+  ToggleGitMode: {
+    id: 'toggle-git-mode',
+    label: 'Toggle Git & Notes Panel',
+    icon: GitBranchIcon,
+    shortcut: 'V G',
+    requiresTarget: ActionTargetType.NONE,
+    isVisible: (ctx) => !ctx.isCreateMode && ctx.layoutMode === 'workspaces',
+    isActive: (ctx) => ctx.rightMainPanelMode === RIGHT_MAIN_PANEL_MODES.GIT,
+    isEnabled: (ctx) => !ctx.isCreateMode,
+    getLabel: (ctx) =>
+      ctx.rightMainPanelMode === RIGHT_MAIN_PANEL_MODES.GIT
+        ? 'Hide Git & Notes Panel'
+        : 'Show Git & Notes Panel',
+    execute: (ctx) => {
+      useUiPreferencesStore
+        .getState()
+        .toggleRightMainPanelMode(
+          RIGHT_MAIN_PANEL_MODES.GIT,
           ctx.currentWorkspaceId ?? undefined
         );
     },
@@ -1600,14 +1660,6 @@ export const Actions = {
 export const NavbarActionGroups = {
   left: [Actions.ArchiveWorkspace] as NavbarItem[],
   right: [
-    Actions.ToggleDiffViewMode,
-    Actions.ToggleAllDiffs,
-    NavbarDivider,
-    Actions.ToggleLeftSidebar,
-    Actions.ToggleLeftMainPanel,
-    Actions.ToggleChangesMode,
-    Actions.ToggleLogsMode,
-    Actions.TogglePreviewMode,
     Actions.ToggleRightSidebar,
     NavbarDivider,
     Actions.SpawnOrchestrator,

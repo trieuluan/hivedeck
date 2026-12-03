@@ -373,6 +373,7 @@ mod tests {
             tool_router: ToolRouter::default(),
             context: None,
             mode: McpMode::Global,
+            default_workspace_id: None,
             headed_local_control: false,
         };
         (server, tags)

@@ -49,6 +49,7 @@ pub struct McpContext {
 pub enum McpMode {
     Global,
     Orchestrator,
+    Preview,
 }
 
 #[derive(Debug, Clone)]
@@ -57,6 +58,7 @@ pub struct McpServer {
     base_url: String,
     tool_router: ToolRouter<McpServer>,
     context: Option<McpContext>,
+    default_workspace_id: Option<Uuid>,
     mode: McpMode,
     /// Opt-in "headed local control" capability (launcher `--headed-local-control`).
     /// When enabled, Claude-Code-Headed direct-access identifiers (claude session
@@ -73,6 +75,7 @@ impl McpServer {
             base_url: base_url.to_string(),
             tool_router: Self::global_mode_router(),
             context: None,
+            default_workspace_id: None,
             mode: McpMode::Global,
             headed_local_control,
         }
@@ -84,8 +87,21 @@ impl McpServer {
             base_url: base_url.to_string(),
             tool_router: Self::orchestrator_mode_router(),
             context: None,
+            default_workspace_id: None,
             mode: McpMode::Orchestrator,
             headed_local_control,
+        }
+    }
+
+    pub fn new_preview(base_url: &str, default_workspace_id: Option<Uuid>) -> Self {
+        Self {
+            client: reqwest::Client::new(),
+            base_url: base_url.to_string(),
+            tool_router: Self::preview_mode_router(),
+            context: None,
+            default_workspace_id,
+            mode: McpMode::Preview,
+            headed_local_control: false,
         }
     }
 

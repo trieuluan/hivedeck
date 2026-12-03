@@ -1,0 +1,110 @@
+import { describe, expect, it, beforeEach } from 'vitest';
+import {
+  RIGHT_MAIN_PANEL_MODES,
+  useUiPreferencesStore,
+} from '../useUiPreferencesStore';
+import { useBrowserTabsStore } from '../useBrowserTabsStore';
+
+function createMemoryStorage(): Storage {
+  const map = new Map<string, string>();
+  return {
+    get length() {
+      return map.size;
+    },
+    clear() {
+      map.clear();
+    },
+    getItem(key: string) {
+      return map.get(key) ?? null;
+    },
+    key(index: number) {
+      return Array.from(map.keys())[index] ?? null;
+    },
+    removeItem(key: string) {
+      map.delete(key);
+    },
+    setItem(key: string, value: string) {
+      map.set(key, value);
+    },
+  };
+}
+
+describe('useUiPreferencesStore & useBrowserTabsStore', () => {
+  beforeEach(() => {
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: createMemoryStorage(),
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, 'window', {
+      value: {
+        matchMedia: () => ({ matches: false }),
+      },
+      configurable: true,
+      writable: true,
+    });
+    useBrowserTabsStore.setState({
+      tabsByWorkspace: {},
+      activeTabIdByWorkspace: {},
+    });
+  });
+
+  it('defines all five unified auxiliary pane modes', () => {
+    expect(RIGHT_MAIN_PANEL_MODES).toEqual({
+      CHANGES: 'changes',
+      LOGS: 'logs',
+      PREVIEW: 'preview',
+      ARTIFACTS: 'artifacts',
+      GIT: 'git',
+    });
+  });
+
+  it('defaults workspace to changes open tab', () => {
+    const state = useUiPreferencesStore.getState();
+    const wsState = state.getWorkspacePanelState('ws-default-test');
+    expect(wsState.openTabs).toEqual(['changes']);
+    expect(wsState.rightMainPanelMode).toBe('changes');
+    expect(wsState.isLeftMainPanelVisible).toBe(true);
+  });
+
+  it('opens and closes dynamic tabs cleanly and collapses pane when last tab closes', () => {
+    const wsId = 'ws-dynamic-tabs';
+    const store = useUiPreferencesStore.getState();
+
+    store.openAuxiliaryTab('preview', wsId);
+    let ws = useUiPreferencesStore.getState().getWorkspacePanelState(wsId);
+    expect(ws.openTabs).toEqual(['changes', 'preview']);
+    expect(ws.rightMainPanelMode).toBe('preview');
+
+    store.closeAuxiliaryTab('preview', wsId);
+    ws = useUiPreferencesStore.getState().getWorkspacePanelState(wsId);
+    expect(ws.openTabs).toEqual(['changes']);
+    expect(ws.rightMainPanelMode).toBe('changes');
+
+    store.closeAuxiliaryTab('changes', wsId);
+    ws = useUiPreferencesStore.getState().getWorkspacePanelState(wsId);
+    expect(ws.openTabs).toEqual([]);
+    expect(ws.rightMainPanelMode).toBeNull();
+    expect(ws.isLeftMainPanelVisible).toBe(true);
+  });
+
+  it('protects foreground manual browser tab when agent opens another URL', () => {
+    const wsId = 'ws-browser-tabs';
+    const store = useBrowserTabsStore.getState();
+
+    const manualId = store.createTab(wsId, 'https://www.google.com', {
+      activate: true,
+      agentControlled: false,
+    });
+
+    const result = store.openFromAgent(wsId, 'http://localhost:3000/checkout');
+    expect(result.openedInBackground).toBe(true);
+    expect(result.tabId).not.toBe(manualId);
+
+    const tabs = useBrowserTabsStore.getState().tabsByWorkspace[wsId];
+    expect(tabs).toHaveLength(2);
+    expect(useBrowserTabsStore.getState().activeTabIdByWorkspace[wsId]).toBe(
+      manualId
+    );
+  });
+});

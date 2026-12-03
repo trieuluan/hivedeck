@@ -79,52 +79,35 @@ echo "   - npx-cli/dist/$PLATFORM/hivedeck.zip"
 echo "   - npx-cli/dist/$PLATFORM/hivedeck-mcp.zip"
 echo "   - npx-cli/dist/$PLATFORM/hivedeck-review.zip"
 
-# Optionally build the Tauri desktop app
+# Optionally build the Electron desktop app
 if [[ "$1" == "--desktop" || "$1" == "--all" ]]; then
-  # Map to Tauri platform naming
   case "$OS" in
-    macos) TAURI_OS="darwin" ;;
-    linux) TAURI_OS="linux" ;;
-    *) TAURI_OS="$OS" ;;
+    macos) DESKTOP_OS="darwin" ;;
+    linux) DESKTOP_OS="linux" ;;
+    *) DESKTOP_OS="$OS" ;;
   esac
   case "$ARCH" in
-    arm64) TAURI_ARCH="aarch64" ;;
-    x64) TAURI_ARCH="x86_64" ;;
-    *) TAURI_ARCH="$ARCH" ;;
+    arm64) DESKTOP_ARCH="aarch64" ;;
+    x64) DESKTOP_ARCH="x86_64" ;;
+    *) DESKTOP_ARCH="$ARCH" ;;
   esac
-  TAURI_PLATFORM="${TAURI_OS}-${TAURI_ARCH}"
+  DESKTOP_PLATFORM="${DESKTOP_OS}-${DESKTOP_ARCH}"
 
   echo ""
-  echo "🖥️  Building Tauri desktop app for $TAURI_PLATFORM..."
+  echo "🖥️  Building Electron desktop app for $DESKTOP_PLATFORM..."
 
-  # Replace the updater endpoint placeholder with a dummy URL for local builds
-  # (CI injects the real R2 URL; locally the updater is non-functional)
-  TAURI_CONF="crates/tauri-app/tauri.conf.json"
-  node -e "
-    const fs = require('fs');
-    const conf = JSON.parse(fs.readFileSync('$TAURI_CONF', 'utf8'));
-    conf.plugins.updater.endpoints = conf.plugins.updater.endpoints.map(e =>
-      e === '__TAURI_UPDATE_ENDPOINT__' ? 'https://localhost/disabled' : e
-    );
-    fs.writeFileSync('$TAURI_CONF', JSON.stringify(conf, null, 2) + '\n');
-  "
+  pnpm --filter @vibe/desktop-electron run dist
 
-  cargo tauri build
+  DESKTOP_DIST="npx-cli/dist/desktop/$DESKTOP_PLATFORM"
+  mkdir -p "$DESKTOP_DIST"
 
-  # Restore tauri.conf.json
-  git checkout -- "$TAURI_CONF"
-
-  TAURI_DIST="npx-cli/dist/tauri/$TAURI_PLATFORM"
-  mkdir -p "$TAURI_DIST"
-
-  BUNDLE_DIR="${CARGO_TARGET_DIR}/release/bundle"
-  # Copy updater artifacts (tar.gz bundles or NSIS exe)
-  find "$BUNDLE_DIR" -name "*.app.tar.gz" ! -name "*.sig" -exec cp {} "$TAURI_DIST/" \; 2>/dev/null || true
-  find "$BUNDLE_DIR" -name "*.AppImage.tar.gz" ! -name "*.sig" -exec cp {} "$TAURI_DIST/" \; 2>/dev/null || true
-  find "$BUNDLE_DIR" -name "*-setup.exe" -exec cp {} "$TAURI_DIST/" \; 2>/dev/null || true
+  cp packages/desktop-electron/release/*.dmg "$DESKTOP_DIST/" 2>/dev/null || true
+  cp packages/desktop-electron/release/*.zip "$DESKTOP_DIST/" 2>/dev/null || true
+  cp packages/desktop-electron/release/*.AppImage "$DESKTOP_DIST/" 2>/dev/null || true
+  cp packages/desktop-electron/release/*.exe "$DESKTOP_DIST/" 2>/dev/null || true
 
   echo "✅ Desktop app built:"
-  ls -la "$TAURI_DIST/"
+  ls -la "$DESKTOP_DIST/"
 fi
 
 echo ""

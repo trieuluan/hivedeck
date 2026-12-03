@@ -8,38 +8,41 @@ import {
 } from 'react';
 import {
   PreviewBrowser,
+  DESKTOP_MIN_WIDTH,
   MOBILE_WIDTH,
   MOBILE_HEIGHT,
   PHONE_FRAME_PADDING,
 } from '@vibe/ui/components/PreviewBrowser';
+import {
+  ElectronBrowserView,
+  type BrowserDesktopViewport,
+  type BrowserTabDescriptor,
+  type ElectronBrowserViewHandle,
+} from '@vibe/ui/components/ElectronBrowserView';
+import { getDesktopBridge } from '@vibe/ui/lib/platform';
+import { useCdpBrowser } from './useCdpBrowser';
 import { usePreviewDevServer } from '@/features/workspace/model/hooks/usePreviewDevServer';
 import { usePreviewUrl } from '@/shared/hooks/usePreviewUrl';
-import { useIsMobile } from '@/shared/hooks/useIsMobile';
 import {
   usePreviewSettings,
   type ScreenSize,
 } from '@/shared/hooks/usePreviewSettings';
 import { useLogStream } from '@/shared/hooks/useLogStream';
 import { useUiPreferencesStore } from '@/shared/stores/useUiPreferencesStore';
+import { useBrowserTabsStore } from '@/shared/stores/useBrowserTabsStore';
 import { useWorkspaceContext } from '@/shared/hooks/useWorkspaceContext';
 import { useUserSystem } from '@/shared/hooks/useUserSystem';
 import { useHostId } from '@/shared/providers/HostIdProvider';
 import { ScriptFixerDialog } from '@/shared/dialogs/scripts/ScriptFixerDialog';
 import { usePreviewNavigation } from '@/shared/hooks/usePreviewNavigation';
 import { PreviewDevToolsBridge } from '@/shared/lib/previewDevToolsBridge';
-import { useInspectModeStore } from '@/features/workspace-chat/model/store/useInspectModeStore';
 import type { PreviewDevToolsMessage } from '@/shared/types/previewDevTools';
 
 const MIN_RESPONSIVE_WIDTH = 320;
 const MIN_RESPONSIVE_HEIGHT = 480;
+const PREVIEW_IFRAME_SANDBOX =
+  'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals';
 
-const noop = () => {};
-
-/**
- * Hostnames that are considered loopback/local.
- * Kept in sync with `LOOPBACK_HOSTS` in usePreviewUrl.ts and
- * `is_loopback_redirect_host` in the Rust preview-proxy crate.
- */
 const LOOPBACK_HOSTS = new Set([
   'localhost',
   '127.0.0.1',
@@ -50,9 +53,20 @@ const LOOPBACK_HOSTS = new Set([
   '::',
 ]);
 
-function parsePreviewUrl(rawUrl: string, baseUrl?: string): URL | null {
-  const trimmed = rawUrl.trim();
-  if (!trimmed) return null;
+function normalizeOmniboxUrl(
+  rawInput: string,
+  baseUrl?: string,
+  workspaceId?: string
+): string {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return 'about:blank';
+
+  if (/^artifact:\/\//i.test(trimmed) && workspaceId) {
+    const rel = trimmed.replace(/^artifact:\/\//i, '').replace(/^\/+/, '');
+    if (rel) {
+      return `${window.location.origin}/api/artifact-preview/${workspaceId}/${rel}`;
+    }
+  }
 
   try {
     const parsed = new URL(trimmed);
@@ -60,10 +74,10 @@ function parsePreviewUrl(rawUrl: string, baseUrl?: string): URL | null {
       (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
       parsed.hostname
     ) {
-      return parsed;
+      return parsed.toString();
     }
   } catch {
-    // Keep going.
+    // fallback below
   }
 
   if (
@@ -73,119 +87,60 @@ function parsePreviewUrl(rawUrl: string, baseUrl?: string): URL | null {
     baseUrl
   ) {
     try {
-      return new URL(trimmed, baseUrl);
+      return new URL(trimmed, baseUrl).toString();
     } catch {
-      return null;
+      // fallback below
     }
   }
 
-  if (!trimmed.includes('://')) {
-    try {
-      return new URL(`http://${trimmed}`);
-    } catch {
-      return null;
-    }
+  if (/^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|:\d+|[a-z0-9-]+:\d+)/i.test(trimmed)) {
+    const withHost = trimmed.startsWith(':') ? `localhost${trimmed}` : trimmed;
+    return `http://${withHost}`;
   }
 
-  return null;
+  if (/^[^\s]+\.[^\s]+$/.test(trimmed)) {
+    return `https://${trimmed}`;
+  }
+
+  return `https://www.google.com/search?q=${encodeURIComponent(trimmed)}`;
 }
 
-function normalizePreviewUrl(rawUrl: string, baseUrl?: string): string | null {
-  return parsePreviewUrl(rawUrl, baseUrl)?.toString() ?? null;
-}
-
-function stripPreviewRefreshParam(rawUrl: string): string | null {
-  try {
-    const url = new URL(rawUrl);
-    url.searchParams.delete('_refresh');
-    return url.toString();
-  } catch {
-    return null;
+function base64ToPngFile(pngBase64: string, filename: string): File {
+  const binary = window.atob(pngBase64);
+  const len = binary.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
   }
-}
-
-/**
- * Transform a proxy URL back to the dev server URL.
- * Proxy format: http://{devPort}.localhost:{proxyPort}{path}?_refresh=...
- * Dev format:   http://localhost:{devPort}{path}
- */
-function transformProxyUrlToDevUrl(
-  proxyUrl: string,
-  devPort: string
-): string | null {
-  try {
-    const url = new URL(proxyUrl);
-
-    const hostnameParts = url.hostname.split('.');
-    if (
-      hostnameParts.length < 2 ||
-      !hostnameParts.slice(1).join('.').startsWith('localhost')
-    ) {
-      return null;
-    }
-
-    url.searchParams.delete('_refresh');
-
-    const devUrl = new URL(`http://localhost${url.pathname}`);
-
-    const search = url.searchParams.toString();
-    if (search) {
-      devUrl.search = search;
-    }
-
-    if (url.hash) {
-      devUrl.hash = url.hash;
-    }
-
-    if (devPort !== '80') {
-      devUrl.port = devPort;
-    }
-
-    return devUrl.toString();
-  } catch {
-    return null;
-  }
-}
-
-function getTargetDevPort(url: URL, previewProxyPort?: number): string {
-  const hostnameParts = url.hostname.split('.');
-  const hasLocalhostSuffix =
-    hostnameParts.length >= 2 &&
-    hostnameParts.slice(1).join('.').startsWith('localhost');
-
-  if (
-    hasLocalhostSuffix &&
-    (!previewProxyPort || url.port === String(previewProxyPort))
-  ) {
-    const tokenPort = hostnameParts[0]?.split('--')[0];
-    if (tokenPort && /^\d+$/.test(tokenPort)) {
-      return tokenPort;
-    }
-  }
-
-  return url.port || (url.protocol === 'https:' ? '443' : '80');
+  return new File([bytes], filename, { type: 'image/png' });
 }
 
 interface PreviewBrowserContainerProps {
   workspaceId: string;
+  projectKey?: string;
   className: string;
 }
 
 export function PreviewBrowserContainer({
   workspaceId,
+  projectKey = 'default',
   className,
 }: PreviewBrowserContainerProps) {
-  // ─── Data Sources ───────────────────────────────────────────────────────────
-  // Workspace context, preview proxy config, dev server state, log streams,
-  // URL auto-detection, and preview settings (override URL, screen size).
-
   const previewRefreshKey = useUiPreferencesStore((s) => s.previewRefreshKey);
-  const isMobile = useIsMobile();
-  const [mobileUrlExpanded, setMobileUrlExpanded] = useState(false);
   const triggerPreviewRefresh = useUiPreferencesStore(
     (s) => s.triggerPreviewRefresh
   );
   const { repos, workspaceId: activeWorkspaceId } = useWorkspaceContext();
+  const targetWorkspaceId = activeWorkspaceId ?? workspaceId;
+
+  const desktopBridge = getDesktopBridge();
+  const isElectron = desktopBridge !== null;
+
+  const browserViewRef = useRef<ElectronBrowserViewHandle>(null);
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+  const urlInputRef = useRef<HTMLInputElement>(null);
+  const [isInspectorOpen, setIsInspectorOpen] = useState(false);
+
   const { previewProxyPort } = useUserSystem();
   const hostId = useHostId();
 
@@ -196,11 +151,10 @@ export function PreviewBrowserContainer({
     isStopping,
     runningDevServers,
     devServerProcesses,
-  } = usePreviewDevServer(activeWorkspaceId ?? workspaceId);
+  } = usePreviewDevServer(targetWorkspaceId);
 
   const primaryDevServer = useMemo(() => {
     if (runningDevServers.length === 0) return undefined;
-
     return runningDevServers.reduce((latest, current) =>
       new Date(current.started_at).getTime() >
       new Date(latest.started_at).getTime()
@@ -208,10 +162,10 @@ export function PreviewBrowserContainer({
         : latest
     );
   }, [runningDevServers]);
+
   const { logs } = useLogStream(primaryDevServer?.id ?? '');
   const urlInfo = usePreviewUrl(logs, previewProxyPort ?? undefined);
 
-  // Detect failed dev server process (failed status or completed with non-zero exit code)
   const failedDevServerProcess = devServerProcesses.find(
     (p) =>
       p.status === 'failed' ||
@@ -219,311 +173,110 @@ export function PreviewBrowserContainer({
   );
   const hasFailedDevServer = Boolean(failedDevServerProcess);
 
-  // Preview settings (URL override and screen size)
   const {
     overrideUrl,
     hasOverride,
     setOverrideUrl,
-    clearOverride,
     screenSize,
     responsiveDimensions,
     setScreenSize,
     setResponsiveDimensions,
-  } = usePreviewSettings(activeWorkspaceId ?? workspaceId);
+  } = usePreviewSettings(targetWorkspaceId);
 
-  // ─── URL Bar State ──────────────────────────────────────────────────────────
-  // effectiveUrl:       The override URL (if set) or the auto-detected dev server URL.
-  // urlInputValue:      Local state for the URL bar text. Decoupled from effectiveUrl
-  //                     so that external URL changes don't disrupt the user while typing.
-  // Use override URL if set, otherwise fall back to auto-detected
-  const effectiveUrl = hasOverride ? overrideUrl : urlInfo?.url;
-  const effectiveParsedUrl = useMemo(
-    () =>
-      effectiveUrl
-        ? parsePreviewUrl(effectiveUrl, urlInfo?.url ?? undefined)
-        : null,
-    [effectiveUrl, urlInfo?.url]
+  const browserTabs = useBrowserTabsStore(
+    (s) => s.tabsByWorkspace[targetWorkspaceId]
   );
-  const devServerPort = useMemo(() => {
-    if (!effectiveParsedUrl) {
-      return null;
-    }
-    // When user has overridden the URL, derive port from their URL, not auto-detected.
-    if (!hasOverride && urlInfo?.port != null) {
-      return String(urlInfo.port);
-    }
-    return (
-      effectiveParsedUrl.port ||
-      (effectiveParsedUrl.protocol === 'https:' ? '443' : '80')
-    );
-  }, [hasOverride, urlInfo?.port, effectiveParsedUrl]);
+  const activeBrowserTabId = useBrowserTabsStore(
+    (s) => s.activeTabIdByWorkspace[targetWorkspaceId] ?? ''
+  );
+  const ensureInitialTab = useBrowserTabsStore((s) => s.ensureInitialTab);
+  const updateTab = useBrowserTabsStore((s) => s.updateTab);
 
-  // Whether the preview URL targets a loopback address.
-  // Loopback previews use the subdomain proxy (origin isolation, devtools
-  // script injection, header stripping, SPA bridge navigation).
-  // Non-loopback previews (e.g. Coder port-forwarded URLs) load directly
-  // in the iframe — intentionally degraded: no bridge, no injected scripts,
-  // no Eruda/inspect mode, no SPA navigation via postMessage.
-  const isLoopbackPreview = useMemo(() => {
-    if (!effectiveParsedUrl) return true;
-    return LOOPBACK_HOSTS.has(effectiveParsedUrl.hostname);
-  }, [effectiveParsedUrl]);
+  // Ensure at least one browser tab exists for this workspace
+  useEffect(() => {
+    const seedUrl =
+      (hasOverride ? overrideUrl : urlInfo?.url) ?? 'https://www.google.com';
+    ensureInitialTab(targetWorkspaceId, seedUrl);
+  }, [ensureInitialTab, hasOverride, overrideUrl, targetWorkspaceId, urlInfo?.url]);
 
-  const iframeUrl = useMemo(() => {
-    if (!effectiveParsedUrl || !devServerPort) {
-      return undefined;
-    }
-
-    // Non-loopback URLs (e.g. Coder port-forwarded URLs like
-    // https://4000--workspace--user.coder.example.com) can be loaded
-    // directly — subdomain proxy routing only works for localhost.
-    if (!isLoopbackPreview) {
-      const directUrl = new URL(effectiveParsedUrl.toString());
-      directUrl.searchParams.set('_refresh', String(previewRefreshKey));
-      return directUrl.toString();
-    }
-
-    // Loopback URLs need the preview proxy for origin isolation
-    if (!previewProxyPort) return undefined;
-
-    // Don't proxy to HiveDeck's own ports (would create infinite loop)
-    const hiveDeckPort = window.location.port || '80';
-    if (devServerPort === hiveDeckPort) {
-      console.warn(
-        `[Preview] Ignoring dev server URL with same port as HiveDeck (${devServerPort}). ` +
-          'This usually means the dev server failed to start or reported the wrong port.'
-      );
-      return undefined;
-    }
-
-    // Also check if it's the preview proxy port itself
-    if (devServerPort === String(previewProxyPort)) {
-      console.warn(
-        `[Preview] Ignoring dev server URL with same port as preview proxy (${devServerPort}).`
-      );
-      return undefined;
-    }
-
-    const path = effectiveParsedUrl.pathname + effectiveParsedUrl.search;
-
-    // Subdomain-based routing: the proxy extracts the port from the Host header
-    const hostToken =
-      hostId != null ? `${devServerPort}--${hostId}` : devServerPort;
-    const proxyUrl = new URL(
-      `http://${hostToken}.localhost:${previewProxyPort}${path}`
-    );
-    proxyUrl.searchParams.set('_refresh', String(previewRefreshKey));
-
-    return proxyUrl.toString();
-  }, [
-    devServerPort,
-    effectiveParsedUrl,
-    hostId,
-    isLoopbackPreview,
-    previewProxyPort,
-    previewRefreshKey,
-  ]);
-
-  const urlInputRef = useRef<HTMLInputElement>(null);
-  const [urlInputValue, setUrlInputValue] = useState(effectiveUrl ?? '');
-
-  // ─── Iframe Display Timing ──────────────────────────────────────────────────
-  // Controls when the iframe becomes visible after URL detection.
-  // Iframe display timing state
-  const [showIframe, setShowIframe] = useState(false);
-  const [allowManualUrl, setAllowManualUrl] = useState(false);
-  const [immediateLoad, setImmediateLoad] = useState(false);
-
-  // Inspect mode state
-  const isInspectMode = useInspectModeStore((s) => s.isInspectMode);
-  const toggleInspectMode = useInspectModeStore((s) => s.toggleInspectMode);
-  const setPendingComponentMarkdown = useInspectModeStore(
-    (s) => s.setPendingComponentMarkdown
+  const tabsList = useMemo(
+    () => browserTabs ?? [],
+    [browserTabs]
+  );
+  const activeTab = useMemo(
+    () => tabsList.find((t) => t.id === activeBrowserTabId) ?? tabsList[0],
+    [activeBrowserTabId, tabsList]
   );
 
-  // ─── Navigation Bridge ────────────────────────────────────────────────────
-  // The Rust proxy injects devtools_script.js into every iframe response.
-  // That script reports navigation events (URL changes, page ready) via postMessage.
-  // PreviewDevToolsBridge wraps the postMessage protocol for type-safe communication.
-  //
-  // For local previews we show a localhost dev URL in the URL bar.
-  // For host-scoped previews we keep showing the proxy URL.
-  //
-  // displayedPreviewUrl = best-known URL shown in toolbar/copy/open actions.
-  // Priority: iframe navigation (if present) then fallback URL.
-  //
-  // For local mode, navigation proxy URLs are transformed back to localhost URLs:
-  //   proxy:  http://4000.localhost:{proxyPort}/path
-  //   dev:    http://localhost:4000/path
-  // Eruda DevTools state
-  const [isErudaVisible, setIsErudaVisible] = useState(false);
-  const iframeRef = useRef<HTMLIFrameElement>(null);
+  const cdp = useCdpBrowser({
+    workspaceId: targetWorkspaceId,
+    iframeRef,
+  });
+
+  // Fallback iframe URL (when viewed outside Electron desktop)
+  const effectiveUrl = hasOverride
+    ? overrideUrl
+    : (activeTab?.url && activeTab.url !== 'about:blank'
+        ? activeTab.url
+        : urlInfo?.url);
+  const fallbackIframeUrl = useMemo(() => {
+    if (isElectron || !effectiveUrl) return undefined;
+    try {
+      const parsed = new URL(effectiveUrl);
+      if (!LOOPBACK_HOSTS.has(parsed.hostname) || !previewProxyPort) {
+        parsed.searchParams.set('_refresh', String(previewRefreshKey));
+        return parsed.toString();
+      }
+      const devPort =
+        parsed.port || (parsed.protocol === 'https:' ? '443' : '80');
+      const hostToken = hostId != null ? `${devPort}--${hostId}` : devPort;
+      const proxyUrl = new URL(
+        `http://${hostToken}.localhost:${previewProxyPort}${parsed.pathname}${parsed.search}`
+      );
+      proxyUrl.searchParams.set('_refresh', String(previewRefreshKey));
+      return proxyUrl.toString();
+    } catch {
+      return undefined;
+    }
+  }, [effectiveUrl, hostId, isElectron, previewProxyPort, previewRefreshKey]);
+
   const {
-    navigation,
-    isReady,
+    navigation: iframeNavigation,
     handleMessage: handleNavigationMessage,
     reset: resetNavigation,
   } = usePreviewNavigation();
   const bridgeRef = useRef<PreviewDevToolsBridge | null>(null);
-  const displayedPreviewUrl = useMemo(() => {
-    if (navigation?.url) {
-      // Non-loopback (direct) URLs: strip _refresh param and show as-is
-      if (!isLoopbackPreview) {
-        return stripPreviewRefreshParam(navigation.url) ?? navigation.url;
-      }
-      if (hostId != null) {
-        return stripPreviewRefreshParam(navigation.url) ?? navigation.url;
-      }
-      if (devServerPort) {
-        const transformed = transformProxyUrlToDevUrl(
-          navigation.url,
-          devServerPort
-        );
-        if (transformed) {
-          return transformed;
-        }
-      }
-    }
-
-    if (hostId != null && iframeUrl) {
-      return stripPreviewRefreshParam(iframeUrl) ?? iframeUrl;
-    }
-
-    return effectiveUrl ?? null;
-  }, [
-    devServerPort,
-    effectiveUrl,
-    hostId,
-    iframeUrl,
-    isLoopbackPreview,
-    navigation?.url,
-  ]);
-
-  const handleBridgeMessage = useCallback(
-    (message: PreviewDevToolsMessage) => {
-      handleNavigationMessage(message);
-    },
-    [handleNavigationMessage]
-  );
-
-  // ─── URL Sync Effect ──────────────────────────────────────────────────────
-  // Keeps urlInputValue in sync with displayed preview URL.
-  //   1. Skip if input is focused (user is typing)
-  //   2. Use displayedPreviewUrl otherwise
-  //
-  // NOTE: After resetNavigation() in handleUrlSubmit, there's a brief flash
-  // where the URL bar shows the old URL before the iframe reports the new URL.
-  // This is a known cosmetic limitation.
-  // Sync URL bar from effectiveUrl changes OR iframe navigation
-  useEffect(() => {
-    if (document.activeElement === urlInputRef.current) {
-      return;
-    }
-
-    setUrlInputValue(displayedPreviewUrl ?? '');
-  }, [displayedPreviewUrl]);
 
   useEffect(() => {
+    if (isElectron) return;
     bridgeRef.current = new PreviewDevToolsBridge(
-      handleBridgeMessage,
+      (msg: PreviewDevToolsMessage) => handleNavigationMessage(msg),
       iframeRef
     );
     bridgeRef.current.start();
-
     return () => {
       bridgeRef.current?.stop();
     };
-  }, [handleBridgeMessage]);
+  }, [handleNavigationMessage, isElectron]);
 
-  // Send inspect mode toggle to iframe
-  useEffect(() => {
-    const iframe = iframeRef.current;
-    if (!iframe?.contentWindow) return;
-
-    iframe.contentWindow.postMessage(
-      {
-        source: 'click-to-component',
-        type: 'toggle-inspect',
-        payload: { active: isInspectMode },
-      },
-      '*'
-    );
-  }, [isInspectMode]);
-
-  useEffect(() => {
-    const handleMessage = (event: MessageEvent) => {
-      if (event.source !== iframeRef.current?.contentWindow) return;
-      if (!event.data || event.data.source !== 'click-to-component') return;
-      if (event.data.type !== 'component-detected') return;
-
-      const { data } = event;
-
-      if (data.version === 2 && data.payload) {
-        const fenced = `\`\`\`vk-component\n${JSON.stringify(data.payload)}\n\`\`\``;
-        setPendingComponentMarkdown(fenced);
-      } else if (data.payload?.markdown) {
-        setPendingComponentMarkdown(data.payload.markdown);
-      }
-    };
-
-    window.addEventListener('message', handleMessage);
-    return () => window.removeEventListener('message', handleMessage);
-  }, [setPendingComponentMarkdown]);
-
-  // 10-second timeout to enable manual URL entry when no URL detected
-  useEffect(() => {
-    if (!runningDevServers.length) {
-      setAllowManualUrl(false);
-      return;
+  const displayedPreviewUrl = useMemo(() => {
+    if (isElectron) {
+      return activeTab?.url && activeTab.url !== 'about:blank'
+        ? activeTab.url
+        : (effectiveUrl ?? '');
     }
-    if (urlInfo?.url) return; // Already have URL
-    const timer = setTimeout(() => setAllowManualUrl(true), 10000);
-    return () => clearTimeout(timer);
-  }, [runningDevServers.length, urlInfo?.url]);
+    return iframeNavigation?.url ?? effectiveUrl ?? '';
+  }, [activeTab?.url, effectiveUrl, iframeNavigation?.url, isElectron]);
 
-  // Reset immediateLoad when server stops
+  const [urlInputValue, setUrlInputValue] = useState(displayedPreviewUrl);
+
   useEffect(() => {
-    if (!runningDevServers.length) {
-      setImmediateLoad(false);
-    }
-  }, [runningDevServers.length]);
+    if (document.activeElement === urlInputRef.current) return;
+    setUrlInputValue(displayedPreviewUrl);
+  }, [displayedPreviewUrl]);
 
-  // 2-second delay before showing iframe after URL detection
-  // When there's an override URL from scratch, wait for server to detect a URL first
-  // unless user has triggered an immediate load (refresh/submit)
-  useEffect(() => {
-    if (!effectiveUrl) {
-      setShowIframe(false);
-      return;
-    }
-
-    // If user has triggered immediate load (refresh/submit), show immediately after delay
-    // OR if no override (normal flow), show after delay once effectiveUrl is set
-    // OR if we have both override and auto-detected URL (server is ready), show after delay
-    // OR after timeout fallback when URL auto-detection never resolves.
-    const shouldShow =
-      immediateLoad || !hasOverride || Boolean(urlInfo?.url) || allowManualUrl;
-
-    if (!shouldShow) {
-      setShowIframe(false);
-      return;
-    }
-
-    setShowIframe(false);
-    const timer = setTimeout(() => setShowIframe(true), 2000);
-    return () => clearTimeout(timer);
-  }, [
-    effectiveUrl,
-    previewRefreshKey,
-    immediateLoad,
-    hasOverride,
-    urlInfo?.url,
-    allowManualUrl,
-  ]);
-
-  // Responsive resize state - use refs for values that shouldn't trigger re-renders
+  // Responsive & mobile sizing
   const [localDimensions, setLocalDimensions] = useState(responsiveDimensions);
-  const [isResizing, setIsResizing] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const isResizingRef = useRef(false);
   const resizeDirectionRef = useRef<'right' | 'bottom' | 'corner' | null>(null);
@@ -532,73 +285,90 @@ export function PreviewBrowserContainer({
   const startDimensionsRef = useRef<{ width: number; height: number } | null>(
     null
   );
-
-  // Store callback in ref to avoid effect re-runs when callback identity changes
   const setResponsiveDimensionsRef = useRef(setResponsiveDimensions);
+
   useEffect(() => {
     setResponsiveDimensionsRef.current = setResponsiveDimensions;
   }, [setResponsiveDimensions]);
 
-  // Keep ref in sync with state for use in event handlers
   useEffect(() => {
     localDimensionsRef.current = localDimensions;
   }, [localDimensions]);
 
-  // Sync local dimensions with prop when not resizing
   useEffect(() => {
     if (!isResizingRef.current) {
       setLocalDimensions(responsiveDimensions);
     }
   }, [responsiveDimensions]);
 
-  // Calculate scale for mobile preview to fit container
-  const [mobileScale, setMobileScale] = useState(1);
+  const [containerSize, setContainerSize] = useState<{
+    width: number;
+    height: number;
+  }>({ width: 0, height: 0 });
 
   useLayoutEffect(() => {
-    if (screenSize !== 'mobile' || !containerRef.current) {
-      setMobileScale(1);
-      return;
-    }
+    const el = containerRef.current;
+    if (!el) return;
 
-    const updateScale = () => {
-      const container = containerRef.current;
-      if (!container) return;
-
-      // Get available space (subtract padding from p-double which is typically 32px total)
-      const availableWidth = container.clientWidth - 32;
-      const availableHeight = container.clientHeight - 32;
-
-      // Total phone frame dimensions including padding
-      const totalFrameWidth = MOBILE_WIDTH + PHONE_FRAME_PADDING;
-      const totalFrameHeight = MOBILE_HEIGHT + PHONE_FRAME_PADDING;
-
-      // Calculate scale needed to fit
-      const scaleX = availableWidth / totalFrameWidth;
-      const scaleY = availableHeight / totalFrameHeight;
-      const scale = Math.min(scaleX, scaleY, 1); // Don't scale up, only down
-
-      setMobileScale(scale);
+    const updateSize = () => {
+      const node = containerRef.current;
+      if (!node) return;
+      const width = Math.floor(node.clientWidth);
+      const height = Math.floor(node.clientHeight);
+      setContainerSize((prev) =>
+        prev.width === width && prev.height === height
+          ? prev
+          : { width, height }
+      );
     };
 
-    updateScale();
-
-    // Observe container size changes
-    const resizeObserver = new ResizeObserver(updateScale);
-    resizeObserver.observe(containerRef.current);
-
+    updateSize();
+    const resizeObserver = new ResizeObserver(updateSize);
+    resizeObserver.observe(el);
     return () => resizeObserver.disconnect();
-  }, [screenSize]);
+  }, []);
 
-  // Handle resize events - register listeners once on mount
+  const mobileScale = useMemo(() => {
+    if (
+      screenSize !== 'mobile' ||
+      containerSize.width <= 0 ||
+      containerSize.height <= 0
+    ) {
+      return 1;
+    }
+    const availableWidth = Math.max(1, containerSize.width - 32);
+    const availableHeight = Math.max(1, containerSize.height - 32);
+    const scaleX = availableWidth / (MOBILE_WIDTH + PHONE_FRAME_PADDING);
+    const scaleY = availableHeight / (MOBILE_HEIGHT + PHONE_FRAME_PADDING);
+    return Math.min(scaleX, scaleY, 1);
+  }, [containerSize.height, containerSize.width, screenSize]);
+
+  const desktopViewport = useMemo<BrowserDesktopViewport | null>(() => {
+    if (
+      screenSize !== 'desktop' ||
+      containerSize.width <= 0 ||
+      containerSize.height <= 0 ||
+      containerSize.width >= DESKTOP_MIN_WIDTH
+    ) {
+      return null;
+    }
+    const scale = containerSize.width / DESKTOP_MIN_WIDTH;
+    return {
+      width: DESKTOP_MIN_WIDTH,
+      height: Math.max(1, Math.ceil(containerSize.height / scale)),
+      scale,
+    };
+  }, [containerSize.height, containerSize.width, screenSize]);
+
   useEffect(() => {
     const handleMove = (clientX: number, clientY: number) => {
       if (
         !isResizingRef.current ||
         !startPosRef.current ||
         !startDimensionsRef.current
-      )
+      ) {
         return;
-
+      }
       const direction = resizeDirectionRef.current;
       const deltaX = clientX - startPosRef.current.x;
       const deltaY = clientY - startPosRef.current.y;
@@ -606,59 +376,48 @@ export function PreviewBrowserContainer({
       setLocalDimensions(() => {
         let newWidth = startDimensionsRef.current!.width;
         let newHeight = startDimensionsRef.current!.height;
-
         if (direction === 'right' || direction === 'corner') {
-          // Double delta to compensate for centered element (grows on both sides)
           newWidth = Math.max(
             MIN_RESPONSIVE_WIDTH,
             startDimensionsRef.current!.width + deltaX * 2
           );
         }
-
         if (direction === 'bottom' || direction === 'corner') {
-          // Double delta to compensate for centered element (grows on both sides)
           newHeight = Math.max(
             MIN_RESPONSIVE_HEIGHT,
             startDimensionsRef.current!.height + deltaY * 2
           );
         }
-
         return { width: newWidth, height: newHeight };
       });
     };
 
-    const handleMouseMove = (e: MouseEvent) => {
-      handleMove(e.clientX, e.clientY);
-    };
-
-    const handleTouchMove = (e: TouchEvent) => {
+    const onMouseMove = (e: MouseEvent) => handleMove(e.clientX, e.clientY);
+    const onTouchMove = (e: TouchEvent) => {
       const touch = e.touches[0];
-      handleMove(touch.clientX, touch.clientY);
+      if (touch) handleMove(touch.clientX, touch.clientY);
     };
-
-    const handleEnd = () => {
+    const onEnd = () => {
       if (isResizingRef.current) {
         isResizingRef.current = false;
         resizeDirectionRef.current = null;
         startPosRef.current = null;
         startDimensionsRef.current = null;
-        setIsResizing(false);
         setResponsiveDimensionsRef.current(localDimensionsRef.current);
       }
     };
 
-    document.addEventListener('mousemove', handleMouseMove);
-    document.addEventListener('mouseup', handleEnd);
-    document.addEventListener('touchmove', handleTouchMove);
-    document.addEventListener('touchend', handleEnd);
-
+    document.addEventListener('mousemove', onMouseMove);
+    document.addEventListener('mouseup', onEnd);
+    document.addEventListener('touchmove', onTouchMove);
+    document.addEventListener('touchend', onEnd);
     return () => {
-      document.removeEventListener('mousemove', handleMouseMove);
-      document.removeEventListener('mouseup', handleEnd);
-      document.removeEventListener('touchmove', handleTouchMove);
-      document.removeEventListener('touchend', handleEnd);
+      document.removeEventListener('mousemove', onMouseMove);
+      document.removeEventListener('mouseup', onEnd);
+      document.removeEventListener('touchmove', onTouchMove);
+      document.removeEventListener('touchend', onEnd);
     };
-  }, []); // Empty deps - mount only, uses refs for all external values
+  }, []);
 
   const handleResizeStart = useCallback(
     (direction: 'right' | 'bottom' | 'corner') =>
@@ -666,9 +425,6 @@ export function PreviewBrowserContainer({
         e.preventDefault();
         isResizingRef.current = true;
         resizeDirectionRef.current = direction;
-        setIsResizing(true);
-
-        // Capture starting position and dimensions for delta-based resizing
         const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX;
         const clientY = 'touches' in e ? e.touches[0].clientY : e.clientY;
         startPosRef.current = { x: clientX, y: clientY };
@@ -677,199 +433,92 @@ export function PreviewBrowserContainer({
     []
   );
 
-  // ─── URL Bar Handlers ─────────────────────────────────────────────────────
-  // handleUrlSubmit flow:
-  //   1. Empty input → clear override, blur
-  //   2. Invalid URL → reject (stay focused so user can fix)
-  //   3. Same URL as current → noop, blur
-  //   4. New URL → resetNavigation() to force sync effect to fire when iframe
-  //      reports new URL
-  //   5. Same port as current → bridge goto (postMessage to iframe, SPA navigation)
-  //   6. Different port → set override URL (full iframe src change)
-  //
-  // WHY resetNavigation is needed: after blur + navigateTo, no React state changes
-  // occur, so the sync effect wouldn't fire without it. resetNavigation nullifies
-  // navigation.url → sync effect dependency changes → effect will fire when iframe
-  // reports new URL.
-  const handleUrlInputChange = useCallback((value: string) => {
-    setUrlInputValue(value);
-  }, []);
+  const navigateToUrl = useCallback(
+    (rawUrl: string) => {
+      const nextUrl = normalizeOmniboxUrl(
+        rawUrl,
+        displayedPreviewUrl,
+        targetWorkspaceId
+      );
+      if (nextUrl === 'about:blank') return;
+
+      if (isElectron && browserViewRef.current) {
+        browserViewRef.current.navigate(nextUrl);
+      } else {
+        setOverrideUrl(nextUrl);
+        resetNavigation();
+      }
+      if (activeTab) {
+        updateTab(targetWorkspaceId, activeTab.id, {
+          url: nextUrl,
+          isLoading: true,
+        });
+      }
+      setUrlInputValue(nextUrl);
+    },
+    [
+      activeTab,
+      displayedPreviewUrl,
+      isElectron,
+      resetNavigation,
+      setOverrideUrl,
+      targetWorkspaceId,
+      updateTab,
+    ]
+  );
 
   const handleUrlSubmit = useCallback(() => {
-    const trimmed = urlInputValue.trim();
-    if (!trimmed) {
-      clearOverride();
-      urlInputRef.current?.blur();
-      return;
-    }
-
-    const baseUrl = displayedPreviewUrl ?? undefined;
-    const normalizedInputUrl = parsePreviewUrl(trimmed, baseUrl);
-    if (!normalizedInputUrl) {
-      return;
-    }
-    const normalizedInput = normalizedInputUrl.toString();
-    const normalizedInputDevPort = getTargetDevPort(
-      normalizedInputUrl,
-      previewProxyPort ?? undefined
-    );
-    const normalizedInputDevUrl =
-      transformProxyUrlToDevUrl(normalizedInput, normalizedInputDevPort) ??
-      normalizedInput;
-    const normalizedInputDevParsed = parsePreviewUrl(normalizedInputDevUrl);
-    if (!normalizedInputDevParsed) {
-      return;
-    }
-
     urlInputRef.current?.blur();
-    const normalizedCurrentUrl = displayedPreviewUrl
-      ? normalizePreviewUrl(displayedPreviewUrl, baseUrl)
-      : null;
-    if (
-      normalizedCurrentUrl &&
-      normalizedInputDevUrl === normalizedCurrentUrl
-    ) {
-      if (hasOverride) {
-        clearOverride();
-      }
-      return;
-    }
+    if (!urlInputValue.trim()) return;
+    navigateToUrl(urlInputValue);
+  }, [navigateToUrl, urlInputValue]);
 
-    resetNavigation();
-
-    // Bridge SPA navigation only works when the proxy injects devtools_script.js
-    // into the iframe. Non-loopback URLs bypass the proxy entirely, so the bridge
-    // isn't available — fall through to setOverrideUrl for a full iframe reload.
-    if (
-      showIframe &&
-      iframeRef.current?.contentWindow &&
-      isLoopbackPreview &&
-      previewProxyPort &&
-      devServerPort != null &&
-      normalizedInputDevPort === devServerPort
-    ) {
-      const proxyPath =
-        normalizedInputDevParsed.pathname +
-        normalizedInputDevParsed.search +
-        normalizedInputDevParsed.hash;
-      const hostToken =
-        hostId != null
-          ? `${normalizedInputDevPort}--${hostId}`
-          : normalizedInputDevPort;
-      const proxyUrl = `http://${hostToken}.localhost:${previewProxyPort}${proxyPath}`;
-      bridgeRef.current?.navigateTo(proxyUrl);
-      return;
-    }
-
-    setOverrideUrl(normalizedInputDevUrl);
-    setImmediateLoad(true);
-  }, [
-    devServerPort,
-    urlInputValue,
-    displayedPreviewUrl,
-    hostId,
-    isLoopbackPreview,
-    hasOverride,
-    showIframe,
-    previewProxyPort,
-    clearOverride,
-    resetNavigation,
-    setOverrideUrl,
-  ]);
-
-  // handleUrlEscape: reverts URL bar to the current page URL and blurs,
-  // discarding whatever the user typed.
   const handleUrlEscape = useCallback(() => {
-    setUrlInputValue(displayedPreviewUrl ?? '');
+    setUrlInputValue(displayedPreviewUrl);
     urlInputRef.current?.blur();
   }, [displayedPreviewUrl]);
-
-  const handleStart = useCallback(() => {
-    start();
-  }, [start]);
-
-  const handleStop = useCallback(() => {
-    stop();
-  }, [stop]);
 
   const handleRefresh = useCallback(() => {
-    const canUseBridgeRefresh = Boolean(
-      showIframe &&
-        isReady &&
-        iframeRef.current?.contentWindow &&
-        bridgeRef.current
-    );
-
-    if (canUseBridgeRefresh) {
-      bridgeRef.current?.refresh();
+    if (isElectron && browserViewRef.current) {
+      browserViewRef.current.reload();
       return;
     }
-    setImmediateLoad(true);
+    if (bridgeRef.current && fallbackIframeUrl) {
+      bridgeRef.current.refresh();
+      return;
+    }
     triggerPreviewRefresh();
-  }, [triggerPreviewRefresh, showIframe, isReady]);
-
-  const handleClearOverride = useCallback(async () => {
-    await clearOverride();
-    setUrlInputValue('');
-  }, [clearOverride]);
+  }, [fallbackIframeUrl, isElectron, triggerPreviewRefresh]);
 
   const handleNavigateBack = useCallback(() => {
+    if (isElectron && browserViewRef.current) {
+      browserViewRef.current.goBack();
+      return;
+    }
     bridgeRef.current?.navigateBack();
-  }, []);
+  }, [isElectron]);
 
   const handleNavigateForward = useCallback(() => {
-    bridgeRef.current?.navigateForward();
-  }, []);
-
-  const sendErudaCommand = useCallback((visible: boolean) => {
-    const iframe = iframeRef.current;
-    if (!iframe?.contentWindow) return;
-
-    iframe.contentWindow.postMessage(
-      {
-        source: 'hivedeck',
-        command: visible ? 'show-eruda' : 'hide-eruda',
-      },
-      '*'
-    );
-  }, []);
-
-  const handleToggleEruda = useCallback(() => {
-    const newState = !isErudaVisible;
-    setIsErudaVisible(newState);
-    sendErudaCommand(newState);
-  }, [isErudaVisible, sendErudaCommand]);
-
-  // Re-send the current Eruda state when the iframe devtools bridge becomes ready.
-  useEffect(() => {
-    if (!isReady) return;
-    sendErudaCommand(isErudaVisible);
-  }, [isReady, isErudaVisible, sendErudaCommand]);
-
-  const handleIframeLoad = useCallback(() => {
-    // Initial postMessage can race with injected script startup on fresh loads.
-    window.setTimeout(() => {
-      sendErudaCommand(isErudaVisible);
-    }, 150);
-  }, [isErudaVisible, sendErudaCommand]);
-
-  const handleCopyUrl = useCallback(async () => {
-    if (!displayedPreviewUrl) return;
-
-    const normalizedUrl = normalizePreviewUrl(displayedPreviewUrl);
-    if (normalizedUrl) {
-      await navigator.clipboard.writeText(normalizedUrl);
+    if (isElectron && browserViewRef.current) {
+      browserViewRef.current.goForward();
+      return;
     }
-  }, [displayedPreviewUrl]);
+    bridgeRef.current?.navigateForward();
+  }, [isElectron]);
 
   const handleOpenInNewTab = useCallback(() => {
     if (!displayedPreviewUrl) return;
-
-    const normalizedUrl = normalizePreviewUrl(displayedPreviewUrl);
-    if (normalizedUrl) {
-      window.open(normalizedUrl, '_blank');
+    const normalized = normalizeOmniboxUrl(
+      displayedPreviewUrl,
+      undefined,
+      targetWorkspaceId
+    );
+    if (desktopBridge) {
+      void desktopBridge.openExternal(normalized);
+    } else {
+      window.open(normalized, '_blank');
     }
-  }, [displayedPreviewUrl]);
+  }, [desktopBridge, displayedPreviewUrl]);
 
   const handleScreenSizeChange = useCallback(
     (size: ScreenSize) => {
@@ -878,28 +527,53 @@ export function PreviewBrowserContainer({
     [setScreenSize]
   );
 
-  // ─── Navigation Reset on URL Change ────────────────────────────────────────
-  // Resets navigation state when the iframe URL changes (e.g., new dev server
-  // detected, user switched override). Prevents stale navigation data from the
-  // previous page.
+  const {
+    fetchConsoleLogs: fetchCdpConsoleLogs,
+    fetchNetworkErrors: fetchCdpNetworkErrors,
+    saveScreenshotBase64,
+  } = cdp;
 
-  const prevIframeUrlRef = useRef(iframeUrl);
   useEffect(() => {
-    if (prevIframeUrlRef.current !== iframeUrl) {
-      prevIframeUrlRef.current = iframeUrl;
-      resetNavigation();
+    if (!isInspectorOpen) return;
+    void fetchCdpConsoleLogs(false);
+    void fetchCdpNetworkErrors(false);
+    const interval = window.setInterval(() => {
+      void fetchCdpConsoleLogs(false);
+      void fetchCdpNetworkErrors(false);
+    }, 2500);
+    return () => window.clearInterval(interval);
+  }, [fetchCdpConsoleLogs, fetchCdpNetworkErrors, isInspectorOpen]);
+
+  const handleCaptureScreenshotToChat = useCallback(async () => {
+    if (isElectron && browserViewRef.current) {
+      const pngBase64 =
+        await browserViewRef.current.captureScreenshotBase64(false);
+      if (pngBase64) {
+        const filename = `browser-${Date.now()}.png`;
+        await saveScreenshotBase64(pngBase64, filename);
+        const file = base64ToPngFile(pngBase64, filename);
+        window.dispatchEvent(
+          new CustomEvent('hivedeck:attach-chat-files', {
+            detail: { workspaceId: targetWorkspaceId, files: [file] },
+          })
+        );
+        return;
+      }
     }
-  }, [iframeUrl, resetNavigation]);
+    cdp.triggerLegacyScreenshot();
+  }, [cdp, isElectron, saveScreenshotBase64, targetWorkspaceId]);
+
+  const handleTabUpdate = useCallback(
+    (tabId: string, patch: Partial<BrowserTabDescriptor>) => {
+      updateTab(targetWorkspaceId, tabId, patch);
+    },
+    [targetWorkspaceId, updateTab]
+  );
 
   // NOTE: handleEditDevScript and handleFixDevScript have identical bodies.
-  // This duplication is intentional — they may diverge in the future to support
-  // different dialog configurations (e.g., edit vs. auto-fix modes).
   const handleEditDevScript = useCallback(() => {
-    const targetWorkspaceId = activeWorkspaceId ?? workspaceId;
     if (!targetWorkspaceId || repos.length === 0) return;
-
     const sessionId = devServerProcesses[0]?.session_id;
-
     ScriptFixerDialog.show({
       scriptType: 'dev_server',
       repos,
@@ -907,15 +581,11 @@ export function PreviewBrowserContainer({
       sessionId,
       initialRepoId: repos.length === 1 ? repos[0].id : undefined,
     });
-  }, [activeWorkspaceId, workspaceId, repos, devServerProcesses]);
+  }, [targetWorkspaceId, repos, devServerProcesses]);
 
   const handleFixDevScript = useCallback(() => {
-    const targetWorkspaceId = activeWorkspaceId ?? workspaceId;
     if (!targetWorkspaceId || repos.length === 0) return;
-
-    // Get session ID from the latest dev server process
     const sessionId = devServerProcesses[0]?.session_id;
-
     ScriptFixerDialog.show({
       scriptType: 'dev_server',
       repos,
@@ -923,55 +593,151 @@ export function PreviewBrowserContainer({
       sessionId,
       initialRepoId: repos.length === 1 ? repos[0].id : undefined,
     });
-  }, [activeWorkspaceId, workspaceId, repos, devServerProcesses]);
+  }, [targetWorkspaceId, repos, devServerProcesses]);
+
+  const navigationState = isElectron
+    ? {
+        url: activeTab?.url ?? '',
+        title: activeTab?.title,
+        canGoBack: Boolean(activeTab?.canGoBack),
+        canGoForward: Boolean(activeTab?.canGoForward),
+      }
+    : iframeNavigation;
+
+  const totalErrors = cdp.consoleErrorCount + cdp.networkErrorCount;
+
+  const browserSlot = (
+    <ElectronBrowserView
+      ref={browserViewRef}
+      workspaceId={targetWorkspaceId}
+      projectKey={projectKey}
+      tabs={tabsList}
+      activeTabId={activeTab?.id ?? ''}
+      onTabUpdate={handleTabUpdate}
+      fallbackIframeRef={iframeRef}
+      fallbackIframeUrl={fallbackIframeUrl}
+      fallbackSandbox={PREVIEW_IFRAME_SANDBOX}
+      agentCursor={cdp.agentCursor}
+      agentActive={cdp.agentActive}
+      userTookOver={cdp.userTookOver}
+      awaitingSignIn={cdp.awaitingSignIn}
+      onToggleTakeOver={(active) => cdp.setTakeOver(active, activeTab?.id)}
+      onQuickOpenUrl={navigateToUrl}
+      autoDetectedUrl={urlInfo?.url ?? undefined}
+      desktopViewport={desktopViewport}
+    />
+  );
+
+  const inspectorSlot = (
+    <div className="h-44 shrink-0 border-t border-border bg-secondary/90 flex flex-col overflow-hidden text-xs font-ibm-plex-mono">
+      <div className="flex items-center justify-between px-2.5 py-1 border-b border-border bg-primary/60">
+        <div className="flex items-center gap-3">
+          <span className="font-medium text-normal">
+            Console ({cdp.consoleLogs.length})
+          </span>
+          <span className="font-medium text-normal">
+            Network Errors ({cdp.networkErrors.length})
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          {isElectron && (
+            <button
+              type="button"
+              onClick={() => browserViewRef.current?.openDevTools()}
+              className="px-2 py-0.5 rounded-sm border border-border bg-primary text-normal hover:text-high transition-colors"
+            >
+              Mở DevTools (F12)
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              void fetchCdpConsoleLogs(true);
+              void fetchCdpNetworkErrors(true);
+            }}
+            className="text-low hover:text-normal transition-colors"
+          >
+            Clear
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsInspectorOpen(false)}
+            className="text-low hover:text-normal transition-colors"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+      <div className="flex-1 overflow-y-auto p-2 space-y-1">
+        {cdp.consoleLogs.length === 0 && cdp.networkErrors.length === 0 && (
+          <div className="text-low">Chưa có console log hoặc network error nào.</div>
+        )}
+        {cdp.networkErrors.map((err, idx) => (
+          <div key={`net-${idx}`} className="text-error break-all">
+            [NET {err.status ?? 'ERR'}] {err.method ?? 'GET'} {err.url}{' '}
+            {err.error_text ? `— ${err.error_text}` : ''}
+          </div>
+        ))}
+        {cdp.consoleLogs.map((entry, idx) => (
+          <div
+            key={`con-${idx}`}
+            className={
+              entry.level === 'error'
+                ? 'text-error break-all'
+                : entry.level === 'warning' || entry.level === 'warn'
+                  ? 'text-warning break-all'
+                  : 'text-normal break-all'
+            }
+          >
+            [{entry.level}] {entry.text}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 
   return (
     <PreviewBrowser
-      url={iframeUrl}
+      url={displayedPreviewUrl || undefined}
       autoDetectedUrl={urlInfo?.url}
       urlInputValue={urlInputValue}
       urlInputRef={urlInputRef}
-      isUsingOverride={hasOverride}
-      onUrlInputChange={handleUrlInputChange}
+      onUrlInputChange={setUrlInputValue}
       onUrlSubmit={handleUrlSubmit}
       onUrlEscape={handleUrlEscape}
-      onClearOverride={handleClearOverride}
-      onCopyUrl={handleCopyUrl}
       onOpenInNewTab={handleOpenInNewTab}
       onRefresh={handleRefresh}
-      onStart={handleStart}
-      onStop={handleStop}
+      onStart={start}
+      onStop={stop}
       isStarting={isStarting}
       isStopping={isStopping}
       isServerRunning={runningDevServers.length > 0}
-      showIframe={showIframe}
-      allowManualUrl={allowManualUrl}
       screenSize={screenSize}
       localDimensions={localDimensions}
       onScreenSizeChange={handleScreenSizeChange}
       onResizeStart={handleResizeStart}
-      isResizing={isResizing}
       containerRef={containerRef}
       repos={repos}
       handleEditDevScript={handleEditDevScript}
       handleFixDevScript={
-        workspaceId && repos.length > 0 ? handleFixDevScript : undefined
+        targetWorkspaceId && repos.length > 0 ? handleFixDevScript : undefined
       }
       hasFailedDevServer={hasFailedDevServer}
       mobileScale={mobileScale}
+      desktopScale={desktopViewport?.scale ?? 1}
       className={className}
-      iframeRef={iframeRef}
-      navigation={navigation}
+      navigation={navigationState}
       onNavigateBack={handleNavigateBack}
       onNavigateForward={handleNavigateForward}
-      isInspectMode={isLoopbackPreview && isInspectMode}
-      onToggleInspectMode={isLoopbackPreview ? toggleInspectMode : noop}
-      isErudaVisible={isLoopbackPreview && isErudaVisible}
-      onToggleEruda={isLoopbackPreview ? handleToggleEruda : noop}
-      onIframeLoad={handleIframeLoad}
-      isMobile={isMobile}
-      mobileUrlExpanded={mobileUrlExpanded}
-      onMobileUrlExpandedChange={setMobileUrlExpanded}
+      isPageLoading={Boolean(activeTab?.isLoading)}
+      onQuickOpenUrl={navigateToUrl}
+      browserSlot={browserSlot}
+      inspectorSlot={inspectorSlot}
+      isInspectorOpen={isInspectorOpen}
+      onToggleInspector={() => setIsInspectorOpen((v) => !v)}
+      errorCount={totalErrors}
+      onCaptureScreenshot={handleCaptureScreenshotToChat}
+      screenshotSavedLabel={cdp.lastSavedScreenshot?.name ?? null}
     />
   );
 }

@@ -26,10 +26,8 @@ pub struct ServerHandle {
 impl ServerHandle {
     /// The base URL the main server is listening on.
     ///
-    /// Uses `localhost` rather than `127.0.0.1` so that macOS ATS
-    /// (App Transport Security) exception domains apply correctly in
-    /// the Tauri desktop app — IP address literals aren't reliably
-    /// matched by ATS, which causes WebSocket connections to fail.
+    /// Uses `localhost` rather than `127.0.0.1` so loopback CORS/ATS
+    /// rules apply consistently inside the Desktop app.
     pub fn url(&self) -> String {
         format!("http://localhost:{}", self.port)
     }
@@ -133,7 +131,7 @@ pub async fn start_with_bind(
 }
 
 /// Initialize the deployment: create asset directory, run migrations, backfill data,
-/// and pre-warm caches. Shared between the standalone server and the Tauri app.
+/// and pre-warm caches. Shared between standalone CLI and Electron sidecar startup.
 pub async fn initialize_deployment(
     shutdown: CancellationToken,
 ) -> Result<DeploymentImpl, DeploymentError> {

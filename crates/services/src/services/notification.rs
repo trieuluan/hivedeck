@@ -8,19 +8,18 @@ use uuid::Uuid;
 use crate::services::config::{Config, SoundFile};
 
 /// Trait for sending push notifications. Implementations can use
-/// platform-specific OS commands, Tauri's notification plugin, etc.
+/// platform-specific OS commands or desktop app notifications.
 #[async_trait]
 pub trait PushNotifier: Send + Sync + 'static {
     async fn send(&self, title: &str, message: &str, workspace_id: Option<Uuid>);
 }
 
-/// Global push notifier set before server startup (e.g., by the Tauri app).
+/// Global push notifier set before server startup (optional desktop override).
 /// Falls back to `DefaultPushNotifier` if not set.
 static GLOBAL_PUSH_NOTIFIER: OnceLock<Arc<dyn PushNotifier>> = OnceLock::new();
 
 /// Register a custom push notifier globally. Must be called before the server
-/// starts (i.e., before `LocalDeployment::new()`). Typically called from the
-/// Tauri app to inject a `TauriNotifier` that uses the native notification API.
+/// starts (i.e., before `LocalDeployment::new()`).
 pub fn set_global_push_notifier(notifier: Arc<dyn PushNotifier>) {
     let _ = GLOBAL_PUSH_NOTIFIER.set(notifier);
 }
@@ -34,7 +33,7 @@ pub fn get_global_push_notifier() -> Arc<dyn PushNotifier> {
 }
 
 /// Default push notifier using platform-specific OS commands.
-/// Used as a fallback when no Tauri app handle is available.
+/// Used when no custom desktop push notifier is registered.
 pub struct DefaultPushNotifier;
 
 /// Cache for WSL root path from PowerShell
@@ -77,7 +76,7 @@ impl NotificationService {
     }
 
     /// Send both sound and push notifications if enabled.
-    /// `workspace_id` is forwarded to the push notifier so Tauri can emit a
+    /// `workspace_id` is forwarded to the push notifier so the desktop app can emit a
     /// navigation event when the notification is clicked.
     pub async fn notify(&self, title: &str, message: &str, workspace_id: Option<Uuid>) {
         let config = self.config.read().await.notifications.clone();

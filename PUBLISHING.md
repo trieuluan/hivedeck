@@ -126,7 +126,7 @@ git push
 # Verify the release passes the same gates as CI BEFORE tagging. The release
 # workflow publishes on the tag without running tests, so this is your only
 # guard against shipping a broken main (see Makefile `release-check`).
-make release-check          # or: make release-check SKIP_TAURI=1
+make release-check          # or: make release-check SKIP_ELECTRON=1
 
 git tag v0.1.1
 git push origin v0.1.1

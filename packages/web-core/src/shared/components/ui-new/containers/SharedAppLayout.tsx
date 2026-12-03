@@ -13,7 +13,17 @@ import { orchestratorStatusKey } from '@/shared/dialogs/orchestrator/SpawnOrches
 import type { CaptainState } from '@vibe/ui/components/outliner/types';
 import { setTitleBadge } from '@/shared/hooks/usePageTitle';
 import { isWorkspaceNeedsAttention } from '@vibe/ui/lib/workspaceStatus';
+import {
+  getModifierKey,
+  isDesktopApp as detectDesktopApp,
+  isDesktopMac,
+} from '@/shared/lib/platform';
+import { useDesktopFullscreen } from '@/shared/hooks/useDesktopFullscreen';
+import { useDesktopHistoryNavigation } from '@/shared/hooks/useDesktopHistoryNavigation';
 
+import { DesktopSidebarHeader } from '@vibe/ui/components/DesktopSidebarHeader';
+import { DesktopShellContext } from './DesktopShellContext';
+import { DesktopTitlebarContainer } from './DesktopTitlebarContainer';
 import { NavbarContainer } from './NavbarContainer';
 import { Sidebar } from '@vibe/ui/components/Sidebar';
 import { MobileDrawer } from '@vibe/ui/components/MobileDrawer';
@@ -745,6 +755,169 @@ export function SharedAppLayout() {
   // accent is mirrored onto :root as --vk-theme-main by the hook itself.
   const themedProjectColor = useThemedProjectColor();
 
+  const isDesktopApp = detectDesktopApp();
+  const isFullscreen = useDesktopFullscreen();
+  const isMacWindowed =
+    isDesktopApp && !isMobile && isDesktopMac() && !isFullscreen;
+  const sidebarShortcut = `${getModifierKey()}B`;
+  const { canGoBack, canGoForward, onGoBack, onGoForward } =
+    useDesktopHistoryNavigation();
+  const isSplitDesktopWorkspaceRoute =
+    isDesktopApp &&
+    !isMobile &&
+    (currentDestination?.kind === 'workspace' ||
+      currentDestination?.kind === 'workspaces-create');
+  const surfaceTransitionKey = currentDestination?.kind?.startsWith('project')
+    ? `project-${activeProjectId ?? 'none'}`
+    : (currentDestination?.kind ?? 'root');
+
+  const [isDesktopSidebarOpen, setIsDesktopSidebarOpen] = useState<boolean>(
+    () => {
+      try {
+        return (
+          localStorage.getItem('hivedeck-desktop-sidebar-open') !== 'false'
+        );
+      } catch {
+        return true;
+      }
+    }
+  );
+
+  const toggleDesktopSidebar = useCallback(() => {
+    setIsDesktopSidebarOpen((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('hivedeck-desktop-sidebar-open', String(next));
+      } catch {
+        // localStorage may be unavailable
+      }
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!isDesktopApp || isMobile) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (
+        !(e.metaKey || e.ctrlKey) ||
+        e.shiftKey ||
+        e.altKey ||
+        e.key.toLowerCase() !== 'b'
+      ) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      toggleDesktopSidebar();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isDesktopApp, isMobile, toggleDesktopSidebar]);
+
+  const desktopSidebar = (
+    <ProjectColorTransformContext.Provider value={themedProjectColor.transform}>
+      <Sidebar
+        projects={sidebarProjects}
+        activeProjectId={activeProjectId}
+        activeProjectPromptId={activeProjectPromptId}
+        activeWorkspaceId={workspaceId ?? null}
+        activeIssueId={activeIssueId}
+        tasksByProject={tasksByProject}
+        loadingTasksProjectIds={loadingTasksProjectIds}
+        onSelectIssue={handleSelectIssue}
+        workspaces={outlinerWorkspaces}
+        workspaceByIssueId={workspaceByIssueId}
+        captainByProject={captainByProject}
+        attentionOnlyWorkspaces={captainOutlinerWorkspaces}
+        onMarkSeen={handleMarkSeen}
+        archivedWorkspaces={outlinerArchivedWorkspaces}
+        membership={membership}
+        isLoadingProjects={isLoading}
+        isLoadingWorkspaces={isWorkspacesListLoading}
+        onSelectWorkspace={(id) => appNavigation.goToWorkspace(id)}
+        onOpenProjectPage={handleProjectClick}
+        onOpenWorkspacesPage={handleOpenWorkspacesPage}
+        onOpenLastWorkspace={
+          showAdvanced ? handleOrchestratorQuickAction : undefined
+        }
+        onSelectOrchestratorPrompt={handleSelectOrchestratorPrompt}
+        onCreateChildBoard={showAdvanced ? handleCreateChildBoard : undefined}
+        onDeleteProject={handleDeleteProject}
+        onManageRepos={handleManageRepos}
+        onArchiveWorkspace={handleArchiveWorkspace}
+        onDeleteWorkspace={handleDeleteWorkspace}
+        isMultiSelectActive={isMultiSelectActive}
+        headerActions={<CreateProjectButton onClick={handleCreateProject} />}
+        railHeader={isDesktopApp ? undefined : <SidebarRailHeader />}
+        railNav={<SidebarRailNav activeProjectId={activeProjectId} />}
+        railFooter={<SidebarRailFooter />}
+        bottomActions={<SidebarBottomActions />}
+        className={
+          isDesktopApp && !isMobile
+            ? 'border-r-0 h-auto flex-1 min-h-0'
+            : undefined
+        }
+      />
+    </ProjectColorTransformContext.Provider>
+  );
+
+  const effectiveSidebarOpen = isMobile ? isDrawerOpen : isDesktopSidebarOpen;
+  const handleEffectiveToggleSidebar = useCallback(() => {
+    if (isMobile) {
+      setIsDrawerOpen((prev) => !prev);
+    } else {
+      toggleDesktopSidebar();
+    }
+  }, [isMobile, toggleDesktopSidebar]);
+
+  const desktopCenterHeader = useMemo(
+    () =>
+      isDesktopApp ? (
+        <DesktopTitlebarContainer
+          isSidebarOpen={effectiveSidebarOpen}
+          onToggleSidebar={handleEffectiveToggleSidebar}
+          hideNavigationCluster={!isMobile && isDesktopSidebarOpen}
+        />
+      ) : null,
+    [
+      isDesktopApp,
+      effectiveSidebarOpen,
+      handleEffectiveToggleSidebar,
+      isMobile,
+      isDesktopSidebarOpen,
+    ]
+  );
+
+  const desktopShellValue = useMemo(
+    () => ({
+      isDesktopApp,
+      isMacWindowed,
+      isSidebarOpen: isDesktopSidebarOpen,
+      sidebarShortcut,
+      onToggleSidebar: toggleDesktopSidebar,
+      ownsCenterHeader: isSplitDesktopWorkspaceRoute,
+      centerHeader: desktopCenterHeader,
+    }),
+    [
+      isDesktopApp,
+      isMacWindowed,
+      isDesktopSidebarOpen,
+      sidebarShortcut,
+      toggleDesktopSidebar,
+      isSplitDesktopWorkspaceRoute,
+      desktopCenterHeader,
+    ]
+  );
+
   return (
     <SyncErrorProvider>
       <DragProvider onDrop={handleCrossSurfaceDragEnd}>
@@ -755,92 +928,105 @@ export function SharedAppLayout() {
             onLoadingTasksProjectIds={handleLoadingTasks}
           />
           <ProjectProvider>
-            <div
-              className={cn(
-                'bg-primary',
-                isMobile
-                  ? 'flex fixed inset-0 pb-[env(safe-area-inset-bottom)]'
-                  : 'grid grid-cols-[304px_1fr] grid-rows-[minmax(0,1fr)] h-screen'
-              )}
-            >
-              {!isMobile && (
+            <DesktopShellContext.Provider value={desktopShellValue}>
+              <div
+                className={cn(
+                  'bg-primary',
+                  isDesktopApp
+                    ? isMobile
+                      ? 'flex h-screen flex-col overflow-hidden'
+                      : 'flex h-screen w-screen flex-row overflow-hidden'
+                    : isMobile
+                      ? 'flex fixed inset-0 pb-[env(safe-area-inset-bottom)]'
+                      : 'grid grid-cols-[304px_1fr] grid-rows-[minmax(0,1fr)] h-screen'
+                )}
+              >
+                {isDesktopApp ? (
+                  !isMobile ? (
+                    <>
+                      <div
+                        aria-hidden={!isDesktopSidebarOpen}
+                        className={cn(
+                          'flex h-full shrink-0 flex-col overflow-hidden bg-secondary transition-[width,opacity,border-color] duration-200 ease-out motion-reduce:transition-none',
+                          isDesktopSidebarOpen
+                            ? 'w-[304px] border-r border-border opacity-100'
+                            : 'w-0 border-r-0 border-transparent opacity-0 pointer-events-none select-none'
+                        )}
+                      >
+                        <div
+                          className={cn(
+                            'flex h-full w-[304px] shrink-0 flex-col overflow-hidden transition-transform duration-200 ease-out motion-reduce:transition-none',
+                            isDesktopSidebarOpen
+                              ? 'translate-x-0'
+                              : '-translate-x-3'
+                          )}
+                        >
+                          <DesktopSidebarHeader
+                            isMacWindowed={isMacWindowed}
+                            isSidebarOpen={isDesktopSidebarOpen}
+                            onToggleSidebar={toggleDesktopSidebar}
+                            sidebarShortcut={sidebarShortcut}
+                            canGoBack={canGoBack}
+                            canGoForward={canGoForward}
+                            onGoBack={onGoBack}
+                            onGoForward={onGoForward}
+                          />
+                          {desktopSidebar}
+                        </div>
+                      </div>
+                      <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+                        {isSplitDesktopWorkspaceRoute ? (
+                          <Outlet />
+                        ) : (
+                          <>
+                            {desktopCenterHeader}
+                            <div
+                              key={surfaceTransitionKey}
+                              className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden animate-in fade-in-0 duration-150 ease-out motion-reduce:animate-none"
+                            >
+                              <Outlet />
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      {desktopCenterHeader}
+                      <div className="relative flex-1 min-h-0 overflow-hidden pb-[env(safe-area-inset-bottom)]">
+                        <Outlet />
+                      </div>
+                    </>
+                  )
+                ) : (
                 <>
-                  {/* Desktop sidebar: project tree + bottom notification/user
-                slots. Spans the full left column; the top drag-region strip
-                lives inside the Sidebar itself. */}
-                  <ProjectColorTransformContext.Provider
-                    value={themedProjectColor.transform}
-                  >
-                    <Sidebar
-                      projects={sidebarProjects}
-                      activeProjectId={activeProjectId}
-                      activeProjectPromptId={activeProjectPromptId}
-                      activeWorkspaceId={workspaceId ?? null}
-                      activeIssueId={activeIssueId}
-                      tasksByProject={tasksByProject}
-                      loadingTasksProjectIds={loadingTasksProjectIds}
-                      onSelectIssue={handleSelectIssue}
-                      workspaces={outlinerWorkspaces}
-                      workspaceByIssueId={workspaceByIssueId}
-                      captainByProject={captainByProject}
-                      attentionOnlyWorkspaces={captainOutlinerWorkspaces}
-                      onMarkSeen={handleMarkSeen}
-                      archivedWorkspaces={outlinerArchivedWorkspaces}
-                      membership={membership}
-                      isLoadingProjects={isLoading}
-                      isLoadingWorkspaces={isWorkspacesListLoading}
-                      onSelectWorkspace={(id) =>
-                        appNavigation.goToWorkspace(id)
-                      }
-                      onOpenProjectPage={handleProjectClick}
-                      onOpenWorkspacesPage={handleOpenWorkspacesPage}
-                      onOpenLastWorkspace={
-                        showAdvanced ? handleOrchestratorQuickAction : undefined
-                      }
-                      onSelectOrchestratorPrompt={
-                        handleSelectOrchestratorPrompt
-                      }
-                      onCreateChildBoard={
-                        showAdvanced ? handleCreateChildBoard : undefined
-                      }
-                      onDeleteProject={handleDeleteProject}
-                      onManageRepos={handleManageRepos}
-                      onArchiveWorkspace={handleArchiveWorkspace}
-                      onDeleteWorkspace={handleDeleteWorkspace}
-                      isMultiSelectActive={isMultiSelectActive}
-                      headerActions={
-                        <CreateProjectButton onClick={handleCreateProject} />
-                      }
-                      railHeader={<SidebarRailHeader />}
-                      railNav={
-                        <SidebarRailNav activeProjectId={activeProjectId} />
-                      }
-                      railFooter={<SidebarRailFooter />}
-                      bottomActions={<SidebarBottomActions />}
-                    />
-                  </ProjectColorTransformContext.Provider>
-                  {/* Content column: Navbar on top, Outlet below. */}
-                  <div className="flex flex-col min-h-0 min-w-0">
-                    <NavbarContainer
-                      onOpenDrawer={() => setIsDrawerOpen(true)}
-                    />
-                    <div className="relative flex-1 min-h-0 overflow-hidden">
-                      <Outlet />
-                    </div>
-                  </div>
-                </>
-              )}
+                  {!isMobile && (
+                    <>
+                      {desktopSidebar}
+                      {/* Content column: Navbar on top, Outlet below. */}
+                      <div className="flex flex-col min-h-0 min-w-0">
+                        <NavbarContainer
+                          onOpenDrawer={() => setIsDrawerOpen(true)}
+                        />
+                        <div className="relative flex-1 min-h-0 overflow-hidden">
+                          <Outlet />
+                        </div>
+                      </div>
+                    </>
+                  )}
 
-              {isMobile && (
-                <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
-                  <NavbarContainer
-                    mobileMode={isMobile}
-                    onOpenDrawer={() => setIsDrawerOpen(true)}
-                  />
-                  <div className="flex-1 min-h-0 overflow-hidden">
-                    <Outlet />
-                  </div>
-                </div>
+                  {isMobile && (
+                    <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
+                      <NavbarContainer
+                        mobileMode={isMobile}
+                        onOpenDrawer={() => setIsDrawerOpen(true)}
+                      />
+                      <div className="flex-1 min-h-0 overflow-hidden">
+                        <Outlet />
+                      </div>
+                    </div>
+                  )}
+                </>
               )}
 
               {/* Mobile project navigation drawer (rebuilt on the same Sidebar
@@ -923,7 +1109,9 @@ export function SharedAppLayout() {
                               onClick={handleCreateProject}
                             />
                           }
-                          railHeader={<SidebarRailHeader />}
+                          railHeader={
+                            isDesktopApp ? undefined : <SidebarRailHeader />
+                          }
                           railNav={
                             <SidebarRailNav activeProjectId={activeProjectId} />
                           }
@@ -935,7 +1123,8 @@ export function SharedAppLayout() {
                   </div>
                 </MobileDrawer>
               )}
-            </div>
+              </div>
+            </DesktopShellContext.Provider>
           </ProjectProvider>
         </KanbanDragHandlerProvider>
       </DragProvider>

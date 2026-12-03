@@ -1,0 +1,80 @@
+export interface RegisterWebviewPayload {
+  workspaceId: string;
+  tabId: string;
+  projectKey: string;
+  webContentsId: number;
+}
+
+export interface UnregisterWebviewPayload {
+  workspaceId: string;
+  tabId: string;
+  webContentsId?: number;
+}
+
+export interface SetTakeOverPayload {
+  workspaceId: string;
+  tabId?: string;
+  active: boolean;
+}
+
+export type ElectronBrowserUiEvent =
+  | {
+      type: 'open_tab';
+      workspaceId: string;
+      url: string;
+      tabId?: string;
+      agentControlled?: boolean;
+      activate?: boolean;
+    }
+  | {
+      type: 'agent_cursor';
+      workspaceId: string;
+      tabId?: string;
+      x: number;
+      y: number;
+      label: string;
+    }
+  | {
+      type: 'agent_state';
+      workspaceId: string;
+      tabId?: string;
+      agentActive: boolean;
+      userTookOver: boolean;
+      awaitingSignIn?: boolean;
+      consoleErrorCount?: number;
+      networkErrorCount?: number;
+    }
+  | {
+      type: 'screenshot_saved';
+      workspaceId: string;
+      name: string;
+      path: string;
+    };
+
+export interface DesktopBridge {
+  isElectron: true;
+  platform: string;
+  readClipboardText: () => Promise<string>;
+  isWindowFullscreen: () => Promise<boolean>;
+  showNotification: (payload: {
+    title: string;
+    body: string;
+    deeplinkPath?: string | null;
+  }) => Promise<void>;
+  onFullscreenChanged: (cb: (fs: boolean) => void) => () => void;
+  onNotificationClicked: (
+    cb: (payload: { deeplinkPath: string }) => void
+  ) => () => void;
+  onUpdateReady: (cb: (payload: { newVersion: string }) => void) => () => void;
+  restartAndInstallUpdate: () => Promise<void>;
+  openExternal: (url: string) => Promise<void>;
+  registerWebview: (payload: RegisterWebviewPayload) => Promise<void>;
+  unregisterWebview: (payload: UnregisterWebviewPayload) => Promise<void>;
+  openWebviewDevTools: (webContentsId: number) => Promise<void>;
+  captureWebviewScreenshot: (
+    webContentsId: number,
+    fullPage?: boolean
+  ) => Promise<string | null>;
+  setBrowserTakeOver: (payload: SetTakeOverPayload) => Promise<void>;
+  onBrowserCommand: (cb: (event: ElectronBrowserUiEvent) => void) => () => void;
+}

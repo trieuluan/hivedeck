@@ -1,4 +1,5 @@
 import { type ClassValue, clsx } from 'clsx';
+import { isDesktopApp } from '@/shared/lib/platform';
 // import { twMerge } from 'tailwind-merge';
 
 export function cn(...inputs: ClassValue[]) {
@@ -9,13 +10,13 @@ export function cn(...inputs: ClassValue[]) {
 }
 
 /**
- * Play a sound file.  In the Tauri desktop app we use AudioContext (Web
+ * Play a sound file.  In the Desktop app we use AudioContext (Web
  * Audio API) because `new Audio()` registers with macOS NowPlaying /
  * MediaRemote, triggering an "access Apple Music" TCC prompt.  In the
  * browser the standard HTMLAudioElement works fine.
  */
 export async function playSound(url: string): Promise<void> {
-  if ('__TAURI_INTERNALS__' in window) {
+  if (isDesktopApp()) {
     const ctx = new AudioContext();
     try {
       const res = await fetch(url);

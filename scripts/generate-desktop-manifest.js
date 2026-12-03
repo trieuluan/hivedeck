@@ -1,17 +1,17 @@
 #!/usr/bin/env node
 //
 // Generates a desktop-manifest.json for the NPX CLI auto-install flow.
-// This manifest tells the CLI where to download the Tauri desktop app
+// This manifest tells the CLI where to download the Electron desktop app
 // bundle for each platform, along with SHA256 checksums for verification.
 //
 // Usage:
 //   node scripts/generate-desktop-manifest.js \
 //     --version 0.2.0 \
-//     --artifacts-dir ./tauri-artifacts \
+//     --artifacts-dir ./desktop-artifacts \
 //     --output desktop-manifest.json
 //
-// The artifacts-dir should contain Tauri bundle outputs per platform:
-//   tauri-artifacts/
+// The artifacts-dir should contain desktop bundle outputs per platform:
+//   desktop-artifacts/
 //     darwin-aarch64/  -> hivedeck.app.tar.gz
 //     darwin-x86_64/   -> hivedeck.app.tar.gz
 //     linux-x86_64/    -> hivedeck.AppImage.tar.gz
