@@ -44,6 +44,15 @@ export interface DragControllerCallbacks {
   onDrop: (completion: DragCompletion) => void;
 }
 
+type InitialElementRect = {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  width: number;
+  height: number;
+};
+
 type ControllerState =
   | { kind: 'idle' }
   | {
@@ -52,6 +61,7 @@ type ControllerState =
       element: HTMLElement | null;
       startX: number;
       startY: number;
+      initialRect: InitialElementRect | null;
       ghost: HTMLElement | null;
     }
   | {
@@ -60,6 +70,8 @@ type ControllerState =
       element: HTMLElement | null;
       startX: number;
       startY: number;
+      ghostOffsetX: number;
+      ghostOffsetY: number;
       ghost: HTMLElement | null;
     };
 
@@ -159,14 +171,29 @@ export class DragController {
     // click. `detachClickSwallower` is a no-op when nothing is attached.
     this.detachClickSwallower();
 
+    const domRect = element?.getBoundingClientRect();
+    const initialRect: InitialElementRect | null = domRect
+      ? {
+          left: domRect.left,
+          top: domRect.top,
+          right: domRect.right,
+          bottom: domRect.bottom,
+          width: domRect.width,
+          height: domRect.height,
+        }
+      : null;
+
     this.state = {
       kind: 'pressing',
       source,
       element,
       startX: e.clientX,
       startY: e.clientY,
+      initialRect,
       ghost: null,
     };
+    this.lastClientX = e.clientX;
+    this.lastClientY = e.clientY;
     this.activePointerId = e.pointerId;
 
     const onPointerMove = (ev: Event) => this.handleMove(ev as PointerEvent);
@@ -331,13 +358,32 @@ export class DragController {
 
   private promote(): void {
     if (this.state.kind !== 'pressing') return;
-    const { source, element, startX, startY } = this.state;
+    const { source, element, startX, startY, initialRect } = this.state;
+    const isCard = Boolean(element?.hasAttribute('data-dnd-card'));
+    const hasGrabInsideCard =
+      isCard &&
+      initialRect !== null &&
+      initialRect.width > 0 &&
+      initialRect.height > 0 &&
+      startX >= initialRect.left &&
+      startX <= initialRect.right &&
+      startY >= initialRect.top &&
+      startY <= initialRect.bottom;
+    const ghostOffsetX = hasGrabInsideCard
+      ? initialRect.left - startX
+      : GHOST_OFFSET_X;
+    const ghostOffsetY = hasGrabInsideCard
+      ? initialRect.top - startY
+      : GHOST_OFFSET_Y;
+
     this.state = {
       kind: 'dragging',
       source,
       element,
       startX,
       startY,
+      ghostOffsetX,
+      ghostOffsetY,
       ghost: null,
     };
     document.body.style.userSelect = 'none';
@@ -347,18 +393,17 @@ export class DragController {
     // `body.dnd-dragging *` wildcard override (global stylesheet)
     // re-asserts `grabbing` on every descendant.
     document.body.classList.add('dnd-dragging');
-    const ghost = this.createGhost(element);
+    const ghost = this.createGhost(element, initialRect);
     if (ghost) {
       if (this.state.kind === 'dragging') {
         this.state.ghost = ghost;
       }
       // Apply the same per-frame cursor offset on the initial transform
       // — otherwise the ghost renders at (startX, startY) for one frame
-      // and snaps to (startX+8, startY-8) on the first rAF. Apply the
-      // offsets now so the ghost stays anchored to the cursor through
-      // the entire gesture.
-      ghost.style.transform = `translate3d(${startX + GHOST_OFFSET_X}px, ${
-        startY + GHOST_OFFSET_Y
+      // and snaps on the first rAF. Apply the offsets now so the ghost
+      // stays anchored to the cursor through the entire gesture.
+      ghost.style.transform = `translate3d(${this.lastClientX + ghostOffsetX}px, ${
+        this.lastClientY + ghostOffsetY
       }px, 0)`;
     }
     // Install one-shot capture-phase click swallow: the browser fires a
@@ -434,16 +479,34 @@ export class DragController {
     this.sourceCardRects = snapshot;
   }
 
-  private createGhost(element: HTMLElement | null): HTMLElement | null {
+  private createGhost(
+    element: HTMLElement | null,
+    initialRect: InitialElementRect | null = null
+  ): HTMLElement | null {
     if (typeof document === 'undefined') return null;
     if (!element) return null;
     const ghost = element.cloneNode(true) as HTMLElement;
+    const rect =
+      initialRect && initialRect.width > 0
+        ? initialRect
+        : element.getBoundingClientRect();
     ghost.style.position = 'fixed';
     ghost.style.top = '0';
     ghost.style.left = '0';
+    if (rect.width > 0) {
+      ghost.style.width = `${rect.width}px`;
+      ghost.style.maxWidth = `${rect.width}px`;
+    }
+    ghost.style.boxSizing = 'border-box';
     ghost.style.pointerEvents = 'none';
     ghost.style.zIndex = GHOST_Z_INDEX;
-    ghost.style.opacity = '0.85';
+    if (element.hasAttribute('data-dnd-card')) {
+      ghost.style.opacity = '0.94';
+      ghost.style.boxShadow =
+        '0 18px 38px -10px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(245, 158, 11, 0.45)';
+    } else {
+      ghost.style.opacity = '0.85';
+    }
     ghost.style.willChange = 'transform';
     ghost.style.transformOrigin = 'top left';
     // P4-E3 / P5-E3: strip the source element's data-dnd-* and
@@ -468,8 +531,8 @@ export class DragController {
     if (this.state.kind !== 'dragging') return;
     const ghost = this.state.ghost;
     if (!ghost) return;
-    ghost.style.transform = `translate3d(${x + GHOST_OFFSET_X}px, ${
-      y + GHOST_OFFSET_Y
+    ghost.style.transform = `translate3d(${x + this.state.ghostOffsetX}px, ${
+      y + this.state.ghostOffsetY
     }px, 0)`;
   }
 

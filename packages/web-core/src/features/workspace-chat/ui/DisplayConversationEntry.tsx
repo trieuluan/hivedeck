@@ -30,6 +30,11 @@ import { useMessageEditContext } from '../model/contexts/MessageEditContext';
 import type { UseResetProcessResult } from '../model/hooks/useResetProcess';
 import { useChangesViewActions } from '@/shared/hooks/useChangesView';
 import { useLogsPanelActions } from '@/shared/hooks/useLogsPanel';
+import {
+  parseInlineCodeFileCandidate,
+  resolveInlineCodeFileTarget,
+  useWorkspaceFileIndex,
+} from '@/shared/hooks/useWorkspaceFileIndex';
 import { openInWorkbench } from '@/shared/stores/useWorkbenchInspectorStore';
 import { cn } from '@/shared/lib/utils';
 import {
@@ -652,53 +657,6 @@ function FileEntryDiffBody({
   );
 }
 
-const INLINE_CODE_EXT_RE =
-  /\.(tsx?|jsx?|mjs|cjs|rs|py|dart|go|rb|php|java|kt|kts|swift|c|cpp|h|hpp|cs|vue|svelte|astro|html?|css|scss|less|md|mdx|json|jsonl|ya?ml|toml|sql|sh|zsh|bash|proto|graphql|gql|txt)$/i;
-
-function parseInlineCodeFileRef(raw: string): {
-  path: string;
-  lineStart?: number;
-  lineEnd?: number;
-} | null {
-  let text = raw.trim();
-  if (!text || /\s/.test(text)) return null;
-  if (/^(https?:|mailto:|javascript:|data:)/i.test(text) || text.startsWith('-')) {
-    return null;
-  }
-  if (text.startsWith('@')) {
-    text = text.slice(1).trim();
-  }
-  if (!text || text.split(/[\\/]/).some((seg) => seg === '..')) return null;
-
-  let lineStart: number | undefined;
-  let lineEnd: number | undefined;
-
-  const hashMatch = /#L(\d+)(?:-L?(\d+))?$/i.exec(text);
-  if (hashMatch) {
-    lineStart = Number.parseInt(hashMatch[1], 10);
-    lineEnd = hashMatch[2] ? Number.parseInt(hashMatch[2], 10) : undefined;
-    text = text.slice(0, hashMatch.index);
-  } else {
-    const colonMatch = /:(\d+)(?::\d+)?$/.exec(text);
-    if (colonMatch) {
-      lineStart = Number.parseInt(colonMatch[1], 10);
-      text = text.slice(0, colonMatch.index);
-    }
-  }
-
-  if (!text) return null;
-  if (text.startsWith('./')) {
-    text = text.slice(2);
-  }
-  if (!INLINE_CODE_EXT_RE.test(text)) return null;
-
-  return {
-    path: text,
-    ...(lineStart !== undefined && Number.isFinite(lineStart) ? { lineStart } : {}),
-    ...(lineEnd !== undefined && Number.isFinite(lineEnd) ? { lineEnd } : {}),
-  };
-}
-
 function AppChatMarkdown({
   content,
   workspaceId,
@@ -714,20 +672,15 @@ function AppChatMarkdown({
 }) {
   const { viewFileInChanges, findMatchingDiffPath, hasDiffPath } =
     useChangesViewActions();
+  const workspaceFileLookup = useWorkspaceFileIndex(workspaceId);
 
   const resolveCodeTarget = useCallback(
-    (text: string): string | null => {
-      const diffMatch = findMatchingDiffPath(text);
-      if (diffMatch) return diffMatch;
-      if (!workspaceId) return null;
-      const parsed = parseInlineCodeFileRef(text);
-      if (!parsed) return null;
-      const resolved = findMatchingDiffPath(parsed.path) ?? parsed.path;
-      return parsed.lineStart
-        ? `${resolved}#L${parsed.lineStart}${parsed.lineEnd ? `-L${parsed.lineEnd}` : ''}`
-        : resolved;
-    },
-    [findMatchingDiffPath, workspaceId]
+    (text: string): string | null =>
+      resolveInlineCodeFileTarget(text, {
+        findMatchingDiffPath,
+        lookup: workspaceFileLookup,
+      }),
+    [findMatchingDiffPath, workspaceFileLookup]
   );
 
   const handleCodeClick = useCallback(
@@ -736,7 +689,7 @@ function AppChatMarkdown({
         viewFileInChanges(encodedPath);
         return;
       }
-      const parsed = parseInlineCodeFileRef(encodedPath);
+      const parsed = parseInlineCodeFileCandidate(encodedPath);
       const targetPath = parsed?.path ?? encodedPath;
       openInWorkbench(workspaceId, {
         type: 'file',

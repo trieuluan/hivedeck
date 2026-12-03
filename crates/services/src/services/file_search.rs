@@ -151,6 +151,31 @@ impl FileSearchCache {
         Err(CacheError::Miss)
     }
 
+    /// Return all indexed non-ignored file paths for a repository if the
+    /// FST cache entry matches HEAD, otherwise enqueue a background rebuild.
+    pub async fn list_cached_files(&self, repo_path: &Path) -> Option<Vec<String>> {
+        let repo_path_buf = repo_path.to_path_buf();
+
+        if let Some(cached) = self.cache.get(&repo_path_buf).await
+            && let Ok(head_info) = self.git_service.get_head_info(&repo_path_buf)
+            && head_info.oid == cached.head_sha
+        {
+            let files = cached
+                .indexed_files
+                .iter()
+                .filter(|f| f.is_file && !f.is_ignored)
+                .map(|f| f.path.replace('\\', "/"))
+                .collect();
+            return Some(files);
+        }
+
+        if let Err(e) = self.build_queue.send(repo_path_buf) {
+            warn!("Failed to enqueue cache build: {}", e);
+        }
+
+        None
+    }
+
     /// Search within cached index with mode-based filtering
     async fn search_in_cache(
         &self,

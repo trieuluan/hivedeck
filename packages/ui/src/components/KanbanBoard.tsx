@@ -143,7 +143,8 @@ export const KanbanCard = ({
         isSelected
           ? "ring-2 ring-accent ring-inset bg-accent/5"
           : isOpen && "ring-2 ring-brand ring-inset",
-        isDraggedSource && "opacity-50 transition-opacity",
+        isDraggedSource &&
+          "opacity-50 border-dashed border-brand/60 bg-primary/40 shadow-none transition-opacity",
         className,
       )}
       {...cardPointerProps}
@@ -215,27 +216,21 @@ export const KanbanCards = ({
   const candidateId = useDragCandidate();
   const candidateIndex = useDragCandidateIndex();
   const sourceIssueId = useDragSourceIssueId();
+  const isColumnCandidate = isDragActive && candidateId === id;
   const isSwapPreview =
     positionalReorderEnabled &&
     isDragActive &&
     candidateId !== null &&
     candidateId !== id;
-  const isMovePreview =
-    positionalReorderEnabled && isDragActive && candidateId === id;
+  const isMovePreview = positionalReorderEnabled && isColumnCandidate;
   const dropTargetAttrs = useDropTarget(id, activeProjectId ?? "");
   const columnRef = useRef<HTMLDivElement | null>(null);
   const previewRef = useRef<HTMLElement | null>(null);
-  // Cross-column move preview: create one dimmed clone for the target
-  // column AND position it in a single layout effect. P5-E5: the
-  // position step MUST run synchronously before paint so the clone
-  // never paints at a stale slot for one frame between a fast-finger
-  // sweep (candidateIndex changes every few px). Splitting create
-  // and position into two effects — create as useEffect, position as
-  // useLayoutEffect — would race the wrong way: useLayoutEffect runs
-  // strictly BEFORE useEffect, so position would run first with no
-  // preview to position and create would then append at the column
-  // tail. The combined effect creates + positions in one synchronous
-  // pass before paint. Cleanup runs on dep removal to drop the clone.
+  // Cross-column move preview: create a crisp dashed drop-slot
+  // placeholder in the target column AND position it in a single layout
+  // effect. P5-E5: the position step MUST run synchronously before paint so
+  // the slot never paints at a stale index for one frame during a fast
+  // sweep. Cleanup runs on dep removal to drop the placeholder.
   useLayoutEffect(() => {
     const col = columnRef.current;
     if (!col) return;
@@ -250,32 +245,45 @@ export const KanbanCards = ({
       const sourceEl = document.querySelector<HTMLElement>(
         `[data-dnd-card-issue-id="${sourceIssueId}"]`,
       );
-      if (!sourceEl) return;
-      preview = sourceEl.cloneNode(true) as HTMLElement;
+      const measuredHeight = sourceEl?.getBoundingClientRect().height ?? 0;
+      const slotHeight = measuredHeight > 0 ? Math.round(measuredHeight) : 92;
+      preview = document.createElement("div");
+      preview.setAttribute("data-dnd-drop-placeholder", "");
       preview.style.opacity = "0.5";
       preview.style.pointerEvents = "none";
+      preview.style.minHeight = `${slotHeight}px`;
+      preview.style.height = `${slotHeight}px`;
+      preview.style.flexShrink = "0";
+      preview.style.borderRadius = "0.5rem";
+      preview.style.border = "2px dashed rgba(245, 158, 11, 0.9)";
+      preview.style.backgroundColor = "rgba(245, 158, 11, 0.18)";
+      preview.style.boxSizing = "border-box";
       // P5-E3: strip every source data attribute via the shared
-      // `SOURCE_DATA_ATTRS` list (see `dnd/sourceAttrs.ts`). The ghost in
-      // `DragController` and this preview clone were stripping
-      // overlapping but inconsistent subsets — the ghost knew about
-      // `data-drop-target-project` and `data-drop-target-accept-kinds`,
-      // this preview didn't. A bare preview with the wrong subset
-      // would be picked up by `collectTargets` if the controller's
-      // per-frame DOM re-query ever noticed the inherited project /
-      // accept-kinds. Single source of truth eliminates the drift.
+      // `SOURCE_DATA_ATTRS` list (see `dnd/sourceAttrs.ts`).
       for (const attr of SOURCE_DATA_ATTRS) {
         preview.removeAttribute(attr);
       }
       previewRef.current = preview;
       col.appendChild(preview);
     }
-    // Snapshot real children without the preview itself; otherwise moving
-    // from an earlier slot to a later one would make the live clone skew the
-    // insertion index by one.
-    const kids = Array.from(col.children).filter((child) => child !== preview);
-    const insertAt = candidateIndex ?? kids.length;
-    const anchor = kids[insertAt] ?? null;
-    col.insertBefore(preview, anchor);
+    // Position strictly relative to real `[data-dnd-card]` elements so
+    // non-card helpers (empty-state blocks, "Show more" buttons) cannot push
+    // the drop slot to the bottom of the column.
+    const cardKids = Array.from(col.children).filter(
+      (child) =>
+        child !== preview &&
+        (child as HTMLElement).hasAttribute("data-dnd-card"),
+    );
+    if (cardKids.length === 0) {
+      col.insertBefore(preview, col.firstElementChild);
+    } else {
+      const insertAt = candidateIndex ?? cardKids.length;
+      const anchor =
+        insertAt < cardKids.length
+          ? (cardKids[insertAt] ?? null)
+          : (cardKids[cardKids.length - 1]?.nextElementSibling ?? null);
+      col.insertBefore(preview, anchor);
+    }
   }, [isMovePreview, sourceIssueId, candidateIndex, id]);
 
   const displayChildren = useMemo(() => {
@@ -315,10 +323,20 @@ export const KanbanCards = ({
       ref={columnRef}
       className={cn(
         "flex flex-1 min-h-0 flex-col gap-1.5 p-1.5 overflow-y-auto transition-colors",
+        isColumnCandidate &&
+          "ring-1 ring-inset ring-brand/45 rounded-b-lg [&_[data-kanban-empty-state]]:hidden",
         className,
       )}
       {...dropTargetAttrs}
     >
+      {!positionalReorderEnabled && isColumnCandidate && (
+        <div
+          data-dnd-drop-placeholder=""
+          className="pointer-events-none flex min-h-[76px] shrink-0 items-center justify-center rounded-lg border-2 border-dashed border-brand/60 bg-brand/10 px-3 py-3 text-xs font-medium text-brand"
+        >
+          Thả vào cột này
+        </div>
+      )}
       {displayChildren}
     </div>
   );

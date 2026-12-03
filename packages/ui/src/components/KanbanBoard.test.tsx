@@ -546,3 +546,85 @@ describe('KanbanCard drag binding target (P4-E1)', () => {
     expect(container.querySelector('.cursor-grab')).toBeNull();
   });
 });
+
+describe('KanbanCards drop placeholder', () => {
+  it('measures source card height and inserts dashed placeholder before non-card children', async () => {
+    const { container, unmount } = render(
+      <>
+        <div
+          data-dnd-card=""
+          data-dnd-card-issue-id="issue-1"
+          ref={(el) => {
+            if (!el) return;
+            el.getBoundingClientRect = () =>
+              ({
+                left: 0,
+                top: 0,
+                right: 360,
+                bottom: 118,
+                width: 360,
+                height: 118,
+                x: 0,
+                y: 0,
+                toJSON: () => ({}),
+              }) as DOMRect;
+          }}
+        >
+          A
+        </div>
+        <DragActiveProvider value={true}>
+          <DragSourceProvider value="issue-1">
+            <DragCandidateProvider value="status-B">
+              <KanbanCards id="status-B" activeProjectId="p1">
+                <div data-kanban-empty-state="">Empty state</div>
+              </KanbanCards>
+            </DragCandidateProvider>
+          </DragSourceProvider>
+        </DragActiveProvider>
+      </>
+    );
+
+    await waitFor(() => {
+      const col = container.querySelector('[data-drop-target-id="status-B"]')!;
+      const placeholder = col.querySelector<HTMLElement>(
+        '[data-dnd-drop-placeholder]'
+      );
+      expect(placeholder).toBeTruthy();
+      expect(placeholder!.style.height).toBe('118px');
+      expect(col.firstElementChild).toBe(placeholder);
+    });
+    unmount();
+  });
+
+  it('renders a non-positional column drop placeholder when positionalReorderEnabled is false', () => {
+    const { container } = render(
+      <DragActiveProvider value={true}>
+        <DragSourceProvider value="issue-1">
+          <DragCandidateProvider value="status-B">
+            <KanbanCards
+              id="status-B"
+              activeProjectId="p1"
+              positionalReorderEnabled={false}
+            >
+              <KanbanCard key="issue-2" source={SOURCE_B}>
+                B
+              </KanbanCard>
+            </KanbanCards>
+          </DragCandidateProvider>
+        </DragSourceProvider>
+      </DragActiveProvider>
+    );
+
+    const col = container.querySelector('[data-drop-target-id="status-B"]')!;
+    const placeholder = col.querySelector<HTMLElement>(
+      '[data-dnd-drop-placeholder]'
+    );
+    expect(placeholder).toBeTruthy();
+    expect(placeholder!.textContent).toContain('Thả vào cột này');
+    // Still keeps inline opacity-0.5 clone count at 0 (required by P3-B1 contract).
+    const opacityClones = Array.from(col.children).filter(
+      (el) => (el as HTMLElement).style.opacity === '0.5'
+    );
+    expect(opacityClones).toHaveLength(0);
+  });
+});

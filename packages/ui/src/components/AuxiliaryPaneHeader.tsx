@@ -49,6 +49,9 @@ export interface AuxiliaryGitPillState {
   uncommittedCount?: number;
   status: 'merged' | 'approved' | 'needs_approval' | 'dirty' | 'clean';
   approving?: boolean;
+  approveLabel?: string;
+  approveTitle?: string;
+  approvedLabel?: string;
   onApprove?: () => void;
   onOpenGitTab: () => void;
 }
@@ -602,7 +605,7 @@ export function AuxiliaryPaneHeader({
             {gitPill.status === 'approved' && (
               <span className="inline-flex items-center gap-0.5 rounded px-1 py-px bg-emerald-500/15 text-emerald-400 font-medium shrink-0">
                 <CheckIcon className="size-2.5" weight="bold" />
-                Approved
+                {gitPill.approvedLabel ?? 'Approved'}
               </span>
             )}
             {gitPill.status === 'needs_approval' && gitPill.onApprove && (
@@ -610,15 +613,15 @@ export function AuxiliaryPaneHeader({
                 type="button"
                 disabled={gitPill.approving}
                 onClick={gitPill.onApprove}
-                className="inline-flex items-center gap-1 rounded px-1.5 py-px bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 font-medium transition-[transform,background-color] duration-150 ease-out active:scale-95 shrink-0 disabled:opacity-60 motion-reduce:transition-none"
-                title="Approve current HEAD revision"
+                className="inline-flex items-center gap-1 rounded px-1.5 py-px bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 font-medium transition-[transform,background-color] duration-150 ease-out active:scale-95 shrink-0 disabled:opacity-60 motion-reduce:transition-none whitespace-nowrap"
+                title={gitPill.approveTitle ?? 'Approve current HEAD revision'}
               >
                 {gitPill.approving ? (
                   <SpinnerIcon className="size-2.5 animate-spin" />
                 ) : (
                   <WarningCircleIcon className="size-2.5" weight="bold" />
                 )}
-                Approve
+                {gitPill.approveLabel ?? 'Approve'}
               </button>
             )}
           </div>

@@ -1,5 +1,5 @@
 import { memo, useCallback, useMemo, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import {
   ColumnsIcon,
   RowsIcon,
@@ -13,7 +13,6 @@ import {
   type AuxiliaryPaneTabId,
 } from '@vibe/ui/components/AuxiliaryPaneHeader';
 import type { RepoWithTargetBranch, Workspace } from 'shared/types';
-import { PROJECT_ISSUES_SHAPE } from 'shared/remote-types';
 import {
   RIGHT_MAIN_PANEL_MODES,
   type RightMainPanelMode,
@@ -31,8 +30,7 @@ import { useBranchStatus } from '@/shared/hooks/useBranchStatus';
 import { useWorkspaceContext } from '@/shared/hooks/useWorkspaceContext';
 import { useWorkspacesContext } from '@/shared/hooks/useWorkspacesContext';
 import { kanbanApi } from '@/shared/lib/api';
-import { refreshShapeSource } from '@/shared/lib/electric/collections';
-import { revisionApprovalMatchesHead } from '@/features/kanban/ui/InReviewApprovalPopup';
+import { useWorkspaceIssueApproval } from '@/features/kanban/model/workspaceIssueApproval';
 import { cn } from '@/shared/lib/utils';
 import { PreviewBrowserContainer } from './PreviewBrowserContainer';
 import { ChangesPanelContainer } from './ChangesPanelContainer';
@@ -62,7 +60,6 @@ export const AuxiliaryPaneContainer = memo(function AuxiliaryPaneContainer({
   className,
 }: AuxiliaryPaneContainerProps) {
   const desktopShell = useDesktopShell();
-  const queryClient = useQueryClient();
   const diffs = useDiffs();
   const diffViewMode = useDiffViewStore((s) => s.mode);
   const toggleDiffViewMode = useDiffViewStore((s) => s.toggle);
@@ -70,7 +67,8 @@ export const AuxiliaryPaneContainer = memo(function AuxiliaryPaneContainer({
   const setExpandedAll = useUiPreferencesStore((s) => s.setExpandedAll);
   const { activeWorkspaces, archivedWorkspaces } = useWorkspaceContext();
   const { workspaces: remoteWorkspaces } = useWorkspacesContext();
-  const { data: branchStatus } = useBranchStatus(workspace.id);
+  const { data: branchStatus, isLoading: isBranchStatusLoading } =
+    useBranchStatus(workspace.id);
 
   const {
     openTabs,
@@ -86,7 +84,6 @@ export const AuxiliaryPaneContainer = memo(function AuxiliaryPaneContainer({
   );
   const [showProcessDrawer, setShowProcessDrawer] = useState(true);
   const [showTerminalDrawer, setShowTerminalDrawer] = useState(false);
-  const [approvingRevision, setApprovingRevision] = useState(false);
 
   const linkedIssueId = useMemo(() => {
     const match = remoteWorkspaces.find(
@@ -141,29 +138,15 @@ export const AuxiliaryPaneContainer = memo(function AuxiliaryPaneContainer({
       )
     );
 
-  const isRevisionApproved = Boolean(
-    linkedIssue && revisionApprovalMatchesHead(linkedIssue, headOid)
-  );
-
-  const handleApproveRevision = useCallback(async () => {
-    if (!linkedIssue || !headOid || approvingRevision) return;
-    setApprovingRevision(true);
-    try {
-      await kanbanApi.approveIssue(linkedIssue.id, {
-        owner: 'owner',
-        scope: 'revision',
-        revision: headOid,
-      });
-      await queryClient.invalidateQueries({
-        queryKey: ['issue', linkedIssue.id],
-      });
-      await refreshShapeSource(PROJECT_ISSUES_SHAPE, {
-        project_id: linkedIssue.project_id,
-      });
-    } finally {
-      setApprovingRevision(false);
-    }
-  }, [linkedIssue, headOid, approvingRevision, queryClient]);
+  const approval = useWorkspaceIssueApproval({
+    linkedIssue,
+    headOid,
+    diffsCount: diffs.length,
+    summaryFilesChanged: selectedSummaryWs?.filesChanged,
+    branchStatus,
+    branchStatusLoaded: !isBranchStatusLoading || branchStatus !== undefined,
+    isMerged,
+  });
 
   const gitPill = useMemo<AuxiliaryGitPillState>(() => {
     const uncommittedCount = branchStatus?.reduce(
@@ -172,28 +155,30 @@ export const AuxiliaryPaneContainer = memo(function AuxiliaryPaneContainer({
     );
     let status: AuxiliaryGitPillState['status'] = 'clean';
     if (isMerged) status = 'merged';
-    else if (isRevisionApproved) status = 'approved';
-    else if (linkedIssue && headOid) status = 'needs_approval';
+    else if (approval.isApproved) status = 'approved';
+    else if (approval.needsApproval) status = 'needs_approval';
     else if (uncommittedCount && uncommittedCount > 0) status = 'dirty';
 
+    const isNoCodeMode = approval.mode === 'no_code';
     return {
       branchName: workspace.branch,
       shortSha: headOid ? headOid.slice(0, 7) : null,
       uncommittedCount,
       status,
-      approving: approvingRevision,
+      approving: approval.approving,
+      approveLabel: isNoCodeMode ? 'Duyệt & Hoàn thành' : 'Approve',
+      approveTitle: isNoCodeMode
+        ? 'Duyệt nghiệm thu (không có thay đổi code) và chuyển thẻ sang Done'
+        : 'Approve current HEAD revision',
       onApprove:
-        status === 'needs_approval' ? handleApproveRevision : undefined,
+        status === 'needs_approval' ? () => void approval.approve() : undefined,
       onOpenGitTab: () => openAuxiliaryTab(RIGHT_MAIN_PANEL_MODES.GIT),
     };
   }, [
-    approvingRevision,
+    approval,
     branchStatus,
-    handleApproveRevision,
     headOid,
     isMerged,
-    isRevisionApproved,
-    linkedIssue,
     openAuxiliaryTab,
     workspace.branch,
   ]);

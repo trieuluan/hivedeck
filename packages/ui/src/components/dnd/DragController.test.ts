@@ -2163,4 +2163,36 @@ describe('DragController pointerId filtering', () => {
     expect(cb.onDragEnd).not.toHaveBeenCalled();
     m.destroy();
   });
+
+  it('locks card ghost width to initialRect.width and preserves pointer grab offset', () => {
+    const cb = makeCallbacks();
+    const m = new DragController(cb as unknown as DragControllerCallbacks);
+    const { card } = installSourceCardInColumn('issue-1', 'status-1');
+    // card rect from installSourceCardInColumn is left: 0, top: 0, right: 60, bottom: 30, width: 60.
+    m.startPress(makeSource('issue-1', 'project-1', 'status-1'), card, {
+      clientX: 25,
+      clientY: 12,
+      pointerId: 1,
+    });
+    window.dispatchEvent(
+      pointerEvent('pointermove', 25 + DRAG_THRESHOLD_PX, 12, 1)
+    );
+    const ghost = document.body.querySelector<HTMLElement>(
+      'body > [style*="pointer-events: none"]'
+    );
+    expect(ghost).toBeTruthy();
+    expect(ghost!.style.width).toBe('60px');
+    expect(ghost!.style.maxWidth).toBe('60px');
+    expect(ghost!.style.boxSizing).toBe('border-box');
+    // Grab offset = (0 - 25, 0 - 12) = (-25, -12). At pointer (25 + threshold, 12) => translate3d(threshold, 0, 0)
+    expect(ghost!.style.transform).toBe(
+      `translate3d(${DRAG_THRESHOLD_PX}px, 0px, 0)`
+    );
+
+    window.dispatchEvent(pointerEvent('pointermove', 120, 80, 1));
+    flushRaf();
+    // At (120, 80) with offset (-25, -12) => translate3d(95px, 68px, 0)
+    expect(ghost!.style.transform).toBe('translate3d(95px, 68px, 0)');
+    m.destroy();
+  });
 });

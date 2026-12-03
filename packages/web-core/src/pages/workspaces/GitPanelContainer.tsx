@@ -1,5 +1,5 @@
 import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { CheckIcon, ShieldCheckIcon, SpinnerIcon } from '@phosphor-icons/react';
 import { useActions } from '@/shared/hooks/useActions';
 import { useWorkspaceContext } from '@/shared/hooks/useWorkspaceContext';
@@ -8,10 +8,9 @@ import { usePush } from '@/shared/hooks/usePush';
 import { useRenameBranch } from '@/shared/hooks/useRenameBranch';
 import { useBranchStatus } from '@/shared/hooks/useBranchStatus';
 import { useUiPreferencesStore } from '@/shared/stores/useUiPreferencesStore';
+import { useDiffs } from '@/shared/stores/useWorkspaceDiffStore';
 import { kanbanApi } from '@/shared/lib/api';
-import { refreshShapeSource } from '@/shared/lib/electric/collections';
-import { revisionApprovalMatchesHead } from '@/features/kanban/ui/InReviewApprovalPopup';
-import { PROJECT_ISSUES_SHAPE } from 'shared/remote-types';
+import { useWorkspaceIssueApproval } from '@/features/kanban/model/workspaceIssueApproval';
 import { ConfirmDialog } from '@vibe/ui/components/ConfirmDialog';
 import { ForcePushDialog } from '@/shared/dialogs/command-bar/ForcePushDialog';
 import { CommandBarDialog } from '@/shared/dialogs/command-bar/CommandBarDialog';
@@ -32,16 +31,16 @@ export function GitPanelContainer({
   repos,
 }: GitPanelContainerProps) {
   const { executeAction } = useActions();
-  const queryClient = useQueryClient();
+  const diffs = useDiffs();
   const { activeWorkspaces, archivedWorkspaces } = useWorkspaceContext();
   const { workspaces: remoteWorkspaces } = useWorkspacesContext();
   const repoActions = useUiPreferencesStore((s) => s.repoActions);
   const setRepoAction = useUiPreferencesStore((s) => s.setRepoAction);
-  const [approvingRevision, setApprovingRevision] = useState(false);
 
   // Hooks for branch management (moved from WorkspacesLayout)
   const renameBranch = useRenameBranch(selectedWorkspace?.id);
-  const { data: branchStatus } = useBranchStatus(selectedWorkspace?.id);
+  const { data: branchStatus, isLoading: isBranchStatusLoading } =
+    useBranchStatus(selectedWorkspace?.id);
 
   const linkedRemoteWorkspace = useMemo(() => {
     if (!selectedWorkspace?.id) return null;
@@ -88,34 +87,29 @@ export function GitPanelContainer({
       )
     );
 
-  const isRevisionApproved = Boolean(
-    linkedIssue && revisionApprovalMatchesHead(linkedIssue, headOid)
-  );
-
-  const handleApproveRevision = useCallback(async () => {
-    if (!linkedIssue || !headOid || approvingRevision) return;
-    setApprovingRevision(true);
-    try {
-      await kanbanApi.approveIssue(linkedIssue.id, {
-        owner: 'owner',
-        scope: 'revision',
-        revision: headOid,
-      });
-      await queryClient.invalidateQueries({
-        queryKey: ['issue', linkedIssue.id],
-      });
-      await refreshShapeSource(PROJECT_ISSUES_SHAPE, {
-        project_id: linkedIssue.project_id,
-      });
-    } finally {
-      setApprovingRevision(false);
-    }
-  }, [linkedIssue, headOid, approvingRevision, queryClient]);
+  const approval = useWorkspaceIssueApproval({
+    linkedIssue,
+    headOid,
+    diffsCount: diffs.length,
+    summaryFilesChanged: selectedSummaryWs?.filesChanged,
+    branchStatus,
+    branchStatusLoaded: !isBranchStatusLoading || branchStatus !== undefined,
+    isMerged,
+  });
 
   const approvalGate = useMemo(() => {
-    if (!linkedIssue || !headOid) return undefined;
-    const shortSha = headOid.slice(0, 8);
-    if (isMerged) {
+    if (!linkedIssue) return undefined;
+    if (approval.mode === 'code' && !headOid) return undefined;
+    if (
+      approval.mode === 'no_code' &&
+      !approval.isApproved &&
+      !approval.needsApproval
+    ) {
+      return undefined;
+    }
+
+    const shortSha = headOid ? headOid.slice(0, 8) : null;
+    if (isMerged && shortSha) {
       const target =
         branchStatus?.[0]?.target_branch_name ??
         repos[0]?.target_branch ??
@@ -136,7 +130,55 @@ export function GitPanelContainer({
       );
     }
 
-    if (isRevisionApproved) {
+    if (approval.mode === 'no_code') {
+      if (approval.isApproved) {
+        return (
+          <div className="flex items-center justify-between gap-2 rounded border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-2 text-xs text-emerald-200">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <CheckIcon
+                className="size-3.5 shrink-0 text-emerald-400"
+                weight="bold"
+              />
+              <span className="truncate font-medium">
+                Đã duyệt &amp; hoàn thành · {linkedIssue.approval_owner ?? 'owner'}
+              </span>
+            </div>
+            <span className="rounded bg-emerald-950/60 px-1.5 py-0.5 text-[11px] text-emerald-300 shrink-0">
+              Không đổi code
+            </span>
+          </div>
+        );
+      }
+
+      return (
+        <div className="flex items-center justify-between gap-2 rounded border border-amber-500/35 bg-amber-500/10 px-2.5 py-2 text-xs">
+          <div className="flex items-center gap-1.5 min-w-0 text-amber-200">
+            <ShieldCheckIcon
+              className="size-3.5 shrink-0 text-amber-400"
+              weight="bold"
+            />
+            <span className="truncate font-medium">
+              Chưa duyệt nghiệm thu · 0 thay đổi code
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={approval.approving}
+            onClick={() => void approval.approve()}
+            className="inline-flex h-7 shrink-0 items-center gap-1 rounded bg-emerald-600 px-2.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {approval.approving ? (
+              <SpinnerIcon className="size-3 animate-spin" weight="bold" />
+            ) : (
+              <CheckIcon className="size-3.5" weight="bold" />
+            )}
+            Duyệt &amp; Hoàn thành
+          </button>
+        </div>
+      );
+    }
+
+    if (approval.isApproved && shortSha) {
       return (
         <div className="flex items-center justify-between gap-2 rounded border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-2 text-xs text-emerald-200">
           <div className="flex items-center gap-1.5 min-w-0">
@@ -155,6 +197,8 @@ export function GitPanelContainer({
       );
     }
 
+    if (!approval.needsApproval || !shortSha) return undefined;
+
     return (
       <div className="flex items-center justify-between gap-2 rounded border border-amber-500/35 bg-amber-500/10 px-2.5 py-2 text-xs">
         <div className="flex items-center gap-1.5 min-w-0 text-amber-200">
@@ -169,27 +213,18 @@ export function GitPanelContainer({
         </div>
         <button
           type="button"
-          disabled={approvingRevision}
-          onClick={() => void handleApproveRevision()}
+          disabled={approval.approving}
+          onClick={() => void approval.approve()}
           className="inline-flex h-7 shrink-0 items-center gap-1 rounded bg-brand px-2.5 text-xs font-semibold text-white transition-colors hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-50"
         >
-          {approvingRevision && (
+          {approval.approving && (
             <SpinnerIcon className="size-3 animate-spin" weight="bold" />
           )}
           Duyệt revision
         </button>
       </div>
     );
-  }, [
-    linkedIssue,
-    headOid,
-    isMerged,
-    branchStatus,
-    repos,
-    isRevisionApproved,
-    approvingRevision,
-    handleApproveRevision,
-  ]);
+  }, [linkedIssue, headOid, isMerged, branchStatus, repos, approval]);
 
   // Get PR info from workspace summary (available immediately, no git calls needed)
   const summaryPr = useMemo(() => {
@@ -359,11 +394,14 @@ export function GitPanelContainer({
           isPushSuccess: state === 'success',
           isPushError: state === 'error',
           actionsLocked: Boolean(
-            linkedIssue && !isRevisionApproved && !isMerged
+            approval.mode === 'code' &&
+              linkedIssue &&
+              !approval.isApproved &&
+              !isMerged
           ),
         };
       }),
-    [repoInfos, pushStates, linkedIssue, isRevisionApproved, isMerged]
+    [repoInfos, pushStates, approval.mode, approval.isApproved, linkedIssue, isMerged]
   );
 
   // Handle opening command bar for repo actions
@@ -418,7 +456,7 @@ export function GitPanelContainer({
       // Track which repo we're pushing
       currentPushRepoRef.current = repoId;
       setPushStates((prev) => ({ ...prev, [repoId]: 'pending' }));
-      pushMutation.mutate({ repo_id: repoId });
+      pushMutation.mutate({ repo_id: repoId, await_approval: false });
     },
     [pushMutation]
   );

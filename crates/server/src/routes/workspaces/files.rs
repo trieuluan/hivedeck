@@ -19,6 +19,7 @@ use utils::response::ApiResponse;
 use uuid::Uuid;
 
 const MAX_FILE_CONTENT_BYTES: usize = 1_048_576; // 1 MiB cap for smooth UI rendering
+const MAX_WORKSPACE_INDEX_FILES: usize = 50_000;
 
 use crate::{DeploymentImpl, error::ApiError};
 
@@ -130,6 +131,12 @@ pub struct WorkspaceFileContent {
     pub is_binary: bool,
     pub truncated: bool,
     pub content: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct WorkspaceFileIndex {
+    pub files: Vec<String>,
+    pub truncated: bool,
 }
 
 async fn resolve_session_base(
@@ -444,10 +451,91 @@ fn is_allowed_image_type(mime_type: &str) -> bool {
     )
 }
 
+pub async fn get_workspace_file_index(
+    Extension(workspace): Extension<Workspace>,
+    State(deployment): State<DeploymentImpl>,
+) -> Result<axum::Json<ApiResponse<WorkspaceFileIndex>>, ApiError> {
+    let repos = WorkspaceRepo::find_repos_for_workspace(&deployment.db().pool, workspace.id).await?;
+    if repos.is_empty() {
+        return Ok(axum::Json(ApiResponse::success(WorkspaceFileIndex {
+            files: Vec::new(),
+            truncated: false,
+        })));
+    }
+
+    let multi_repo = repos.len() > 1;
+    let mut all_files: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut truncated = false;
+
+    for repo in &repos {
+        let worktree_candidate = workspace
+            .container_ref
+            .as_deref()
+            .map(|root| Path::new(root).join(&repo.name));
+        let target_dir = match worktree_candidate {
+            Some(wt) if tokio::fs::metadata(&wt).await.is_ok() => wt,
+            _ => repo.path.clone(),
+        };
+
+        let rel_paths = if let Some(cached) = deployment
+            .file_search_cache()
+            .list_cached_files(&target_dir)
+            .await
+        {
+            cached
+        } else {
+            let output = tokio::process::Command::new("git")
+                .current_dir(&target_dir)
+                .args(["ls-files", "--cached", "--others", "--exclude-standard", "-z"])
+                .output()
+                .await;
+            match output {
+                Ok(out) if out.status.success() => out
+                    .stdout
+                    .split(|b| *b == 0)
+                    .filter_map(|bytes| std::str::from_utf8(bytes).ok())
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.replace('\\', "/"))
+                    .collect(),
+                _ => Vec::new(),
+            }
+        };
+
+        for rel in rel_paths {
+            let normalized = if multi_repo {
+                format!("{}/{}", repo.name, rel.trim_start_matches('/'))
+            } else {
+                rel.trim_start_matches('/').to_string()
+            };
+            if normalized.is_empty() {
+                continue;
+            }
+            if seen.insert(normalized.clone()) {
+                all_files.push(normalized);
+                if all_files.len() >= MAX_WORKSPACE_INDEX_FILES {
+                    truncated = true;
+                    break;
+                }
+            }
+        }
+
+        if truncated {
+            break;
+        }
+    }
+
+    Ok(axum::Json(ApiResponse::success(WorkspaceFileIndex {
+        files: all_files,
+        truncated,
+    })))
+}
+
 pub fn router() -> Router<DeploymentImpl> {
     Router::new()
         .route("/", get(get_workspace_file))
         .route("/content", get(get_workspace_file_content))
+        .route("/index", get(get_workspace_file_index))
         .route("/documents", get(get_documents))
 }
 

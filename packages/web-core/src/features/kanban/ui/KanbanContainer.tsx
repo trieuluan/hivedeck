@@ -1777,7 +1777,10 @@ export function KanbanContainer() {
                       positionalReorderEnabled={isManualSort}
                     >
                       {issueIds.length === 0 && (
-                        <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4 py-12 text-center text-low select-none">
+                        <div
+                          data-kanban-empty-state=""
+                          className="flex flex-1 flex-col items-center justify-center gap-2 px-4 py-12 text-center text-low select-none"
+                        >
                           <ClipboardTextIcon
                             className="size-8 text-low/50"
                             weight="duotone"

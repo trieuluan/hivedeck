@@ -160,6 +160,58 @@ describe('AuxiliaryPaneHeader', () => {
     fireEvent.click(screen.getByTestId('aux-close-inspector-tab-code'));
     expect(onCloseInspectorTab).toHaveBeenCalledWith('tab-code');
   });
+
+  it('renders custom approveLabel/approveTitle on gitPill and defaults to Approve', () => {
+    const onApproveNoCode = vi.fn();
+    const { rerender } = render(
+      <AuxiliaryPaneHeader
+        openTabs={['git']}
+        activeMode="git"
+        onSelectMode={vi.fn()}
+        onOpenTab={vi.fn()}
+        onCloseTab={vi.fn()}
+        gitPill={{
+          branchName: 'vk/mobi-9',
+          status: 'needs_approval',
+          approveLabel: 'Duyệt & Hoàn thành',
+          approveTitle: 'Duyệt nghiệm thu không cần diff',
+          onApprove: onApproveNoCode,
+          onOpenGitTab: vi.fn(),
+        }}
+        isMaximized={false}
+        onToggleMaximize={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+
+    const noCodeBtn = screen.getByRole('button', {
+      name: 'Duyệt & Hoàn thành',
+    });
+    expect(noCodeBtn.getAttribute('title')).toBe('Duyệt nghiệm thu không cần diff');
+    fireEvent.click(noCodeBtn);
+    expect(onApproveNoCode).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <AuxiliaryPaneHeader
+        openTabs={['git']}
+        activeMode="git"
+        onSelectMode={vi.fn()}
+        onOpenTab={vi.fn()}
+        onCloseTab={vi.fn()}
+        gitPill={{
+          branchName: 'vk/code-fix',
+          status: 'needs_approval',
+          onApprove: vi.fn(),
+          onOpenGitTab: vi.fn(),
+        }}
+        isMaximized={false}
+        onToggleMaximize={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeTruthy();
+  });
 });
 
 describe('SidebarProjectCards accordion transitions', () => {
