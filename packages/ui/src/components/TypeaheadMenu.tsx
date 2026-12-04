@@ -8,6 +8,7 @@ import {
   type MouseEvent,
   type CSSProperties,
 } from 'react';
+import { cn } from '../lib/cn';
 
 // --- Headless Compound Components ---
 
@@ -144,6 +145,7 @@ interface TypeaheadMenuProps {
   anchorEl: HTMLElement;
   editorEl?: HTMLElement | null;
   onClickOutside?: () => void;
+  className?: string;
   children: ReactNode;
 }
 
@@ -151,6 +153,7 @@ function TypeaheadMenuRoot({
   anchorEl,
   editorEl,
   onClickOutside,
+  className,
   children,
 }: TypeaheadMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
@@ -256,7 +259,13 @@ function TypeaheadMenuRoot({
     <div
       ref={menuRef}
       style={style}
-      className="z-[10000] w-[min(420px,calc(100vw-24px))] min-w-72 max-w-[min(420px,calc(100vw-24px))] p-0 overflow-hidden bg-panel border border-border rounded-md shadow-lg flex flex-col"
+      onMouseDown={(e) => {
+        e.preventDefault();
+      }}
+      className={cn(
+        'z-[10000] w-[min(420px,calc(100vw-24px))] min-w-72 max-w-[calc(100vw-24px)] p-0 overflow-hidden bg-panel border border-border rounded-md shadow-lg flex flex-col',
+        className
+      )}
     >
       {children}
     </div>
@@ -281,10 +290,16 @@ function TypeaheadMenuHeader({
   );
 }
 
-function TypeaheadMenuScrollArea({ children }: { children: ReactNode }) {
+function TypeaheadMenuScrollArea({
+  children,
+  className,
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
   return (
     <div
-      className="py-half overflow-auto flex-1 min-h-0"
+      className={cn('py-half overflow-auto flex-1 min-h-0', className)}
       style={{
         maxHeight: 'min(var(--typeahead-menu-max-height, 320px), 320px)',
       }}
@@ -338,6 +353,7 @@ interface TypeaheadMenuItemProps {
   index: number;
   setHighlightedIndex: (index: number) => void;
   onClick: () => void;
+  className?: string;
   children: ReactNode;
 }
 
@@ -346,6 +362,7 @@ function TypeaheadMenuItemComponent({
   index,
   setHighlightedIndex,
   onClick,
+  className,
   children,
 }: TypeaheadMenuItemProps) {
   const ref = useRef<HTMLDivElement>(null);
@@ -369,9 +386,14 @@ function TypeaheadMenuItemComponent({
   return (
     <div
       ref={ref}
-      className={`px-base py-half rounded-sm cursor-pointer text-sm transition-colors ${
-        isSelected ? 'bg-secondary text-high' : 'hover:bg-secondary text-normal'
-      }`}
+      className={cn(
+        'px-base py-half rounded-sm cursor-pointer text-sm transition-colors',
+        isSelected ? 'bg-secondary text-high' : 'hover:bg-secondary text-normal',
+        className
+      )}
+      onMouseDown={(e) => {
+        e.preventDefault();
+      }}
       onMouseMove={handleMouseMove}
       onClick={onClick}
     >

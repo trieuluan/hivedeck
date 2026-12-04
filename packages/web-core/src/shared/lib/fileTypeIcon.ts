@@ -33,7 +33,12 @@ import {
   PostgreSQL,
   GraphQL,
 } from 'developer-icons';
-import { FileIcon, FileMd, FileCss } from '@phosphor-icons/react';
+import {
+  FileIcon,
+  FileMd,
+  FileCss,
+  FileImageIcon,
+} from '@phosphor-icons/react';
 
 // Match the DeveloperIconProps from developer-icons
 interface DeveloperIconProps extends Partial<SVGProps<SVGElement>> {
@@ -71,6 +76,14 @@ const FileMdWrapper: DeveloperIcon = ({ size, ...props }) => {
 // Wrapper for FileCss from phosphor
 const FileCssWrapper: DeveloperIcon = ({ size, ...props }) => {
   return createElement(FileCss, {
+    size,
+    ...(props as object),
+  }) as unknown as FunctionComponentElement<DeveloperIconProps>;
+};
+
+// Wrapper for FileImageIcon from phosphor
+const FileImageWrapper: DeveloperIcon = ({ size, ...props }) => {
+  return createElement(FileImageIcon, {
     size,
     ...(props as object),
   }) as unknown as FunctionComponentElement<DeveloperIconProps>;
@@ -140,6 +153,19 @@ const extToIcon: Record<string, IconMapping> = {
   // Special files
   graphql: icon(GraphQL),
   gql: icon(GraphQL),
+
+  // Images
+  png: icon(FileImageWrapper),
+  jpg: icon(FileImageWrapper),
+  jpeg: icon(FileImageWrapper),
+  gif: icon(FileImageWrapper),
+  webp: icon(FileImageWrapper),
+  avif: icon(FileImageWrapper),
+  bmp: icon(FileImageWrapper),
+  ico: icon(FileImageWrapper),
+  tif: icon(FileImageWrapper),
+  tiff: icon(FileImageWrapper),
+  svg: icon(FileImageWrapper),
 };
 
 // Special filename mappings (for files without extensions)

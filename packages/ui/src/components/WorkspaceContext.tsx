@@ -44,3 +44,53 @@ export const AttachmentOpenContext = createContext<
 export function useAttachmentOpenHandler() {
   return useContext(AttachmentOpenContext);
 }
+
+export interface MentionFileOpenPayload {
+  path: string;
+  lineStart?: number;
+  lineEnd?: number;
+}
+
+export const MentionFileOpenContext = createContext<
+  ((payload: MentionFileOpenPayload) => void) | undefined
+>(undefined);
+
+export function useMentionFileOpenHandler() {
+  return useContext(MentionFileOpenContext);
+}
+
+export interface MentionCatalogPluginItem {
+  name: string;
+  display_name?: string | null;
+  description?: string | null;
+  skills_count?: number;
+  mcp_count?: number;
+  forCrewOnly?: boolean;
+  isOnDemand?: boolean;
+}
+
+export interface MentionCatalogSkillItem {
+  name: string;
+  plugin_name?: string;
+  description?: string | null;
+  forCrewOnly?: boolean;
+  isOnDemand?: boolean;
+}
+
+export interface MentionCatalogTagItem {
+  tag_name: string;
+  content: string;
+}
+
+export interface MentionCatalogData {
+  editorRole?: 'captain' | 'crew';
+  plugins?: MentionCatalogPluginItem[];
+  skills?: MentionCatalogSkillItem[];
+  tags?: MentionCatalogTagItem[];
+}
+
+export const MentionCatalogContext = createContext<MentionCatalogData>({});
+
+export function useMentionCatalog() {
+  return useContext(MentionCatalogContext);
+}

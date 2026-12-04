@@ -22,6 +22,7 @@ use db::{
         repo::Repo,
         scratch::{DraftFollowUpData, Scratch, ScratchType},
         session::{Session, SessionError},
+        tag::Tag,
         workspace::{Workspace, WorkspaceKind},
         workspace_repo::WorkspaceRepo,
     },
@@ -1959,6 +1960,12 @@ impl LocalContainerService {
                 let position = argv.len().saturating_sub(1);
                 argv.insert(position, format!("--add-dir={}", dir.display()));
             }
+            for dir in &env.additional_dirs {
+                if !env.skill_dirs.contains(dir) {
+                    let position = argv.len().saturating_sub(1);
+                    argv.insert(position, format!("--add-dir={}", dir.display()));
+                }
+            }
 
             // Inject the approval hook via `--settings <json>` (two tokens before
             // the positional prompt). The hook command is a self-contained curl
@@ -3024,6 +3031,14 @@ impl ContainerService for LocalContainerService {
             env.insert("HIVEDECK_ARTIFACTS_DIR", dir.to_string_lossy());
         }
 
+        let raw_prompt = match executor_action.typ() {
+            ExecutorActionType::CodingAgentInitialRequest(req) => req.prompt.as_str(),
+            ExecutorActionType::CodingAgentFollowUpRequest(req) => req.prompt.as_str(),
+            ExecutorActionType::ReviewRequest(req) => req.prompt.as_str(),
+            ExecutorActionType::ScriptRequest(_) => "",
+        };
+        let prompt_mentions = executors::plugins::extract_prompt_mentions(raw_prompt);
+
         let registry_cli = executor_action
             .base_executor()
             .and_then(executors::plugins::plugin_cli_key);
@@ -3044,10 +3059,66 @@ impl ContainerService for LocalContainerService {
             }
             .map(|id| id.to_string());
             let _ = executors::mcp_oauth::ensure_fresh_tokens(&dir, &plugins).await;
-            let selected_on_demand =
+            let mut selected_on_demand =
                 Workspace::get_selected_mcp_servers(&self.db().pool, workspace.id)
                     .await
                     .unwrap_or_default();
+            let mut selected_on_demand_skills =
+                Workspace::get_selected_skills(&self.db().pool, workspace.id)
+                    .await
+                    .unwrap_or_default();
+            let mut mcp_changed = false;
+            let mut skills_changed = false;
+
+            let mut mention_source_text = raw_prompt.to_string();
+            if !captain
+                && let Some((issue_id, _)) = artifact_issue
+                && let Ok(Some(issue)) = Issue::find_by_id(&self.db.pool, issue_id).await
+                && let Some(desc) = issue.description.as_deref()
+            {
+                mention_source_text.push('\n');
+                mention_source_text.push_str(desc);
+            }
+
+            let (mentioned_mcps, mentioned_skills) =
+                executors::plugins::resolve_mentioned_role_on_demand(
+                    &plugins,
+                    &mention_source_text,
+                    role,
+                    board.as_deref(),
+                );
+            for mcp_name in mentioned_mcps {
+                if !selected_on_demand.iter().any(|s| s == &mcp_name) {
+                    selected_on_demand.push(mcp_name);
+                    mcp_changed = true;
+                }
+            }
+            for skill_name in mentioned_skills {
+                if !selected_on_demand_skills.iter().any(|s| s == &skill_name) {
+                    selected_on_demand_skills.push(skill_name);
+                    skills_changed = true;
+                }
+            }
+
+            if !captain {
+                if mcp_changed {
+                    let _ = Workspace::set_selected_mcp_servers(
+                        &self.db().pool,
+                        workspace.id,
+                        &selected_on_demand,
+                    )
+                    .await;
+                }
+                if skills_changed {
+                    let _ = Workspace::set_selected_skills(
+                        &self.db().pool,
+                        workspace.id,
+                        &selected_on_demand_skills,
+                    )
+                    .await;
+                }
+            }
+
             let (mut servers, secrets) = executors::plugins::select_mcp_for_run_with_on_demand(
                 &dir,
                 vec![],
@@ -3130,10 +3201,6 @@ impl ContainerService for LocalContainerService {
                     settings.to_string_lossy(),
                 );
             }
-            let selected_on_demand_skills =
-                Workspace::get_selected_skills(&self.db().pool, workspace.id)
-                    .await
-                    .unwrap_or_default();
             let selected_skills = executors::plugins::select_skills_for_run_with_on_demand(
                 &dir,
                 &plugins,
@@ -3200,6 +3267,39 @@ impl ContainerService for LocalContainerService {
             )
             .await;
         let mut artifact_action = routed_action.as_ref().unwrap_or(executor_action).clone();
+        let has_any_mentions = !prompt_mentions.plugins.is_empty()
+            || !prompt_mentions.skills.is_empty()
+            || !prompt_mentions.files.is_empty()
+            || !prompt_mentions.tags.is_empty();
+        if has_any_mentions {
+            let tag_contents: std::collections::HashMap<String, String> =
+                if !prompt_mentions.tags.is_empty() {
+                    Tag::find_all(&self.db.pool)
+                        .await
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|t| (t.tag_name, t.content))
+                        .collect()
+                } else {
+                    std::collections::HashMap::new()
+                };
+            let is_headless = artifact_action.interactive_config().is_none();
+            let prompt = match &mut artifact_action.typ {
+                ExecutorActionType::CodingAgentInitialRequest(request) => Some(&mut request.prompt),
+                ExecutorActionType::CodingAgentFollowUpRequest(request) => {
+                    Some(&mut request.prompt)
+                }
+                _ => None,
+            };
+            if let Some(prompt) = prompt {
+                if is_headless {
+                    *prompt =
+                        executors::plugins::expand_prompt_mentions_for_agent(prompt, &tag_contents);
+                } else if !prompt_mentions.tags.is_empty() {
+                    *prompt = executors::plugins::expand_tag_pill_mentions(prompt, &tag_contents);
+                }
+            }
+        }
         if artifact_issue.is_some() {
             let is_follow_up = matches!(
                 artifact_action.typ,
@@ -3327,6 +3427,26 @@ impl ContainerService for LocalContainerService {
                 claude::CAPTAIN_MCP_CONFIG_ENV,
                 services::services::captain::mcp_config_json(port),
             );
+        }
+
+        // Grant read access to linked project repositories for project-scoped captains
+        // so @relative/path mentions in captain chat resolve cleanly from ~/.hivedeck/orchestrator.
+        if workspace.kind == Some(WorkspaceKind::Orchestrator)
+            && let Some(project_id) =
+                Workspace::captain_project_id(&self.db.pool, workspace.id).await?
+        {
+            let repo_ids =
+                db::models::project_repo::ProjectRepo::list_repo_ids(&self.db.pool, project_id)
+                    .await?;
+            if !repo_ids.is_empty() {
+                let project_repos =
+                    db::models::repo::Repo::find_by_ids(&self.db.pool, &repo_ids).await?;
+                for repo in project_repos {
+                    if repo.path.exists() && !env.additional_dirs.contains(&repo.path) {
+                        env.additional_dirs.push(repo.path);
+                    }
+                }
+            }
         }
 
         // Interactive (detached tmux) path: run the agent's TUI in a tmux
@@ -3616,6 +3736,23 @@ impl ContainerService for LocalContainerService {
             .map_err(ContainerError::ExecutorError)?;
         let mut argv = vec![program.to_string_lossy().into_owned()];
         argv.extend(args);
+        if workspace.kind == Some(WorkspaceKind::Orchestrator)
+            && let Some(project_id) =
+                Workspace::captain_project_id(&self.db.pool, workspace.id).await?
+        {
+            let repo_ids =
+                db::models::project_repo::ProjectRepo::list_repo_ids(&self.db.pool, project_id)
+                    .await?;
+            if !repo_ids.is_empty() {
+                let project_repos =
+                    db::models::repo::Repo::find_by_ids(&self.db.pool, &repo_ids).await?;
+                for repo in project_repos {
+                    if repo.path.exists() {
+                        argv.push(format!("--add-dir={}", repo.path.display()));
+                    }
+                }
+            }
+        }
 
         // Replicate the headed launch env so a configured Claude install / auth
         // keeps working: profile env + NPM_CONFIG_LOGLEVEL, and unset
@@ -3964,7 +4101,7 @@ fn build_captain_on_demand_section() -> String {
     let on_demand = executors::plugins::list_on_demand_mcps(&plugins_for_captain, "crew", None);
     if !on_demand.is_empty() {
         section.push_str("\n\n## Available On-Demand MCPs for Crew\nPass `mcp_servers: [\"name\"]` to `start_workspace` when a card needs any of these optional MCPs (bundled plugin skills are attached automatically):\n");
-        for item in on_demand {
+        for item in &on_demand {
             if item.summary.is_empty() {
                 section.push_str(&format!("- `{}`\n", item.name));
             } else {
@@ -3976,7 +4113,7 @@ fn build_captain_on_demand_section() -> String {
         executors::plugins::list_on_demand_skills(&asset_dir, &plugins_for_captain, "crew", None);
     if !on_demand_skills.is_empty() {
         section.push_str("\n\n## Available On-Demand Skills for Crew\nPass `skills: [\"name\"]` to `start_workspace` when a card needs any of these optional standalone skills:\n");
-        for item in on_demand_skills {
+        for item in &on_demand_skills {
             if item.summary.is_empty() {
                 section.push_str(&format!(
                     "- `{}` (from `{}`)\n",
@@ -3989,6 +4126,9 @@ fn build_captain_on_demand_section() -> String {
                 ));
             }
         }
+    }
+    if !on_demand.is_empty() || !on_demand_skills.is_empty() {
+        section.push_str("\n\n## Preserving Owner `@[plugin:...]` / `@[skill:...]` Mentions for Crew\nWhen the owner tags a plugin or skill in chat (e.g. `@[plugin:playwright]` or `@[skill:impeccable]`), keep those exact `@[plugin:<name>]` / `@[skill:<name>]` tokens verbatim in the Kanban card's `description` and optionally pass matching `mcp_servers` / `skills` to `start_workspace` — HiveDeck auto-attaches them to the Crew workspace from the card description.\n");
     }
     section
 }

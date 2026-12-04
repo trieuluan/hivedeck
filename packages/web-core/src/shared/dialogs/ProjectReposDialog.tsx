@@ -14,6 +14,7 @@ import {
   DialogTitle,
 } from '@vibe/ui/components/KeyboardDialog';
 import { Alert, AlertDescription } from '@vibe/ui/components/Alert';
+import { ConfirmDialog } from '@vibe/ui/components/ConfirmDialog';
 import { CreateRepoDialog } from '@vibe/ui/components/CreateRepoDialog';
 import { defineModal } from '@/shared/lib/modals';
 import { projectsApi, repoApi } from '@/shared/lib/api';
@@ -25,6 +26,7 @@ import {
 } from '@/shared/hooks/useProjectRepoDefaults';
 import {
   DIRECT_FOLDER_BRANCH,
+  isDirectFolderBranch,
   isDirectRepo,
 } from '@/shared/lib/directFolder';
 
@@ -79,12 +81,16 @@ const ProjectReposDialogImpl = create<ProjectReposDialogProps>(
             .map((id) => {
               const repo = repoMap.get(id);
               if (!repo) return null;
+              const prevBranch = branchByRepoId.get(id);
+              const targetBranch =
+                !isDirectRepo(repo) &&
+                prevBranch &&
+                isDirectFolderBranch(prevBranch)
+                  ? repo.default_target_branch || 'main'
+                  : prevBranch ?? repo.default_target_branch ?? 'main';
               return {
                 repo_id: id,
-                target_branch:
-                  branchByRepoId.get(id) ??
-                  repo.default_target_branch ??
-                  'main',
+                target_branch: targetBranch,
               };
             })
             .filter((item): item is { repo_id: string; target_branch: string } =>
@@ -193,6 +199,47 @@ const ProjectReposDialogImpl = create<ProjectReposDialogProps>(
         },
       });
     }, [linkNewlyAddedRepo]);
+
+    const handleConvertDirectToGit = useCallback(
+      async (repo: Repo) => {
+        const displayName = repo.display_name || repo.name;
+        const confirmed = await ConfirmDialog.show({
+          title: `Khởi tạo Git cho "${displayName}"?`,
+          message: `HiveDeck sẽ chạy git init ngay tại thư mục "${repo.path}", tạo commit khởi tạo giữ nguyên toàn bộ tệp hiện có và chuyển Project sang chế độ Git Worktree (nhánh đích main) cho các thẻ tiếp theo.`,
+          confirmText: 'Khởi tạo Git',
+          cancelText: 'Huỷ',
+        });
+        if (confirmed !== 'confirmed') return;
+
+        setBusyId(repo.id);
+        setError(null);
+        try {
+          const updated = await repoApi.register({
+            path: repo.path,
+            display_name: repo.display_name,
+            mode: 'init_git',
+            default_target_branch: 'main',
+          });
+          const nextCatalog = (repos ?? []).map((r) =>
+            r.id === updated.id ? updated : r
+          );
+          setRepos(nextCatalog);
+          await syncDefaultsForLinkedRepos(linked, nextCatalog);
+          void queryClient.invalidateQueries({ queryKey: ['repos'] });
+          void queryClient.invalidateQueries({
+            queryKey: ['projects', projectId, 'repos'],
+          });
+          void queryClient.invalidateQueries({
+            queryKey: ['workspaceCreateDefaults'],
+          });
+        } catch (e) {
+          setError(e instanceof Error ? e.message : String(e));
+        } finally {
+          setBusyId(null);
+        }
+      },
+      [linked, projectId, queryClient, repos, syncDefaultsForLinkedRepos]
+    );
 
     const close = () => {
       modal.resolve();
@@ -307,6 +354,22 @@ const ProjectReposDialogImpl = create<ProjectReposDialogProps>(
                           {repo.path}
                         </span>
                       </span>
+                      {direct && (
+                        <button
+                          type="button"
+                          disabled={busyId !== null || isAddingFolder}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            void handleConvertDirectToGit(repo);
+                          }}
+                          title="Chạy git init giữ nguyên toàn bộ file và chuyển sang chế độ Git Worktree"
+                          className="inline-flex shrink-0 items-center gap-1 rounded border border-emerald-500/35 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-300 transition-colors hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <GitBranchIcon className="size-3" weight="bold" />
+                          <span>Khởi tạo Git</span>
+                        </button>
+                      )}
                     </label>
                   </li>
                 );

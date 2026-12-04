@@ -138,6 +138,10 @@ interface SharedProps {
   disableViewCode: boolean;
   /** Replace diff stats with an "Open Workspace" button in header */
   showOpenWorkspaceButton: boolean;
+  /** Workspace uses Direct Folder mode (no git diff/worktree) */
+  isDirectWorkspace?: boolean;
+  /** Fallback repo IDs for workspaces without workspace_repos (e.g. Captain). */
+  fallbackRepoIds?: string[];
 }
 
 /** Props for existing session mode */
@@ -183,6 +187,8 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     getActiveTurnPatchKey,
     disableViewCode = false,
     showOpenWorkspaceButton,
+    isDirectWorkspace = false,
+    fallbackRepoIds,
   } = props;
 
   // Extract mode-specific values
@@ -229,12 +235,20 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     useWorkspacePanelState(workspaceId);
 
   const handleViewCode = useCallback(() => {
+    if (isDirectWorkspace) {
+      setRightMainPanelMode(
+        rightMainPanelMode === RIGHT_MAIN_PANEL_MODES.INSPECTOR
+          ? null
+          : RIGHT_MAIN_PANEL_MODES.INSPECTOR
+      );
+      return;
+    }
     setRightMainPanelMode(
       rightMainPanelMode === RIGHT_MAIN_PANEL_MODES.CHANGES
         ? null
         : RIGHT_MAIN_PANEL_MODES.CHANGES
     );
-  }, [rightMainPanelMode, setRightMainPanelMode]);
+  }, [isDirectWorkspace, rightMainPanelMode, setRightMainPanelMode]);
 
   const handleOpenWorkspace = useCallback(() => {
     if (!workspaceId) return;
@@ -521,9 +535,12 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     return isNewSessionMode ? workspaceId : sessionId;
   }, [pendingApproval?.approvalId, isNewSessionMode, workspaceId, sessionId]);
 
-  // Get repos for file search
+  // Get repos for file search (fallback to project repos for Captain)
   const { repos } = useWorkspaceRepo(workspaceId);
-  const repoIds = repos.map((r) => r.id);
+  const repoIds = useMemo(
+    () => (repos.length > 0 ? repos.map((r) => r.id) : (fallbackRepoIds ?? [])),
+    [repos, fallbackRepoIds]
+  );
 
   // Approval feedback context
   const feedbackContext = useApprovalFeedbackOptional();
@@ -1525,6 +1542,7 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
             className="min-h-[64px] max-h-[50vh] overflow-y-auto text-[13px] leading-relaxed"
             repoIds={repoIds}
             executor={executor}
+            workspaceId={workspaceId}
             sessionId={sessionId}
             pluginRole={isCaptain ? 'captain' : 'crew'}
             autoFocus
@@ -1602,6 +1620,7 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
           linesRemoved: 0,
         }}
         onViewCode={disableViewCode ? undefined : handleViewCode}
+        viewFilesLabel={isDirectWorkspace ? '📁 Tệp thư mục' : undefined}
       />
     );
   }
@@ -1617,6 +1636,7 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
         animateRunningOutline={animateRunningOutline}
         disableContentInsert={!!headedLive}
         onViewCode={disableViewCode ? undefined : handleViewCode}
+        viewFilesLabel={isDirectWorkspace ? '📁 Tệp thư mục' : undefined}
         onOpenWorkspace={
           showOpenWorkspaceButton && workspaceId
             ? handleOpenWorkspace

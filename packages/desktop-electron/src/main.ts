@@ -32,6 +32,15 @@ function resolveAppIconPngPath(): string {
   return path.resolve(__dirname, '../assets/icon.png');
 }
 
+function sendCloseActiveTab(): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('browser:ui-event', {
+      type: 'close_active_tab',
+      workspaceId: '',
+    });
+  }
+}
+
 function applyAppBranding(): void {
   app.setName('HiveDeck');
   const iconPath = resolveAppIconPngPath();
@@ -58,7 +67,26 @@ function applyAppBranding(): void {
       },
       { role: 'editMenu' },
       { role: 'viewMenu' },
-      { role: 'windowMenu' },
+      {
+        label: 'Window',
+        submenu: [
+          {
+            label: 'Close Tab',
+            accelerator: 'CommandOrControl+W',
+            click: () => sendCloseActiveTab(),
+          },
+          {
+            label: 'Close Window',
+            accelerator: 'CommandOrControl+Shift+W',
+            role: 'close',
+          },
+          { type: 'separator' },
+          { role: 'minimize' },
+          { role: 'zoom' },
+          { type: 'separator' },
+          { role: 'front' },
+        ],
+      },
     ];
     Menu.setApplicationMenu(Menu.buildFromTemplate(template));
   }
@@ -225,6 +253,21 @@ function isOAuthPopupUrl(rawUrl: string): boolean {
 function registerWebviewGuards(): void {
   app.on('web-contents-created', (_event, contents) => {
     if (contents.getType() !== 'webview') return;
+
+    if (process.platform !== 'darwin') {
+      contents.on('before-input-event', (event, input) => {
+        if (
+          input.type === 'keyDown' &&
+          (input.control || input.meta) &&
+          !input.shift &&
+          !input.alt &&
+          input.key.toLowerCase() === 'w'
+        ) {
+          event.preventDefault();
+          sendCloseActiveTab();
+        }
+      });
+    }
 
     contents.on('will-navigate', (navEvent, navUrl) => {
       if (navUrl.startsWith('file://')) {

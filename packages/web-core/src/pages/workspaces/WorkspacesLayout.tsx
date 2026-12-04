@@ -28,6 +28,7 @@ import {
 } from './WorkspacesMainContainer';
 import { RightSidebar } from './RightSidebar';
 import { AuxiliaryPaneContainer } from './AuxiliaryPaneContainer';
+import { WorkspaceQuickFileOpenDialog } from './WorkspaceQuickFileOpenDialog';
 import { WorkspaceArtifactsContainer } from './WorkspaceArtifactsContainer';
 import { ChangesPanelContainer } from './ChangesPanelContainer';
 import { CreateChatBoxContainer } from '@/shared/components/CreateChatBoxContainer';
@@ -40,6 +41,7 @@ import {
   useWorkspacePanelState,
 } from '@/shared/stores/useUiPreferencesStore';
 import { useAppNavigation } from '@/shared/hooks/useAppNavigation';
+import { isMac } from '@vibe/ui/lib/platform';
 
 export function WorkspacesLayout() {
   const desktopShell = useDesktopShell();
@@ -138,6 +140,52 @@ export function WorkspacesLayout() {
     PERSIST_KEYS.rightMainPanel,
     50
   );
+  const [quickOpenVisible, setQuickOpenVisible] = useState(false);
+
+  useEffect(() => {
+    if (isCreateMode || !selectedWorkspace?.id) {
+      setQuickOpenVisible(false);
+      return;
+    }
+    const targetWorkspaceId = selectedWorkspace.id;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = isMac()
+        ? e.metaKey && !e.ctrlKey
+        : e.ctrlKey && !e.metaKey;
+      if (
+        !mod ||
+        e.shiftKey ||
+        e.altKey ||
+        e.key.toLowerCase() !== 'p' ||
+        e.defaultPrevented
+      ) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"]')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setQuickOpenVisible((v) => !v);
+    };
+
+    const onOpenPicker = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ workspaceId?: string }>).detail;
+      if (detail?.workspaceId && detail.workspaceId !== targetWorkspaceId) {
+        return;
+      }
+      setQuickOpenVisible(true);
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('hivedeck:open-quick-file-picker', onOpenPicker);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener(
+        'hivedeck:open-quick-file-picker',
+        onOpenPicker
+      );
+    };
+  }, [isCreateMode, selectedWorkspace?.id]);
 
   const defaultLayout: Layout =
     typeof rightMainPanelSize === 'number'
@@ -385,6 +433,13 @@ export function WorkspacesLayout() {
           mainContent
         )}
       </div>
+      {!isCreateMode && selectedWorkspace && (
+        <WorkspaceQuickFileOpenDialog
+          workspaceId={selectedWorkspace.id}
+          open={quickOpenVisible}
+          onOpenChange={setQuickOpenVisible}
+        />
+      )}
     </div>
   );
 }

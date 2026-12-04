@@ -82,6 +82,45 @@ pub enum CacheError {
     BuildError(String),
 }
 
+const MAX_SEARCH_RESULTS: usize = 15;
+
+const SKIP_SEARCH_DIRS: &[&str] = &[
+    ".git",
+    "node_modules",
+    "target",
+    "dist",
+    "build",
+    ".next",
+    ".nuxt",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".dart_tool",
+    "Pods",
+];
+
+fn is_skipped_dir(entry: &ignore::DirEntry) -> bool {
+    entry.file_type().is_some_and(|ft| ft.is_dir())
+        && SKIP_SEARCH_DIRS.contains(&entry.file_name().to_string_lossy().as_ref())
+}
+
+fn empty_query_file_priority(path: &str) -> (u8, usize, String) {
+    let normalized = path.replace('\\', "/");
+    let lower = normalized.to_lowercase();
+    let basename = lower.rsplit('/').next().unwrap_or(&lower);
+    let is_key_file = if basename.starts_with("readme")
+        || matches!(
+            basename,
+            "package.json" | "cargo.toml" | "pubspec.yaml" | "pyproject.toml"
+        ) {
+        0
+    } else {
+        1
+    };
+    let depth = normalized.matches('/').count();
+    (is_key_file, depth, lower)
+}
+
 /// File search cache with FST indexing
 pub struct FileSearchCache {
     cache: Cache<PathBuf, CachedRepo>,
@@ -183,33 +222,38 @@ impl FileSearchCache {
         query: &str,
         mode: SearchMode,
     ) -> Vec<SearchResult> {
-        let query_lower = query.to_lowercase();
+        let query_lower = query.trim().to_lowercase();
         let mut results = Vec::new();
 
         // Search through indexed files with mode-based filtering
         for indexed_file in &cached.indexed_files {
-            if indexed_file.path_lowercase.contains(&query_lower) {
-                // Apply mode-based filtering
-                match mode {
-                    SearchMode::TaskForm => {
-                        // Exclude ignored files for task forms
-                        if indexed_file.is_ignored {
-                            continue;
-                        }
-                    }
-                    SearchMode::Settings => {
-                        // Include all files (including ignored) for project settings
-                        // No filtering needed
+            if !query_lower.is_empty() && !indexed_file.path_lowercase.contains(&query_lower) {
+                continue;
+            }
+            match mode {
+                SearchMode::TaskForm => {
+                    // Exclude ignored files and directory-only entries for chat/@ mentions
+                    if indexed_file.is_ignored || !indexed_file.is_file {
+                        continue;
                     }
                 }
-
-                results.push(SearchResult {
-                    path: indexed_file.path.clone(),
-                    is_file: indexed_file.is_file,
-                    match_type: indexed_file.match_type.clone(),
-                    score: 0,
-                });
+                SearchMode::Settings => {
+                    // Include all files (including ignored) for project settings
+                }
             }
+
+            results.push(SearchResult {
+                path: indexed_file.path.clone(),
+                is_file: indexed_file.is_file,
+                match_type: indexed_file.match_type.clone(),
+                score: 0,
+            });
+        }
+
+        if query_lower.is_empty() {
+            results.sort_by_key(|r| empty_query_file_priority(&r.path));
+            results.truncate(MAX_SEARCH_RESULTS);
+            return results;
         }
 
         // Apply git history-based ranking
@@ -220,8 +264,7 @@ impl FileSearchCache {
             result.score = self.file_ranker.calculate_score(result, &cached.stats);
         }
 
-        // Limit to top 10 results
-        results.truncate(10);
+        results.truncate(MAX_SEARCH_RESULTS);
         results
     }
 
@@ -233,18 +276,16 @@ impl FileSearchCache {
         mode: SearchMode,
     ) -> Result<Vec<SearchResult>, String> {
         let query = query.trim();
-        if query.is_empty() {
-            return Ok(vec![]);
-        }
 
-        // Try cache first
-        match self.search(repo_path, query, mode.clone()).await {
-            Ok(results) => Ok(results),
-            Err(CacheError::Miss) | Err(CacheError::BuildError(_)) => {
-                // Fall back to filesystem search
-                self.search_files_no_cache(repo_path, query, mode).await
+        if repo_path.join(".git").exists() {
+            match self.search(repo_path, query, mode.clone()).await {
+                Ok(results) => return Ok(results),
+                Err(CacheError::Miss) | Err(CacheError::BuildError(_)) => {}
             }
         }
+
+        // Fall back to filesystem search (including Direct Folders without .git)
+        self.search_files_no_cache(repo_path, query, mode).await
     }
 
     /// Fallback filesystem search when cache is not available
@@ -259,37 +300,33 @@ impl FileSearchCache {
         }
 
         let mut results = Vec::new();
-        let query_lower = query.to_lowercase();
+        let query_lower = query.trim().to_lowercase();
+        let max_depth = query_lower.is_empty().then_some(3);
 
-        let walker = match mode {
+        let mut builder = WalkBuilder::new(repo_path);
+        match mode {
             SearchMode::Settings => {
                 // Settings mode: Include ignored files but exclude performance killers
-                WalkBuilder::new(repo_path)
+                builder
                     .git_ignore(false)
                     .git_global(false)
                     .git_exclude(false)
                     .hidden(false)
-                    .filter_entry(|entry| {
-                        let name = entry.file_name().to_string_lossy();
-                        name != ".git"
-                            && name != "node_modules"
-                            && name != "target"
-                            && name != "dist"
-                            && name != "build"
-                    })
-                    .build()
+                    .max_depth(max_depth)
+                    .filter_entry(|entry| !is_skipped_dir(entry));
             }
-            SearchMode::TaskForm => WalkBuilder::new(repo_path)
-                .git_ignore(true)
-                .git_global(true)
-                .git_exclude(true)
-                .hidden(false)
-                .filter_entry(|entry| {
-                    let name = entry.file_name().to_string_lossy();
-                    name != ".git"
-                })
-                .build(),
-        };
+            SearchMode::TaskForm => {
+                builder
+                    .git_ignore(true)
+                    .git_global(true)
+                    .git_exclude(true)
+                    .require_git(false)
+                    .hidden(false)
+                    .max_depth(max_depth)
+                    .filter_entry(|entry| !is_skipped_dir(entry));
+            }
+        }
+        let walker = builder.build();
 
         for result in walker {
             let entry = match result {
@@ -303,11 +340,27 @@ impl FileSearchCache {
                 continue;
             }
 
+            let is_file = path.is_file();
+            if matches!(mode, SearchMode::TaskForm) && !is_file {
+                continue;
+            }
+
             let relative_path = match path.strip_prefix(repo_path) {
                 Ok(p) => p,
                 Err(_) => continue,
             };
-            let relative_path_str = relative_path.to_string_lossy().to_lowercase();
+            let relative_path_str = relative_path.to_string_lossy().replace('\\', "/");
+            let relative_path_lower = relative_path_str.to_lowercase();
+
+            if query_lower.is_empty() {
+                results.push(SearchResult {
+                    path: relative_path_str,
+                    is_file,
+                    match_type: SearchMatchType::FileName,
+                    score: 0,
+                });
+                continue;
+            }
 
             let file_name = path
                 .file_name()
@@ -316,12 +369,12 @@ impl FileSearchCache {
 
             if file_name.contains(&query_lower) {
                 results.push(SearchResult {
-                    path: relative_path.to_string_lossy().to_string(),
-                    is_file: path.is_file(),
+                    path: relative_path_str,
+                    is_file,
                     match_type: SearchMatchType::FileName,
                     score: 0,
                 });
-            } else if relative_path_str.contains(&query_lower) {
+            } else if relative_path_lower.contains(&query_lower) {
                 let match_type = if path
                     .parent()
                     .and_then(|p| p.file_name())
@@ -335,12 +388,18 @@ impl FileSearchCache {
                 };
 
                 results.push(SearchResult {
-                    path: relative_path.to_string_lossy().to_string(),
-                    is_file: path.is_file(),
+                    path: relative_path_str,
+                    is_file,
                     match_type,
                     score: 0,
                 });
             }
+        }
+
+        if query_lower.is_empty() {
+            results.sort_by_key(|r| empty_query_file_priority(&r.path));
+            results.truncate(MAX_SEARCH_RESULTS);
+            return Ok(results);
         }
 
         // Apply git history-based ranking
@@ -368,7 +427,7 @@ impl FileSearchCache {
             }
         }
 
-        results.truncate(10);
+        results.truncate(MAX_SEARCH_RESULTS);
         Ok(results)
     }
 
@@ -416,18 +475,7 @@ impl FileSearchCache {
             .git_global(false)
             .git_exclude(false)
             .hidden(false) // Show hidden files like .env
-            .filter_entry(|entry| {
-                let name = entry.file_name().to_string_lossy();
-                // Always exclude .git directories
-                if name == ".git" {
-                    return false;
-                }
-                // Exclude performance killers even when including ignored files
-                if name == "node_modules" || name == "target" || name == "dist" || name == "build" {
-                    return false;
-                }
-                true
-            });
+            .filter_entry(|entry| !is_skipped_dir(entry));
 
         let walker = builder.build();
 
@@ -436,11 +484,9 @@ impl FileSearchCache {
             .git_ignore(true) // This will tell us what's ignored
             .git_global(true)
             .git_exclude(true)
+            .require_git(false)
             .hidden(false)
-            .filter_entry(|entry| {
-                let name = entry.file_name().to_string_lossy();
-                name != ".git"
-            })
+            .filter_entry(|entry| !is_skipped_dir(entry))
             .build();
 
         // Collect paths from ignore-aware walker to know what's NOT ignored

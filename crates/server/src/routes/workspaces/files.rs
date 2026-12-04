@@ -8,7 +8,13 @@ use axum::{
     response::Response,
     routing::get,
 };
-use db::models::{session::Session, workspace::Workspace, workspace_repo::WorkspaceRepo};
+use db::models::{
+    project_repo::ProjectRepo,
+    repo::Repo,
+    session::Session,
+    workspace::{Workspace, WorkspaceKind},
+    workspace_repo::WorkspaceRepo,
+};
 use deployment::Deployment;
 use mime_guess::MimeGuess;
 use serde::{Deserialize, Serialize};
@@ -40,8 +46,31 @@ const SKIP_WALK_DIRS: &[&str] = &[
     ".nuxt",
     ".dart_tool",
     ".venv",
+    "venv",
     "__pycache__",
+    "Pods",
 ];
+
+async fn resolve_effective_workspace_repos(
+    pool: &sqlx::SqlitePool,
+    workspace: &Workspace,
+) -> Result<Vec<Repo>, ApiError> {
+    let repos = WorkspaceRepo::find_repos_for_workspace(pool, workspace.id).await?;
+    if !repos.is_empty() {
+        return Ok(repos);
+    }
+
+    if workspace.kind == Some(WorkspaceKind::Orchestrator)
+        && let Some(project_id) = Workspace::captain_project_id(pool, workspace.id).await?
+    {
+        let repo_ids = ProjectRepo::list_repo_ids(pool, project_id).await?;
+        if !repo_ids.is_empty() {
+            return Ok(Repo::find_by_ids(pool, &repo_ids).await?);
+        }
+    }
+
+    Ok(Vec::new())
+}
 
 fn walk_relative_files(root: &Path, max_depth: Option<usize>, max_files: usize) -> Vec<String> {
     let mut results = Vec::new();
@@ -237,6 +266,117 @@ async fn resolve_session_base(
     })
 }
 
+struct ResolvedWorkspaceFile {
+    canonical_path: PathBuf,
+    repo_name: Option<String>,
+    matched_root: PathBuf,
+}
+
+async fn resolve_workspace_candidate_file(
+    clean_path: &str,
+    workspace_root: &Path,
+    base: &Path,
+    repo_entries: &[(String, PathBuf)],
+    allow_temp_roots: bool,
+) -> Result<ResolvedWorkspaceFile, ApiError> {
+    let mut raw_roots: Vec<(Option<String>, PathBuf)> = Vec::new();
+    raw_roots.push((None, workspace_root.to_path_buf()));
+    if base != workspace_root {
+        raw_roots.push((None, base.to_path_buf()));
+    }
+    for (repo_name, repo_path) in repo_entries {
+        raw_roots.push((Some(repo_name.clone()), workspace_root.join(repo_name)));
+        raw_roots.push((Some(repo_name.clone()), repo_path.clone()));
+    }
+    for extra in [
+        utils::path::get_hivedeck_home_dir(),
+        utils::path::expand_tilde("~/.hivedeck"),
+        utils::path::expand_tilde("~/.hivedeck-dev"),
+    ] {
+        raw_roots.push((None, extra));
+    }
+    if allow_temp_roots {
+        for temp_root in [
+            std::env::temp_dir(),
+            PathBuf::from("/tmp"),
+            utils::cache_dir(),
+        ] {
+            raw_roots.push((None, temp_root));
+        }
+    }
+
+    let mut canonical_roots: Vec<(Option<String>, PathBuf)> = Vec::new();
+    for (repo_name, root) in raw_roots {
+        if let Ok(canon) = tokio::fs::canonicalize(&root).await {
+            canonical_roots.push((repo_name, canon));
+        }
+    }
+
+    let requested = Path::new(clean_path);
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if requested.is_absolute() {
+        candidates.push(requested.to_path_buf());
+        let normalized_str = clean_path.replace('\\', "/");
+        for (repo_name, repo_path) in repo_entries {
+            let needle = format!("/{}/", repo_name);
+            if let Some(idx) = normalized_str.rfind(&needle) {
+                let rel_suffix = &normalized_str[idx + needle.len()..];
+                if !rel_suffix.is_empty() {
+                    candidates.push(workspace_root.join(repo_name).join(rel_suffix));
+                    candidates.push(repo_path.join(rel_suffix));
+                }
+            }
+        }
+    } else {
+        candidates.push(base.join(requested));
+        candidates.push(workspace_root.join(requested));
+        for (repo_name, repo_path) in repo_entries {
+            candidates.push(workspace_root.join(repo_name).join(requested));
+            candidates.push(repo_path.join(requested));
+            if let Ok(stripped) = requested.strip_prefix(repo_name)
+                && !stripped.as_os_str().is_empty()
+            {
+                candidates.push(workspace_root.join(repo_name).join(stripped));
+                candidates.push(repo_path.join(stripped));
+            }
+        }
+    }
+
+    let mut matched: Option<ResolvedWorkspaceFile> = None;
+    let mut saw_disallowed_existing = false;
+    for candidate in candidates {
+        let Ok(canon) = tokio::fs::canonicalize(&candidate).await else {
+            continue;
+        };
+        let Ok(meta) = tokio::fs::metadata(&canon).await else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        if let Some((repo_name, root)) = canonical_roots
+            .iter()
+            .filter(|(_, root)| canon.starts_with(root))
+            .max_by_key(|(_, root)| root.components().count())
+        {
+            matched = Some(ResolvedWorkspaceFile {
+                canonical_path: canon,
+                repo_name: repo_name.clone(),
+                matched_root: root.clone(),
+            });
+            break;
+        } else {
+            saw_disallowed_existing = true;
+        }
+    }
+
+    match matched {
+        Some(m) => Ok(m),
+        None if saw_disallowed_existing => Err(ApiError::Forbidden("Path not allowed".to_string())),
+        None => Err(ApiError::File(FileError::NotFound)),
+    }
+}
+
 pub async fn get_workspace_file(
     Extension(workspace): Extension<Workspace>,
     State(deployment): State<DeploymentImpl>,
@@ -253,50 +393,29 @@ pub async fn get_workspace_file(
         .await?;
     let workspace_root = PathBuf::from(container_ref);
     let base = resolve_session_base(&deployment, workspace.id, query.session_id, &workspace_root).await?;
+    let repos = resolve_effective_workspace_repos(&deployment.db().pool, &workspace).await?;
+    let repo_entries: Vec<(String, PathBuf)> = repos
+        .into_iter()
+        .map(|repo| (repo.name, repo.path))
+        .collect();
 
-    let requested = Path::new(&clean_path);
-    let full_path = if requested.is_absolute() {
-        requested.to_path_buf()
-    } else {
-        base.join(requested)
-    };
-    let canonical_path = tokio::fs::canonicalize(&full_path)
-        .await
-        .map_err(|_| ApiError::File(FileError::NotFound))?;
+    let resolved = resolve_workspace_candidate_file(
+        &clean_path,
+        &workspace_root,
+        &base,
+        &repo_entries,
+        true,
+    )
+    .await?;
 
-    let content_type = MimeGuess::from_path(&canonical_path)
+    let content_type = MimeGuess::from_path(&resolved.canonical_path)
         .first_raw()
         .unwrap_or("application/octet-stream");
     if !is_allowed_image_type(content_type) {
         return Err(ApiError::Forbidden("Not an allowed image type".to_string()));
     }
 
-    let mut roots = vec![
-        workspace_root,
-        base,
-        std::env::temp_dir(),
-        PathBuf::from("/tmp"),
-        utils::path::get_hivedeck_home_dir(),
-        utils::path::expand_tilde("~/.hivedeck"),
-        utils::path::expand_tilde("~/.hivedeck-dev"),
-        utils::cache_dir(),
-    ];
-    let repos =
-        WorkspaceRepo::find_repos_for_workspace(&deployment.db().pool, workspace.id).await?;
-    roots.extend(repos.into_iter().map(|repo| repo.path));
-    let mut allowed = false;
-    for root in roots {
-        if let Ok(root) = tokio::fs::canonicalize(&root).await
-            && canonical_path.starts_with(&root)
-        {
-            allowed = true;
-        }
-    }
-    if !allowed {
-        return Err(ApiError::Forbidden("Path not allowed".to_string()));
-    }
-
-    let file = TokioFile::open(&canonical_path)
+    let file = TokioFile::open(&resolved.canonical_path)
         .await
         .map_err(|_| ApiError::File(FileError::NotFound))?;
     let metadata = file
@@ -334,94 +453,38 @@ pub async fn get_workspace_file_content(
     let workspace_root = PathBuf::from(container_ref);
     let base =
         resolve_session_base(&deployment, workspace.id, query.session_id, &workspace_root).await?;
-    let repos = WorkspaceRepo::find_repos_for_workspace(&deployment.db().pool, workspace.id).await?;
+    let repos = resolve_effective_workspace_repos(&deployment.db().pool, &workspace).await?;
+    let multi_repo = repos.len() > 1;
+    let repo_entries: Vec<(String, PathBuf)> = repos
+        .into_iter()
+        .map(|repo| (repo.name, repo.path))
+        .collect();
 
-    let mut raw_roots: Vec<(Option<String>, PathBuf)> = Vec::new();
-    raw_roots.push((None, workspace_root.clone()));
-    if base != workspace_root {
-        raw_roots.push((None, base.clone()));
-    }
-    for repo in &repos {
-        raw_roots.push((Some(repo.name.clone()), workspace_root.join(&repo.name)));
-        raw_roots.push((Some(repo.name.clone()), repo.path.clone()));
-    }
-    for extra in [
-        utils::path::get_hivedeck_home_dir(),
-        utils::path::expand_tilde("~/.hivedeck"),
-        utils::path::expand_tilde("~/.hivedeck-dev"),
-    ] {
-        raw_roots.push((None, extra));
-    }
+    let ResolvedWorkspaceFile {
+        canonical_path,
+        repo_name,
+        matched_root,
+    } = resolve_workspace_candidate_file(
+        &clean_path,
+        &workspace_root,
+        &base,
+        &repo_entries,
+        false,
+    )
+    .await?;
 
-    let mut canonical_roots: Vec<(Option<String>, PathBuf)> = Vec::new();
-    for (repo_name, root) in raw_roots {
-        if let Ok(canon) = tokio::fs::canonicalize(&root).await {
-            canonical_roots.push((repo_name, canon));
-        }
-    }
-
-    let requested = Path::new(&clean_path);
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    if requested.is_absolute() {
-        candidates.push(requested.to_path_buf());
-        let normalized_str = clean_path.replace('\\', "/");
-        for repo in &repos {
-            let needle = format!("/{}/", repo.name);
-            if let Some(idx) = normalized_str.rfind(&needle) {
-                let rel_suffix = &normalized_str[idx + needle.len()..];
-                if !rel_suffix.is_empty() {
-                    candidates.push(workspace_root.join(&repo.name).join(rel_suffix));
-                    candidates.push(repo.path.join(rel_suffix));
-                }
-            }
-        }
-    } else {
-        candidates.push(base.join(requested));
-        candidates.push(workspace_root.join(requested));
-        for repo in &repos {
-            candidates.push(workspace_root.join(&repo.name).join(requested));
-            candidates.push(repo.path.join(requested));
-        }
-    }
-
-    let mut matched: Option<(PathBuf, Option<String>, PathBuf)> = None;
-    let mut saw_disallowed_existing = false;
-    for candidate in candidates {
-        let Ok(canon) = tokio::fs::canonicalize(&candidate).await else {
-            continue;
-        };
-        let Ok(meta) = tokio::fs::metadata(&canon).await else {
-            continue;
-        };
-        if !meta.is_file() {
-            continue;
-        }
-        if let Some((repo_name, root)) = canonical_roots
-            .iter()
-            .filter(|(_, root)| canon.starts_with(root))
-            .max_by_key(|(_, root)| root.components().count())
-        {
-            matched = Some((canon, repo_name.clone(), root.clone()));
-            break;
-        } else {
-            saw_disallowed_existing = true;
-        }
-    }
-
-    let (canonical_path, repo_name, matched_root) = match matched {
-        Some(m) => m,
-        None if saw_disallowed_existing => {
-            return Err(ApiError::Forbidden("Path not allowed".to_string()));
-        }
-        None => return Err(ApiError::File(FileError::NotFound)),
-    };
-
-    let display_path = canonical_path
+    let mut display_path = canonical_path
         .strip_prefix(&matched_root)
         .ok()
         .map(|p| p.to_string_lossy().replace('\\', "/"))
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| canonical_path.to_string_lossy().into_owned());
+    if multi_repo
+        && let Some(ref rn) = repo_name
+        && !display_path.starts_with(&format!("{rn}/"))
+    {
+        display_path = format!("{rn}/{display_path}");
+    }
 
     let mime = MimeGuess::from_path(&canonical_path)
         .first_raw()
@@ -520,8 +583,10 @@ fn is_allowed_image_type(mime_type: &str) -> bool {
             | "image/jpeg"
             | "image/gif"
             | "image/webp"
+            | "image/avif"
             | "image/bmp"
             | "image/x-icon"
+            | "image/vnd.microsoft.icon"
             | "image/tiff"
     )
 }
@@ -530,7 +595,7 @@ pub async fn get_workspace_file_index(
     Extension(workspace): Extension<Workspace>,
     State(deployment): State<DeploymentImpl>,
 ) -> Result<axum::Json<ApiResponse<WorkspaceFileIndex>>, ApiError> {
-    let repos = WorkspaceRepo::find_repos_for_workspace(&deployment.db().pool, workspace.id).await?;
+    let repos = resolve_effective_workspace_repos(&deployment.db().pool, &workspace).await?;
     if repos.is_empty() {
         return Ok(axum::Json(ApiResponse::success(WorkspaceFileIndex {
             files: Vec::new(),
@@ -727,5 +792,64 @@ mod tests {
 
         let full = super::walk_relative_files(dir.path(), None, 100);
         assert!(full.contains(&"briefs/sub/deep.md".to_string()));
+    }
+
+    #[tokio::test]
+    async fn resolves_repo_relative_image_path_and_rejects_outside_roots() {
+        let workspace_dir = tempfile::TempDir::new().expect("workspace temp dir");
+        let repo_dir = tempfile::TempDir::new().expect("repo temp dir");
+        let outside_dir = tempfile::TempDir::new().expect("outside temp dir");
+
+        let repo_name = "my-folder".to_string();
+        let ws_repo_dir = workspace_dir.path().join(&repo_name);
+        std::fs::create_dir_all(ws_repo_dir.join(".vibe-attachments")).unwrap();
+        let shot_path = ws_repo_dir.join(".vibe-attachments/shot.png");
+        std::fs::write(&shot_path, b"png").unwrap();
+
+        let outside_shot = outside_dir.path().join("secret.png");
+        std::fs::write(&outside_shot, b"secret").unwrap();
+
+        let repos = vec![(repo_name.clone(), repo_dir.path().to_path_buf())];
+
+        let resolved = super::resolve_workspace_candidate_file(
+            ".vibe-attachments/shot.png",
+            workspace_dir.path(),
+            workspace_dir.path(),
+            &repos,
+            true,
+        )
+        .await
+        .expect("should resolve image inside workspace repo folder");
+        assert_eq!(
+            resolved.canonical_path,
+            tokio::fs::canonicalize(&shot_path).await.unwrap()
+        );
+        assert_eq!(resolved.repo_name.as_deref(), Some("my-folder"));
+
+        let prefixed = super::resolve_workspace_candidate_file(
+            "my-folder/.vibe-attachments/shot.png",
+            workspace_dir.path(),
+            workspace_dir.path(),
+            &repos,
+            true,
+        )
+        .await
+        .expect("should resolve multi-repo prefixed image path");
+        assert_eq!(
+            prefixed.canonical_path,
+            tokio::fs::canonicalize(&shot_path).await.unwrap()
+        );
+
+        let err = super::resolve_workspace_candidate_file(
+            outside_shot.to_string_lossy().as_ref(),
+            workspace_dir.path(),
+            workspace_dir.path(),
+            &repos,
+            false,
+        )
+        .await
+        .err()
+        .expect("outside root path must be rejected");
+        assert!(matches!(err, crate::error::ApiError::Forbidden(_)));
     }
 }

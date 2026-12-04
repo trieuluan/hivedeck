@@ -10,6 +10,7 @@ import {
   PopoverTrigger,
 } from '@vibe/ui/components/Popover';
 import { formatRelativeTime } from '@/shared/lib/date';
+import { formatTargetBranchLabel } from '@/shared/lib/directFolder';
 import { cn } from '@/shared/lib/utils';
 
 export interface ArchivedWorkspaceItem {
@@ -146,7 +147,10 @@ export function ArchivedWorkspacesChip({
                   <div className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-low">
                     {item.branch && (
                       <span className="truncate font-ibm-plex-mono">
-                        {item.branch}
+                        {formatTargetBranchLabel(
+                          item.branch,
+                          'Folder trực tiếp'
+                        )}
                       </span>
                     )}
                     {hasDiff && (

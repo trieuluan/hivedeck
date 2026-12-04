@@ -29,12 +29,10 @@ export async function searchTagsAndFiles(
   );
   results.push(...filteredTags.map((tag) => ({ type: 'tag' as const, tag })));
 
-  // Fetch files - prefer repo-scoped if available
-  if (query.length > 0) {
-    let fileResults: SearchResult[] = [];
-    if (options?.repoIds && options.repoIds.length > 0) {
-      fileResults = await searchApi.searchFiles(options.repoIds, query);
-    }
+  // Fetch files - prefer repo-scoped if available (including empty query for initial suggestions)
+  if (options?.repoIds && options.repoIds.length > 0) {
+    const rawFileResults = await searchApi.searchFiles(options.repoIds, query);
+    const fileResults = rawFileResults.filter((item) => item.is_file);
 
     if (fileResults.length > 0) {
       const fileSearchResults: FileSearchResult[] = fileResults.map((item) => ({

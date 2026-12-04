@@ -35,12 +35,20 @@ import {
 import { TABLE_TRANSFORMER } from '@vibe/ui/lib/table-transformer';
 import {
   AttachmentOpenContext,
+  MentionCatalogContext,
+  MentionFileOpenContext,
   WorkspaceContext as EditorWorkspaceContext,
   SessionContext,
   LocalAttachmentsContext,
   type AttachmentOpenPayload,
   type LocalAttachmentMetadata,
+  type MentionFileOpenPayload,
 } from '@vibe/ui/components/WorkspaceContext';
+import {
+  MentionPillNode,
+  MENTION_PILL_TRANSFORMER,
+  MentionPillKeyboardPlugin,
+} from '@vibe/ui/components/mention-pill-node';
 import { TypeaheadOpenProvider } from '@vibe/ui/components/TypeaheadOpenContext';
 import {
   FileTagTypeaheadPlugin,
@@ -49,7 +57,7 @@ import {
   type SearchResultItemLike,
   type SkillMentionLike,
 } from '@vibe/ui/components/FileTagTypeaheadPlugin';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { pluginsApi } from '@/shared/dialogs/settings/settings/plugins/pluginsApi';
 import { SlashCommandTypeaheadPlugin } from '@vibe/ui/components/SlashCommandTypeaheadPlugin';
 import { KeyboardCommandsPlugin } from '@vibe/ui/components/KeyboardCommandsPlugin';
@@ -75,10 +83,11 @@ import { TablePlugin } from '@lexical/react/LexicalTablePlugin';
 import { type EditorState, type LexicalEditor } from 'lexical';
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
 import { useDiffPaths } from '@/shared/stores/useWorkspaceDiffStore';
+import { useWorkspaceFileIndex } from '@/shared/hooks/useWorkspaceFileIndex';
 import { useSlashCommands } from '@/shared/hooks/useExecutorDiscovery';
 import { useUiPreferencesStore } from '@/shared/stores/useUiPreferencesStore';
 import { cn } from '@/shared/lib/utils';
-import { repoApi } from '@/shared/lib/api';
+import { repoApi, tagsApi } from '@/shared/lib/api';
 import { searchTagsAndFiles } from '@/shared/lib/searchTagsAndFiles';
 import { Button } from '@vibe/ui/components/Button';
 import { Check, Clipboard, Pencil, Trash2 } from 'lucide-react';
@@ -318,6 +327,9 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
     const disabledRef = useRef(Boolean(disabled));
     disabledRef.current = Boolean(disabled);
     const diffPaths = useDiffPaths();
+    const workspaceFileLookup = useWorkspaceFileIndex(
+      disabled ? undefined : workspaceId
+    );
     const preferredRepoId = useUiPreferencesStore(
       (state) => state.fileSearchRepoId
     );
@@ -347,16 +359,21 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
       })) as RepoSelectionResult | undefined;
       return repoResult;
     }, []);
+    const queryClient = useQueryClient();
     const handleCreateTag = useCallback(async () => {
       try {
         const result = await TagEditDialog.show({
           tag: null,
         });
-        return result === 'saved';
+        if (result === 'saved') {
+          void queryClient.invalidateQueries({ queryKey: ['tags', 'list'] });
+          return true;
+        }
+        return false;
       } catch {
         return false;
       }
-    }, []);
+    }, [queryClient]);
     const searchFileTags = useCallback(
       async (
         query: string,
@@ -380,15 +397,34 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
     const { data: installedPlugins } = useQuery({
       queryKey: ['plugins', 'list'],
       queryFn: pluginsApi.list,
-      enabled: !disabled,
       staleTime: 60_000,
     });
+
+    const { data: savedTags } = useQuery({
+      queryKey: ['tags', 'list'],
+      queryFn: () => tagsApi.list(),
+      staleTime: 60_000,
+    });
+
+    const tagCatalogItems = useMemo(
+      () =>
+        (savedTags ?? []).map((t) => ({
+          tag_name: t.tag_name,
+          content: t.content,
+        })),
+      [savedTags]
+    );
 
     const { pluginMentions, skillMentions } = useMemo(() => {
       const pList: PluginMentionLike[] = [];
       const sList: SkillMentionLike[] = [];
-      const matchesRole = (roles: string[]) =>
-        !pluginRole || roles.includes(pluginRole);
+      const matchesRole = (roles: string[]) => {
+        if (!pluginRole) return true;
+        if (pluginRole === 'captain') {
+          return roles.includes('captain') || roles.includes('crew');
+        }
+        return roles.includes(pluginRole);
+      };
       for (const plugin of installedPlugins ?? []) {
         if (!plugin.enabled) continue;
         const enabledSkills = plugin.skills.filter(
@@ -401,16 +437,29 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
         const roleSet = new Set<string>();
         for (const s of enabledSkills) {
           for (const r of s.roles) roleSet.add(r);
+          const skillForCrewOnly =
+            pluginRole === 'captain' &&
+            !s.roles.includes('captain') &&
+            s.roles.includes('crew');
           sList.push({
             id: `${plugin.name}:${s.name}`,
             name: s.name,
             plugin_name: plugin.name,
             description: plugin.skill_descriptions?.[s.name] ?? null,
+            forCrewOnly: skillForCrewOnly,
+            isOnDemand: s.injection_mode === 'on_demand',
           });
         }
         for (const m of enabledMcps) {
           for (const r of m.roles) roleSet.add(r);
         }
+        const pluginForCrewOnly =
+          pluginRole === 'captain' &&
+          !roleSet.has('captain') &&
+          roleSet.has('crew');
+        const pluginIsOnDemand =
+          enabledMcps.some((m) => m.injection_mode === 'on_demand') ||
+          enabledSkills.some((s) => s.injection_mode === 'on_demand');
         pList.push({
           name: plugin.name,
           display_name: plugin.name,
@@ -418,6 +467,10 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
           skills_count: enabledSkills.length,
           mcp_count: enabledMcps.length,
           roles: Array.from(roleSet),
+          forCrewOnly: pluginForCrewOnly,
+          isOnDemand: pluginIsOnDemand,
+          mcp_names: enabledMcps.map((m) => m.name),
+          skill_names: enabledSkills.map((s) => s.name),
         });
       }
       return { pluginMentions: pList, skillMentions: sList };
@@ -479,6 +532,36 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
       },
       [disabled, workspaceId]
     );
+    const handleOpenMentionFile = useCallback(
+      (payload: MentionFileOpenPayload) => {
+        if (workspaceId) {
+          openInWorkbench(workspaceId, {
+            type: 'file',
+            path: payload.path,
+            sessionId,
+            lineStart: payload.lineStart,
+            lineEnd: payload.lineEnd,
+          });
+          return;
+        }
+        if (onCodeClick) {
+          const suffix = payload.lineStart
+            ? `#L${payload.lineStart}${payload.lineEnd && payload.lineEnd > payload.lineStart ? `-L${payload.lineEnd}` : ''}`
+            : '';
+          onCodeClick(`${payload.path}${suffix}`);
+        }
+      },
+      [workspaceId, sessionId, onCodeClick]
+    );
+    const mentionCatalogValue = useMemo(
+      () => ({
+        editorRole: pluginRole,
+        plugins: pluginMentions,
+        skills: skillMentions,
+        tags: tagCatalogItems,
+      }),
+      [pluginMentions, pluginRole, skillMentions, tagCatalogItems]
+    );
     const attachmentNodeDefinition = useMemo(
       () => createAttachmentNode(imageNodeDefinition.ImageComponent),
       [imageNodeDefinition]
@@ -539,6 +622,7 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
           AttachmentNode,
           PrCommentNode,
           ComponentInfoNode,
+          MentionPillNode,
           TableNode,
           TableRowNode,
           TableCellNode,
@@ -558,6 +642,7 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
         PR_COMMENT_TRANSFORMER,
         COMPONENT_INFO_EXPORT_TRANSFORMER,
         COMPONENT_INFO_TRANSFORMER,
+        MENTION_PILL_TRANSFORMER,
         ...TRANSFORMERS,
       ],
       [ATTACHMENT_TRANSFORMER, IMAGE_TRANSFORMER]
@@ -613,7 +698,9 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
           <SessionContext.Provider value={sessionId}>
             <LocalAttachmentsContext.Provider value={localAttachments ?? []}>
               <AttachmentOpenContext.Provider value={handleOpenAttachment}>
-                <LexicalComposer initialConfig={initialConfig}>
+                <MentionFileOpenContext.Provider value={handleOpenMentionFile}>
+                  <MentionCatalogContext.Provider value={mentionCatalogValue}>
+                    <LexicalComposer initialConfig={initialConfig}>
                 <EditorRefPlugin editorRef={editorInstanceRef} />
                 <MarkdownSyncPlugin
                   value={value}
@@ -665,6 +752,7 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
                     <TypeaheadOpenProvider>
                       <FileTagTypeaheadPlugin
                         repoIds={repoIds}
+                        workspaceFiles={workspaceFileLookup?.files}
                         diffPaths={diffPaths}
                         preferredRepoId={preferredRepoId}
                         setPreferredRepoId={setFileSearchRepo}
@@ -696,6 +784,7 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
                     <ComponentInfoKeyboardPlugin
                       isTargetNode={$isComponentInfoNode}
                     />
+                    <MentionPillKeyboardPlugin />
                   </>
                 )}
                 {/* Link sanitization for read-only mode */}
@@ -745,6 +834,8 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
                   />
                 )}
                 </LexicalComposer>
+                  </MentionCatalogContext.Provider>
+                </MentionFileOpenContext.Provider>
               </AttachmentOpenContext.Provider>
             </LocalAttachmentsContext.Provider>
           </SessionContext.Provider>

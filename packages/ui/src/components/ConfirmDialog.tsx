@@ -12,6 +12,7 @@ import {
   InfoIcon,
   CheckCircleIcon,
   XCircleIcon,
+  FolderOpenIcon,
   GitBranchIcon,
   GitMergeIcon,
 } from "@phosphor-icons/react";
@@ -116,16 +117,26 @@ const ConfirmDialogImpl = NiceModal.create<ConfirmDialogProps>((props) => {
           </DialogTitle>
           {target && (
             <div className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border/80 bg-secondary/60 px-3 py-1.5 text-xs text-normal">
-              <GitBranchIcon
-                className="size-3.5 shrink-0 text-low"
-                weight="bold"
-              />
+              {target.branch?.trim() === "__direct__" ? (
+                <FolderOpenIcon
+                  className="size-3.5 shrink-0 text-sky-400"
+                  weight="bold"
+                />
+              ) : (
+                <GitBranchIcon
+                  className="size-3.5 shrink-0 text-low"
+                  weight="bold"
+                />
+              )}
               <span className="truncate font-medium text-high">
                 {target.label}
               </span>
               {target.branch && (
                 <span className="truncate font-ibm-plex-mono text-[11px] text-low">
-                  · {target.branch}
+                  ·{" "}
+                  {target.branch.trim() === "__direct__"
+                    ? "Folder trực tiếp"
+                    : target.branch}
                 </span>
               )}
             </div>

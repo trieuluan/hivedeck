@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { cn } from "../lib/cn";
 import { useTranslation } from "react-i18next";
 import {
+  FolderOpenIcon,
   GitBranchIcon,
   GitPullRequestIcon,
   DotsThreeIcon,
@@ -334,6 +335,12 @@ export function IssueWorkspaceCard({
               )
             ) : isFailed ? (
               <TriangleIcon className="size-3.5 text-error" weight="fill" />
+            ) : workspace.branch?.trim() === "__direct__" ||
+              workspace.targetBranch?.trim() === "__direct__" ? (
+              <FolderOpenIcon
+                className="size-3.5 text-sky-400"
+                weight="bold"
+              />
             ) : (
               <GitBranchIcon
                 className={cn(
@@ -350,7 +357,12 @@ export function IssueWorkspaceCard({
           <Tooltip
             content={[
               workspace.name ?? "Workspace",
-              workspace.branch ? `Branch: ${workspace.branch}` : null,
+              workspace.branch?.trim() === "__direct__" ||
+              workspace.targetBranch?.trim() === "__direct__"
+                ? "Chế độ: Folder trực tiếp"
+                : workspace.branch
+                  ? `Branch: ${workspace.branch}`
+                  : null,
               timeAgo ? `Cập nhật: ${timeAgo}` : null,
             ]
               .filter(Boolean)
@@ -363,29 +375,42 @@ export function IssueWorkspaceCard({
                 : (workspace.name ?? "Workspace")}
             </span>
           </Tooltip>
-          {showBasePill && (parentLabel || workspace.targetBranch) && (
-            <Tooltip
-              content={
-                (workspace.depth ?? 0) > 0
-                  ? `Kế thừa từ ${parentLabel ?? "nhánh cha"} (${workspace.targetBranch ?? ""}). Khi Merge chuỗi sẽ gộp vào nhánh cha rồi về ${workspace.rootBranch ?? "main"}.`
-                  : (workspace.childWorkspaceIds?.length ?? 0) > 0
-                    ? `Tách từ ${workspace.targetBranch ?? "main"} — đang làm nền cho ${workspace.childWorkspaceIds?.length} workspace con.`
-                    : `Nhánh độc lập tách từ ${workspace.targetBranch ?? "main"}.`
-              }
-              className="max-w-xs whitespace-pre-line border border-border"
-            >
-              <span
-                className={cn(
-                  "shrink-0 rounded px-1 py-0.5 font-ibm-plex-mono text-[9px] font-medium border",
-                  (workspace.depth ?? 0) > 0
-                    ? "border-sky-500/35 bg-sky-500/10 text-sky-300"
-                    : "border-border/70 bg-secondary/60 text-low",
-                )}
+          {showBasePill &&
+            (workspace.branch?.trim() === "__direct__" ||
+            workspace.targetBranch?.trim() === "__direct__" ? (
+              <Tooltip
+                content="Làm việc trực tiếp trên thư mục gốc (không tạo Git worktree)."
+                className="max-w-xs whitespace-pre-line border border-border"
               >
-                ← {parentLabel ?? workspace.targetBranch}
-              </span>
-            </Tooltip>
-          )}
+                <span className="shrink-0 rounded px-1 py-0.5 font-ibm-plex-mono text-[9px] font-medium border border-sky-500/35 bg-sky-500/10 text-sky-300">
+                  Trực tiếp
+                </span>
+              </Tooltip>
+            ) : (
+              (parentLabel || workspace.targetBranch) && (
+                <Tooltip
+                  content={
+                    (workspace.depth ?? 0) > 0
+                      ? `Kế thừa từ ${parentLabel ?? "nhánh cha"} (${workspace.targetBranch ?? ""}). Khi Merge chuỗi sẽ gộp vào nhánh cha rồi về ${workspace.rootBranch ?? "main"}.`
+                      : (workspace.childWorkspaceIds?.length ?? 0) > 0
+                        ? `Tách từ ${workspace.targetBranch ?? "main"} — đang làm nền cho ${workspace.childWorkspaceIds?.length} workspace con.`
+                        : `Nhánh độc lập tách từ ${workspace.targetBranch ?? "main"}.`
+                  }
+                  className="max-w-xs whitespace-pre-line border border-border"
+                >
+                  <span
+                    className={cn(
+                      "shrink-0 rounded px-1 py-0.5 font-ibm-plex-mono text-[9px] font-medium border",
+                      (workspace.depth ?? 0) > 0
+                        ? "border-sky-500/35 bg-sky-500/10 text-sky-300"
+                        : "border-border/70 bg-secondary/60 text-low",
+                    )}
+                  >
+                    ← {parentLabel ?? workspace.targetBranch}
+                  </span>
+                </Tooltip>
+              )
+            ))}
           {workspace.prs.length === 0 &&
             (workspace.linesAdded > 0 || workspace.linesRemoved > 0) && (
               <span className="font-ibm-plex-mono text-[10px] tabular-nums shrink-0">

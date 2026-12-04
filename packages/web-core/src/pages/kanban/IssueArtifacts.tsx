@@ -1131,7 +1131,14 @@ export function ArtifactLightbox({
         </header>
 
         {/* Main image viewport */}
-        <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-auto p-4 sm:p-6">
+        <div
+          className={cn(
+            'relative flex min-h-0 min-w-0 flex-1 overflow-auto',
+            kind === 'image' && zoomMode === 'actual'
+              ? 'p-0'
+              : 'items-center justify-center p-4 sm:p-6'
+          )}
+        >
           {navigableFiles.length > 1 && (
             <button
               type="button"
@@ -1152,36 +1159,44 @@ export function ArtifactLightbox({
           )}
 
           {kind === 'image' && (
-            <img
-              src={fileUrl(issueId, current.path)}
-              alt={current.name}
-              onClick={(e) => {
-                e.stopPropagation();
-                setZoomMode((m) => (m === 'fit' ? 'actual' : 'fit'));
-                setZoomScale(1);
-              }}
-              onLoad={(e) =>
-                setDimensions({
-                  w: e.currentTarget.naturalWidth,
-                  h: e.currentTarget.naturalHeight,
-                })
-              }
-              style={
-                zoomMode === 'actual' && dimensions
-                  ? {
-                      width: Math.round(dimensions.w * zoomScale),
-                      height: Math.round(dimensions.h * zoomScale),
-                    }
-                  : undefined
-              }
-              onError={() => setPreviewError('Không thể tải bản xem trước.')}
+            <div
               className={cn(
-                'rounded-lg shadow-2xl transition-transform',
-                zoomMode === 'fit'
-                  ? 'max-h-full max-w-full cursor-zoom-in object-contain'
-                  : 'max-h-none max-w-none shrink-0 cursor-zoom-out'
+                zoomMode === 'actual'
+                  ? 'm-auto flex shrink-0 items-center justify-center p-4 sm:p-6'
+                  : 'flex h-full w-full items-center justify-center'
               )}
-            />
+            >
+              <img
+                src={fileUrl(issueId, current.path)}
+                alt={current.name}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setZoomMode((m) => (m === 'fit' ? 'actual' : 'fit'));
+                  setZoomScale(1);
+                }}
+                onLoad={(e) =>
+                  setDimensions({
+                    w: e.currentTarget.naturalWidth,
+                    h: e.currentTarget.naturalHeight,
+                  })
+                }
+                style={
+                  zoomMode === 'actual' && dimensions
+                    ? {
+                        width: Math.round(dimensions.w * zoomScale),
+                        height: Math.round(dimensions.h * zoomScale),
+                      }
+                    : undefined
+                }
+                onError={() => setPreviewError('Không thể tải bản xem trước.')}
+                className={cn(
+                  'rounded-lg shadow-2xl transition-transform',
+                  zoomMode === 'fit'
+                    ? 'max-h-full max-w-full cursor-zoom-in object-contain'
+                    : 'max-h-none max-w-none shrink-0 cursor-zoom-out'
+                )}
+              />
+            </div>
           )}
           {kind === 'video' && (
             <video

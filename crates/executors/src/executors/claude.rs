@@ -1081,6 +1081,11 @@ impl ClaudeCode {
         for dir in &env.skill_dirs {
             args.push(format!("--add-dir={}", dir.display()));
         }
+        for dir in &env.additional_dirs {
+            if !env.skill_dirs.contains(dir) {
+                args.push(format!("--add-dir={}", dir.display()));
+            }
+        }
         let combined_prompt = self.append_prompt.combine_prompt(prompt);
 
         let mut command = Command::new(program_path);

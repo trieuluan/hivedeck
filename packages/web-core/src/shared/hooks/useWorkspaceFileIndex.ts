@@ -5,11 +5,13 @@ export interface InlineCodeFileCandidate {
   path: string;
   isAbsolute: boolean;
   hasSlash: boolean;
+  hasWhitespace: boolean;
   lineStart?: number;
   lineEnd?: number;
 }
 
 export interface WorkspaceFileLookup {
+  files: string[];
   exactSet: Set<string>;
   byBasename: Map<string, string[]>;
 }
@@ -41,7 +43,7 @@ export function parseInlineCodeFileCandidate(
   raw: string
 ): InlineCodeFileCandidate | null {
   let text = raw.trim();
-  if (!text || text.length > 512 || /\s/.test(text)) return null;
+  if (!text || text.length > 512 || /[\r\n\t]/.test(text)) return null;
   if (
     SCHEME_URL_RE.test(text) ||
     text.startsWith('-') ||
@@ -50,7 +52,10 @@ export function parseInlineCodeFileCandidate(
     return null;
   }
 
-  if (text.startsWith('@')) {
+  const fileMentionMatch = /^@\[file:([^\][\r\n]+)\]$/.exec(text);
+  if (fileMentionMatch) {
+    text = fileMentionMatch[1].trim();
+  } else if (text.startsWith('@')) {
     text = text.slice(1).trim();
   }
   if (!text) return null;
@@ -105,6 +110,7 @@ export function parseInlineCodeFileCandidate(
     path: text,
     isAbsolute,
     hasSlash: text.includes('/'),
+    hasWhitespace: /\s/.test(text),
     ...(lineStart !== undefined && Number.isFinite(lineStart)
       ? { lineStart }
       : {}),
@@ -116,6 +122,7 @@ export function parseInlineCodeFileCandidate(
  * Builds an O(1) lookup index from a workspace's relative file paths.
  */
 export function buildWorkspaceFileLookup(files: string[]): WorkspaceFileLookup {
+  const normalizedFiles: string[] = [];
   const exactSet = new Set<string>();
   const byBasename = new Map<string, string[]>();
 
@@ -127,6 +134,7 @@ export function buildWorkspaceFileLookup(files: string[]): WorkspaceFileLookup {
     clean = clean.replace(/^\/+/, '');
     if (!clean || exactSet.has(clean)) continue;
 
+    normalizedFiles.push(clean);
     exactSet.add(clean);
     const lastSlash = clean.lastIndexOf('/');
     const basename = lastSlash >= 0 ? clean.slice(lastSlash + 1) : clean;
@@ -138,7 +146,7 @@ export function buildWorkspaceFileLookup(files: string[]): WorkspaceFileLookup {
     }
   }
 
-  return { exactSet, byBasename };
+  return { files: normalizedFiles, exactSet, byBasename };
 }
 
 function appendLineFragment(
@@ -186,6 +194,20 @@ export function resolveInlineCodeFileTarget(
     lastSlash >= 0 ? candidate.path.slice(lastSlash + 1) : candidate.path;
   const bucket = lookup.byBasename.get(basename);
   if (!bucket || bucket.length === 0) return null;
+
+  if (candidate.hasWhitespace) {
+    if (candidate.isAbsolute) {
+      const exactAbs = bucket.find((rel) => candidate.path.endsWith(`/${rel}`));
+      return exactAbs ? appendLineFragment(exactAbs, candidate) : null;
+    }
+    if (candidate.hasSlash) {
+      const exactRel = bucket.find(
+        (rel) => rel === candidate.path || rel.endsWith(`/${candidate.path}`)
+      );
+      return exactRel ? appendLineFragment(exactRel, candidate) : null;
+    }
+    return bucket.length === 1 ? appendLineFragment(bucket[0], candidate) : null;
+  }
 
   if (candidate.isAbsolute) {
     let bestMatch: string | null = null;

@@ -21,6 +21,7 @@ import { defineModal } from '../lib/modals';
 export interface DeleteWorkspaceDialogProps {
   branchName: string;
   hasOpenPR?: boolean;
+  isDirectFolder?: boolean;
   isLinkedToIssue?: boolean;
   linkedIssueSimpleId?: string;
 }
@@ -35,6 +36,7 @@ const DeleteWorkspaceDialogImpl = NiceModal.create<DeleteWorkspaceDialogProps>(
   ({
     branchName,
     hasOpenPR = false,
+    isDirectFolder = false,
     isLinkedToIssue = false,
     linkedIssueSimpleId,
   }) => {
@@ -43,7 +45,7 @@ const DeleteWorkspaceDialogImpl = NiceModal.create<DeleteWorkspaceDialogProps>(
     const [deleteBranches, setDeleteBranches] = useState(false);
     const [unlinkFromIssue, setUnlinkFromIssue] = useState(true);
 
-    const canDeleteBranches = !hasOpenPR;
+    const canDeleteBranches = !hasOpenPR && !isDirectFolder;
 
     const handleConfirm = () => {
       modal.resolve({
@@ -78,41 +80,49 @@ const DeleteWorkspaceDialogImpl = NiceModal.create<DeleteWorkspaceDialogProps>(
           </DialogHeader>
 
           <div className="py-4 space-y-4">
-            <div className="flex flex-col gap-1">
-              <div
-                className={`flex items-center gap-3 text-sm font-medium select-none ${
-                  canDeleteBranches
-                    ? 'cursor-pointer'
-                    : 'text-muted-foreground cursor-not-allowed'
-                }`}
-                onClick={() => {
-                  if (canDeleteBranches) setDeleteBranches((v) => !v);
-                }}
-              >
-                <Checkbox
-                  checked={deleteBranches}
-                  disabled={!canDeleteBranches}
-                />
-                <span className="flex items-center gap-2">
-                  <GitBranchIcon className="h-4 w-4" />
-                  {t(
-                    'workspaces.deleteDialog.deleteBranchLabel',
-                    'Delete branch'
-                  )}{' '}
-                  <code className="rounded bg-muted px-1 py-0.5 text-xs font-mono">
-                    {branchName}
-                  </code>
-                </span>
+            {isDirectFolder ? (
+              <div className="rounded-md border border-sky-500/25 bg-sky-500/10 px-3 py-2 text-xs text-sky-200 leading-relaxed">
+                Đây là workspace chạy trên <strong>Folder trực tiếp</strong>{' '}
+                (không dùng Git worktree). Chỉ xoá bản ghi workspace trong
+                HiveDeck; thư mục và tệp nguồn trên máy của bạn được giữ nguyên.
               </div>
-              {hasOpenPR && (
-                <p className="text-xs text-muted-foreground pl-7">
-                  {t(
-                    'workspaces.deleteDialog.cannotDeleteOpenPr',
-                    'Cannot delete branch while PR is open'
-                  )}
-                </p>
-              )}
-            </div>
+            ) : (
+              <div className="flex flex-col gap-1">
+                <div
+                  className={`flex items-center gap-3 text-sm font-medium select-none ${
+                    canDeleteBranches
+                      ? 'cursor-pointer'
+                      : 'text-muted-foreground cursor-not-allowed'
+                  }`}
+                  onClick={() => {
+                    if (canDeleteBranches) setDeleteBranches((v) => !v);
+                  }}
+                >
+                  <Checkbox
+                    checked={deleteBranches}
+                    disabled={!canDeleteBranches}
+                  />
+                  <span className="flex items-center gap-2">
+                    <GitBranchIcon className="h-4 w-4" />
+                    {t(
+                      'workspaces.deleteDialog.deleteBranchLabel',
+                      'Delete branch'
+                    )}{' '}
+                    <code className="rounded bg-muted px-1 py-0.5 text-xs font-mono">
+                      {branchName}
+                    </code>
+                  </span>
+                </div>
+                {hasOpenPR && (
+                  <p className="text-xs text-muted-foreground pl-7">
+                    {t(
+                      'workspaces.deleteDialog.cannotDeleteOpenPr',
+                      'Cannot delete branch while PR is open'
+                    )}
+                  </p>
+                )}
+              </div>
+            )}
             {isLinkedToIssue && (
               <div
                 className="flex items-center gap-3 text-sm font-medium cursor-pointer select-none"

@@ -49,6 +49,10 @@ export type ElectronBrowserUiEvent =
       workspaceId: string;
       name: string;
       path: string;
+    }
+  | {
+      type: 'close_active_tab';
+      workspaceId: string;
     };
 
 export interface DesktopBridge {

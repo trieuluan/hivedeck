@@ -5,6 +5,7 @@ import {
 } from '@/shared/stores/useUiPreferencesStore';
 import { useBrowserTabsStore } from '@/shared/stores/useBrowserTabsStore';
 import { useWorkspaceDiffStore } from '@/shared/stores/useWorkspaceDiffStore';
+import { workspaceFileImageUrl } from '@/shared/lib/imagePath';
 import { isPlanArtifactPath } from '@/shared/lib/planWorkflow';
 
 export type WorkbenchInspectorKind = 'artifact' | 'file' | 'image';
@@ -85,12 +86,15 @@ export function isImageFileOrMime(nameOrPath: string, mime?: string): boolean {
 interface WorkbenchInspectorState {
   tabsByWorkspace: Record<string, WorkbenchInspectorTab[]>;
   activeTabIdByWorkspace: Record<string, string>;
+  folderExplorerOpenByWorkspace: Record<string, boolean>;
   openInspectorTab: (
     workspaceId: string,
     tab: Omit<WorkbenchInspectorTab, 'id'> & { id?: string }
   ) => string;
   closeInspectorTab: (workspaceId: string, tabId: string) => void;
-  setActiveInspectorTab: (workspaceId: string, tabId: string) => void;
+  setActiveInspectorTab: (workspaceId: string, tabId: string | null) => void;
+  openFolderExplorer: (workspaceId: string) => void;
+  closeFolderExplorer: (workspaceId: string) => void;
   updateInspectorTab: (
     workspaceId: string,
     tabId: string,
@@ -102,6 +106,7 @@ export const useWorkbenchInspectorStore = create<WorkbenchInspectorState>(
   (set, get) => ({
     tabsByWorkspace: {},
     activeTabIdByWorkspace: {},
+    folderExplorerOpenByWorkspace: {},
 
     openInspectorTab: (workspaceId, tabInput) => {
       const id =
@@ -188,7 +193,7 @@ export const useWorkbenchInspectorStore = create<WorkbenchInspectorState>(
         },
       }));
 
-      if (remaining.length === 0) {
+      if (remaining.length === 0 && !get().folderExplorerOpenByWorkspace[workspaceId]) {
         useUiPreferencesStore
           .getState()
           .closeAuxiliaryTab(RIGHT_MAIN_PANEL_MODES.INSPECTOR, workspaceId);
@@ -199,12 +204,52 @@ export const useWorkbenchInspectorStore = create<WorkbenchInspectorState>(
       set((s) => ({
         activeTabIdByWorkspace: {
           ...s.activeTabIdByWorkspace,
-          [workspaceId]: tabId,
+          [workspaceId]: tabId ?? '',
         },
       }));
       useUiPreferencesStore
         .getState()
         .openAuxiliaryTab(RIGHT_MAIN_PANEL_MODES.INSPECTOR, workspaceId);
+    },
+
+    openFolderExplorer: (workspaceId) => {
+      set((s) => ({
+        folderExplorerOpenByWorkspace: {
+          ...s.folderExplorerOpenByWorkspace,
+          [workspaceId]: true,
+        },
+        activeTabIdByWorkspace: {
+          ...s.activeTabIdByWorkspace,
+          [workspaceId]: '',
+        },
+      }));
+      useUiPreferencesStore
+        .getState()
+        .openAuxiliaryTab(RIGHT_MAIN_PANEL_MODES.INSPECTOR, workspaceId);
+    },
+
+    closeFolderExplorer: (workspaceId) => {
+      const tabs = get().tabsByWorkspace[workspaceId] ?? EMPTY_TABS;
+      const currentActive = get().activeTabIdByWorkspace[workspaceId];
+      const nextActive =
+        currentActive === '' ? (tabs[0]?.id ?? '') : (currentActive ?? '');
+
+      set((s) => ({
+        folderExplorerOpenByWorkspace: {
+          ...s.folderExplorerOpenByWorkspace,
+          [workspaceId]: false,
+        },
+        activeTabIdByWorkspace: {
+          ...s.activeTabIdByWorkspace,
+          [workspaceId]: nextActive,
+        },
+      }));
+
+      if (tabs.length === 0) {
+        useUiPreferencesStore
+          .getState()
+          .closeAuxiliaryTab(RIGHT_MAIN_PANEL_MODES.INSPECTOR, workspaceId);
+      }
     },
 
     updateInspectorTab: (workspaceId, tabId, patch) => {
@@ -324,6 +369,24 @@ export function openInWorkbench(
   // Code / Workspace file
   const filename = action.title || baseName(action.path);
   const title = action.lineStart ? `${filename}:${action.lineStart}` : filename;
+
+  if (!action.preferCode && !action.lineStart && isImageFileOrMime(action.path)) {
+    useWorkbenchInspectorStore.getState().openInspectorTab(workspaceId, {
+      id: `file:${action.path}`,
+      kind: 'image',
+      title,
+      path: action.path,
+      sessionId: action.sessionId,
+      imageUrl: workspaceFileImageUrl(
+        workspaceId,
+        action.path,
+        action.sessionId
+      ),
+    });
+    notifyKanbanDrawerExpand(workspaceId);
+    return;
+  }
+
   const hasDiff = action.hasDiff ?? fallbackCheckDiffPath(action.path);
   const codeSubMode: 'diff' | 'code' | undefined = action.preferCode
     ? 'code'

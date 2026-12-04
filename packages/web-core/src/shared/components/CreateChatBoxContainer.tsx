@@ -4,6 +4,7 @@ import { useDropzone } from 'react-dropzone';
 import { useCreateMode } from '@/features/create-mode/model/useCreateMode';
 import { AgentIcon } from '@/shared/components/AgentIcon';
 import { useUserSystem } from '@/shared/hooks/useUserSystem';
+import { useWorkspaceContext } from '@/shared/hooks/useWorkspaceContext';
 import WYSIWYGEditor from '@/shared/components/WYSIWYGEditor';
 import { useCreateWorkspace } from '@/shared/hooks/useCreateWorkspace';
 import { useCreateAttachments } from '@/shared/hooks/useCreateAttachments';
@@ -11,10 +12,15 @@ import { useExecutorConfig } from '@/shared/hooks/useExecutorConfig';
 import { saveProjectRepoDefaults } from '@/shared/hooks/useProjectRepoDefaults';
 import { getSortedExecutorVariantKeys } from '@/shared/lib/executor';
 import {
+  formatTargetBranchLabel,
+  isDirectFolderBranch,
+} from '@/shared/lib/directFolder';
+import {
   toPrettyCase,
   splitMessageToTitleDescription,
 } from '@/shared/lib/string';
 import type { BaseCodingAgent, Repo } from 'shared/types';
+import { ConfirmDialog } from '@vibe/ui/components/ConfirmDialog';
 import { CreateChatBox } from '@vibe/ui/components/CreateChatBox';
 import { SettingsDialog } from '@/shared/dialogs/settings/SettingsDialog';
 import { CreateModeRepoPickerBar } from './CreateModeRepoPickerBar';
@@ -41,6 +47,7 @@ export function CreateChatBoxContainer({
 }: CreateChatBoxContainerProps) {
   const { t } = useTranslation('common');
   const { profiles, config } = useUserSystem();
+  const { activeWorkspaces } = useWorkspaceContext();
   const {
     repos,
     targetBranches,
@@ -142,7 +149,9 @@ export function CreateChatBoxContainer({
       if (!repo) return '0 repositories selected';
       const selectedBranch = targetBranches[repo.id];
       const branch = selectedBranch
-        ? truncateBranchLabel(selectedBranch)
+        ? isDirectFolderBranch(selectedBranch)
+          ? 'Trực tiếp trên Folder'
+          : truncateBranchLabel(selectedBranch)
         : 'Select branch';
       return `${getRepoDisplayName(repo)} · ${branch}`;
     }
@@ -154,7 +163,10 @@ export function CreateChatBoxContainer({
     () =>
       repos
         .map((repo) => {
-          const branch = targetBranches[repo.id] ?? 'Select branch';
+          const rawBranch = targetBranches[repo.id];
+          const branch = rawBranch
+            ? formatTargetBranchLabel(rawBranch, 'Trực tiếp trên Folder')
+            : 'Select branch';
           return `${getRepoDisplayName(repo)} (${branch})`;
         })
         .join('\n'),
@@ -225,6 +237,22 @@ export function CreateChatBoxContainer({
     setHasAttemptedSubmit(true);
     if (!canSubmit || !executorConfig) return;
 
+    if (repos.some((r) => isDirectFolderBranch(targetBranches[r.id]))) {
+      const runningDirectWs = activeWorkspaces.find(
+        (w) => w.isRunning && isDirectFolderBranch(w.branch)
+      );
+      if (runningDirectWs) {
+        const confirmRes = await ConfirmDialog.show({
+          title: 'Đang có Agent chạy trên Folder trực tiếp',
+          message: `Workspace "${runningDirectWs.name || 'Đang chạy'}" hiện vẫn đang chỉnh sửa trên chế độ Folder trực tiếp (không tách worktree riêng). Chạy song song 2 Agent cùng lúc trên cùng thư mục có thể ghi đè file của nhau.`,
+          confirmText: 'Vẫn chạy song song',
+          cancelText: 'Chờ làm xong',
+          variant: 'destructive',
+        });
+        if (confirmRes !== 'confirmed') return;
+      }
+    }
+
     const { title } = splitMessageToTitleDescription(message);
     const data = {
       executor_config: executorConfig,
@@ -278,6 +306,7 @@ export function CreateChatBoxContainer({
     clearAttachments,
     clearDraft,
     linkedIssue,
+    activeWorkspaces,
   ]);
 
   // Determine error to display

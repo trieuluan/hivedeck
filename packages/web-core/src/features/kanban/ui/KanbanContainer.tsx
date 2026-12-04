@@ -32,6 +32,7 @@ import { type BulkUpdateIssueItem } from '@/shared/lib/remoteApi';
 import { persistIssues, persistIssueSwap } from '@/shared/lib/persistIssues';
 import {
   ArrowLeftIcon,
+  CheckIcon,
   ClipboardTextIcon,
   PlusIcon,
   DotsThreeIcon,
@@ -79,6 +80,7 @@ import { workspaceSummaryKeys } from '@/shared/hooks/workspaceSummaryKeys';
 import { useQueryClient } from '@tanstack/react-query';
 import { useArtifacts } from '@/pages/kanban/IssueArtifacts';
 import { workspacesApi } from '@/shared/lib/api';
+import { isDirectFolderBranch } from '@/shared/lib/directFolder';
 import { useProjectWorkspaceLineage } from '@/shared/hooks/useWorkspaceLineage';
 import { parsePipelineStages } from '@/shared/lib/pipeline/cardPipeline';
 import {
@@ -901,6 +903,26 @@ export function KanbanContainer() {
 
   const handleDispatchIssueToWorkspace = useCallback(
     async (issueId: string, workspaceId: string) => {
+      const targetWs = localWorkspacesById.get(workspaceId);
+      if (isDirectFolderBranch(targetWs?.branch)) {
+        const runningDirect = activeWorkspaces.find(
+          (w) =>
+            w.id !== workspaceId &&
+            w.isRunning &&
+            isDirectFolderBranch(w.branch)
+        );
+        if (runningDirect) {
+          const confirmRes = await ConfirmDialog.show({
+            title: 'Đang có Agent chạy trên Folder trực tiếp',
+            message: `Workspace "${runningDirect.name || 'Đang chạy'}" hiện vẫn đang chỉnh sửa trên chế độ Folder trực tiếp (không tách worktree riêng). Gửi thêm thẻ chạy song song có thể ghi đè file của nhau.`,
+            confirmText: 'Vẫn gửi chạy',
+            cancelText: 'Chờ làm xong',
+            variant: 'destructive',
+          });
+          if (confirmRes !== 'confirmed') return;
+        }
+      }
+
       try {
         await workspacesApi.dispatchIssueToWorkspace(issueId, workspaceId);
         // A dispatch touches many disparate caches (board, workspace session,
@@ -917,7 +939,7 @@ export function KanbanContainer() {
         });
       }
     },
-    [queryClient, t, projectId]
+    [queryClient, t, projectId, localWorkspacesById, activeWorkspaces]
   );
 
   const handleLinkIssueWorkspace = useCallback(
@@ -2156,12 +2178,17 @@ export function KanbanContainer() {
                                 inReviewGitWorkspace?.localWorkspaceId &&
                                   inReviewGitLocalWorkspace
                               );
+                              const isCompletedWithoutMerge =
+                                isDoneStatus(status) &&
+                                !isCancelledStatusName(status.name) &&
+                                issue.approval_scope === 'issue';
 
                               if (
                                 !showQuickDispatch &&
                                 !hasOpenWorkspaceBtn &&
                                 !hasInReviewApproval &&
                                 !singleDiffWs &&
+                                !isCompletedWithoutMerge &&
                                 !(isDoneOrCancelled && restoreTargetStatusId)
                               ) {
                                 return null;
@@ -2206,6 +2233,18 @@ export function KanbanContainer() {
                                         }
                                       />
                                     )}
+                                  {isCompletedWithoutMerge && (
+                                    <span
+                                      className="inline-flex min-h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded border border-emerald-500/30 bg-emerald-500/15 px-2 text-xs font-medium text-emerald-300"
+                                      title="Thẻ đã hoàn thành không qua git merge"
+                                    >
+                                      <CheckIcon
+                                        className="size-3.5"
+                                        weight="bold"
+                                      />
+                                      Đã hoàn thành
+                                    </span>
+                                  )}
                                   {isDoneOrCancelled &&
                                     restoreTargetStatusId && (
                                       <button

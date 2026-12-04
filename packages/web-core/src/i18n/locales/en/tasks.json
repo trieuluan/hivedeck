@@ -661,8 +661,8 @@
   },
   "ship": {
     "button": "Merge",
-    "acceptFindings": "Accept findings",
-    "acceptConfirmTitle": "Accept findings & complete card?",
+    "acceptFindings": "Complete task",
+    "acceptConfirmTitle": "Mark card as complete?",
     "acceptConfirmMessage": "Moves the card to Done without running git merge.",
     "merging": "Merging…",
     "confirmTitle": "Merge this card?",

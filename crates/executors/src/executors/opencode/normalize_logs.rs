@@ -1094,9 +1094,18 @@ impl ToolCallState {
                 }
             }
             ToolData::Read { file_path } => {
-                if let Some(v) = input.and_then(|v| serde_json::from_value::<FilePathInput>(v).ok())
+                if let Some(v) = input
+                    .as_ref()
+                    .and_then(|v| serde_json::from_value::<FilePathInput>(v.clone()).ok())
                 {
                     *file_path = Some(v.file_path);
+                }
+                if file_path.is_none()
+                    && let Some(p) = metadata
+                        .as_ref()
+                        .and_then(extract_file_path_from_permission_metadata)
+                {
+                    *file_path = Some(p.to_string());
                 }
             }
             ToolData::FileEdit {
@@ -1114,11 +1123,33 @@ impl ToolCallState {
                             }
                         }
                         FileEditKind::Edit | FileEditKind::MultiEdit => {
-                            if let Ok(v) = serde_json::from_value::<FilePathInput>(inp) {
-                                *file_path = Some(v.file_path);
+                            if let Ok(v) = serde_json::from_value::<EditFieldsInput>(inp) {
+                                *file_path = Some(v.file_path.clone());
+                                if unified_diff.is_none()
+                                    && (v.old_string.is_some() || v.new_string.is_some())
+                                {
+                                    *unified_diff = Some(workspace_utils::diff::create_unified_diff(
+                                        &v.file_path,
+                                        v.old_string.as_deref().unwrap_or(""),
+                                        v.new_string.as_deref().unwrap_or(""),
+                                    ));
+                                }
                             }
                         }
                     }
+                }
+                if file_path.is_none()
+                    && let Some(p) = metadata
+                        .as_ref()
+                        .and_then(|m| {
+                            extract_file_path_from_permission_metadata(m).or_else(|| {
+                                m.get("filediff")
+                                    .and_then(|fd| fd.get("file"))
+                                    .and_then(Value::as_str)
+                            })
+                        })
+                {
+                    *file_path = Some(p.to_string());
                 }
                 if matches!(kind, FileEditKind::Edit | FileEditKind::MultiEdit)
                     && let Some(m) = metadata
@@ -1528,15 +1559,41 @@ struct BashInput {
 
 #[derive(Debug, Deserialize)]
 struct FilePathInput {
-    #[serde(rename = "filePath")]
+    #[serde(
+        rename = "filePath",
+        alias = "file_path",
+        alias = "path",
+        alias = "filepath"
+    )]
     file_path: String,
 }
 
 #[derive(Debug, Deserialize)]
 struct WriteInput {
-    #[serde(rename = "filePath")]
+    #[serde(
+        rename = "filePath",
+        alias = "file_path",
+        alias = "path",
+        alias = "filepath"
+    )]
     file_path: String,
+    #[serde(default)]
     content: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct EditFieldsInput {
+    #[serde(
+        rename = "filePath",
+        alias = "file_path",
+        alias = "path",
+        alias = "filepath"
+    )]
+    file_path: String,
+    #[serde(default, alias = "oldString")]
+    old_string: Option<String>,
+    #[serde(default, alias = "newString")]
+    new_string: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1627,4 +1684,43 @@ fn parse_question_items(items: &[Value]) -> Vec<AskUserQuestionItem> {
         .filter_map(|v| serde_json::from_value(v.clone()).ok())
         .collect();
     parse_question_items_from_info(&infos)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::executors::opencode::types::ToolStateUpdate;
+
+    #[test]
+    fn normalizes_snake_case_mimo_edit_input_with_spaces_and_unicode() {
+        let worktree = Path::new("/Users/louis/Development/GEMINI ULTRA V2");
+        let part = ToolPart {
+            message_id: "msg_1".to_string(),
+            call_id: "call_1".to_string(),
+            tool: "edit".to_string(),
+            state: ToolStateUpdate::Completed {
+                input: Some(serde_json::json!({
+                    "file_path": "/Users/louis/Development/GEMINI ULTRA V2/Hướng_dẫn_sử_dụng FULL VERSION.md",
+                    "old_string": "old line",
+                    "new_string": "new line",
+                })),
+                output: Some("Edit applied successfully.".to_string()),
+                title: None,
+                metadata: None,
+            },
+        };
+
+        let mut tool = ToolCallState::new("call_1".to_string());
+        tool.update_from_part(part);
+        let entry = tool.to_normalized_entry(worktree);
+
+        let NormalizedEntryType::ToolUse { action_type, .. } = entry.entry_type else {
+            panic!("expected ToolUse entry");
+        };
+        let ActionType::FileEdit { path, changes } = action_type else {
+            panic!("expected FileEdit action");
+        };
+        assert_eq!(path, "Hướng_dẫn_sử_dụng FULL VERSION.md");
+        assert!(!changes.is_empty());
+    }
 }

@@ -161,7 +161,7 @@ describe('AuxiliaryPaneHeader', () => {
     expect(onCloseInspectorTab).toHaveBeenCalledWith('tab-code');
   });
 
-  it('renders custom approveLabel/approveTitle on gitPill and defaults to Approve', () => {
+  it('keeps gitPill compact and reveals full branch and approve actions on hover', () => {
     const onApproveNoCode = vi.fn();
     const { rerender } = render(
       <AuxiliaryPaneHeader
@@ -173,7 +173,8 @@ describe('AuxiliaryPaneHeader', () => {
         gitPill={{
           branchName: 'vk/mobi-9',
           status: 'needs_approval',
-          approveLabel: 'Duyệt & Hoàn thành',
+          isTaskCompletionMode: true,
+          approveLabel: 'Hoàn thành thẻ',
           approveTitle: 'Duyệt nghiệm thu không cần diff',
           onApprove: onApproveNoCode,
           onOpenGitTab: vi.fn(),
@@ -184,8 +185,14 @@ describe('AuxiliaryPaneHeader', () => {
       />
     );
 
+    expect(screen.queryByText('vk/mobi-9')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Hoàn thành thẻ' })).toBeNull();
+
+    fireEvent.mouseEnter(screen.getByTestId('aux-git-pill-container'));
+
+    expect(screen.getByText('vk/mobi-9')).toBeTruthy();
     const noCodeBtn = screen.getByRole('button', {
-      name: 'Duyệt & Hoàn thành',
+      name: 'Hoàn thành thẻ',
     });
     expect(noCodeBtn.getAttribute('title')).toBe('Duyệt nghiệm thu không cần diff');
     fireEvent.click(noCodeBtn);
@@ -210,7 +217,125 @@ describe('AuxiliaryPaneHeader', () => {
       />
     );
 
+    expect(screen.getByText('vk/code-fix')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Approve' })).toBeTruthy();
+  });
+
+  it('scrolls the overflowing tablist to reveal newly activated inspector tab and respects folder explorer state', async () => {
+    const initialTabs = [
+      { id: 't1', title: 'README.md', iconKind: 'doc' as const },
+      { id: 't2', title: 'app.ts', iconKind: 'code' as const },
+    ];
+    const nextTabs = [
+      ...initialTabs,
+      { id: 't3', title: 'shot.png', iconKind: 'image' as const },
+    ];
+
+    const { rerender } = render(
+      <AuxiliaryPaneHeader
+        openTabs={['inspector']}
+        activeMode="inspector"
+        inspectorTabs={initialTabs}
+        activeInspectorTabId="t1"
+        showFolderExplorerTab
+        isFolderExplorerActive={false}
+        onSelectFolderExplorer={vi.fn()}
+        onSelectMode={vi.fn()}
+        onOpenTab={vi.fn()}
+        onCloseTab={vi.fn()}
+        isMaximized={false}
+        onToggleMaximize={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+
+    const tabList = screen.getByRole('tablist', {
+      name: 'Workspace auxiliary tabs',
+    });
+    const scrollToSpy = vi.fn();
+    tabList.scrollTo = scrollToSpy;
+    vi.spyOn(tabList, 'getBoundingClientRect').mockReturnValue({
+      left: 100,
+      right: 400,
+      width: 300,
+      top: 0,
+      bottom: 40,
+      height: 40,
+      x: 100,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    rerender(
+      <AuxiliaryPaneHeader
+        openTabs={['inspector']}
+        activeMode="inspector"
+        inspectorTabs={nextTabs}
+        activeInspectorTabId="t3"
+        showFolderExplorerTab
+        isFolderExplorerActive={false}
+        onSelectFolderExplorer={vi.fn()}
+        onSelectMode={vi.fn()}
+        onOpenTab={vi.fn()}
+        onCloseTab={vi.fn()}
+        isMaximized={false}
+        onToggleMaximize={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+
+    const activeWrapper = screen
+      .getByTestId('aux-inspector-tab-t3')
+      .closest('[data-active-tab="true"]') as HTMLElement;
+    expect(activeWrapper).toBeTruthy();
+
+    vi.spyOn(activeWrapper, 'getBoundingClientRect').mockReturnValue({
+      left: 380,
+      right: 510,
+      width: 130,
+      top: 0,
+      bottom: 40,
+      height: 40,
+      x: 380,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    await new Promise<void>((resolve) => {
+      window.requestAnimationFrame(() => resolve());
+    });
+
+    expect(scrollToSpy).toHaveBeenCalledWith({
+      left: 118,
+      behavior: 'smooth',
+    });
+
+    rerender(
+      <AuxiliaryPaneHeader
+        openTabs={['inspector']}
+        activeMode="inspector"
+        inspectorTabs={nextTabs}
+        activeInspectorTabId=""
+        showFolderExplorerTab
+        isFolderExplorerActive
+        onSelectFolderExplorer={vi.fn()}
+        onSelectMode={vi.fn()}
+        onOpenTab={vi.fn()}
+        onCloseTab={vi.fn()}
+        isMaximized={false}
+        onToggleMaximize={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+
+    expect(
+      screen.getByTestId('aux-tab-folder-explorer').getAttribute('data-active-tab')
+    ).toBe('true');
+    expect(
+      screen
+        .getByTestId('aux-inspector-tab-t1')
+        .closest('[data-active-tab="true"]')
+    ).toBeNull();
   });
 });
 

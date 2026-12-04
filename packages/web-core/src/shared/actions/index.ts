@@ -53,6 +53,10 @@ import {
 } from '@/shared/stores/useUiPreferencesStore';
 
 import { workspacesApi, repoApi } from '@/shared/lib/api';
+import {
+  isDirectFolderBranch,
+  isDirectWorkspaceRepos,
+} from '@/shared/lib/directFolder';
 import { bulkUpdateIssues } from '@/shared/lib/remoteApi';
 import { workspaceRecordKeys } from '@/shared/hooks/useWorkspaceRecord';
 import { workspaceRepoKeys } from '@/shared/hooks/useWorkspaceRepo';
@@ -297,16 +301,24 @@ export const Actions = {
       const linkedIssueSimpleId = remoteWs?.issue_id
         ? ctx.projectMutations?.getIssue(remoteWs.issue_id)?.simple_id
         : undefined;
-      const branchStatus = await workspacesApi.getBranchStatus(workspaceId);
-      const hasOpenPR = branchStatus.some((repoStatus) =>
-        repoStatus.merges?.some(
-          (m: Merge) => m.type === 'pr' && m.pr_info.status === 'open'
-        )
-      );
+      const [branchStatus, repos] = await Promise.all([
+        workspacesApi.getBranchStatus(workspaceId),
+        workspacesApi.getRepos(workspaceId).catch(() => []),
+      ]);
+      const isDirectFolder =
+        isDirectFolderBranch(workspace.branch) || isDirectWorkspaceRepos(repos);
+      const hasOpenPR =
+        !isDirectFolder &&
+        branchStatus.some((repoStatus) =>
+          repoStatus.merges?.some(
+            (m: Merge) => m.type === 'pr' && m.pr_info.status === 'open'
+          )
+        );
 
       const result = await DeleteWorkspaceDialog.show({
         branchName: workspace.branch,
         hasOpenPR,
+        isDirectFolder,
         isLinkedToIssue: Boolean(remoteWs?.issue_id),
         linkedIssueSimpleId,
       });

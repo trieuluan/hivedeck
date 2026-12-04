@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowsInSimpleIcon,
@@ -43,6 +43,7 @@ import { WorkspaceArtifactsContainer } from './WorkspaceArtifactsContainer';
 import { GitPanelContainer } from './GitPanelContainer';
 import { WorkspaceNotesContainer } from './WorkspaceNotesContainer';
 import { WorkbenchInspectorContainer } from './WorkbenchInspectorContainer';
+import { WorkspaceFolderExplorer } from './WorkspaceFolderExplorer';
 import { HeadedSessionIds } from '@/pages/kanban/HeadedSessionIds';
 import { PreviewControlsContainer } from './PreviewControlsContainer';
 import { FlutterCompanionBar } from './FlutterCompanionBar';
@@ -50,7 +51,9 @@ import { TerminalPanelContainer } from '@/shared/components/TerminalPanelContain
 import { useDesktopShell } from '@/shared/components/ui-new/containers/DesktopShellContext';
 import { useLogsPanel } from '@/shared/hooks/useLogsPanel';
 import { useTerminal } from '@/shared/hooks/useTerminal';
+import { getDesktopBridge, isMac } from '@vibe/ui/lib/platform';
 import { isDirectWorkspaceRepos } from '@/shared/lib/directFolder';
+import { useWorkspaceFileIndex } from '@/shared/hooks/useWorkspaceFileIndex';
 
 export interface AuxiliaryPaneContainerProps {
   workspace: Workspace;
@@ -87,6 +90,9 @@ export const AuxiliaryPaneContainer = memo(function AuxiliaryPaneContainer({
 
   const [showFileTree, setShowFileTree] = useState(
     () => typeof window !== 'undefined' && window.innerWidth >= 1400
+  );
+  const [changesTreeScope, setChangesTreeScope] = useState<'changed' | 'all'>(
+    'changed'
   );
   const [showProcessDrawer, setShowProcessDrawer] = useState(true);
   const [showTerminalDrawer, setShowTerminalDrawer] = useState(false);
@@ -190,16 +196,18 @@ export const AuxiliaryPaneContainer = memo(function AuxiliaryPaneContainer({
     let status: AuxiliaryGitPillState['status'] = 'clean';
     if (isMerged) status = 'merged';
     else if (approval.isApproved) status = 'approved';
-    else if (approval.needsApproval) status = 'needs_approval';
-    else if (uncommittedCount && uncommittedCount > 0) status = 'dirty';
+    else if (approval.needsApproval && !selectedSummaryWs?.isRunning) {
+      status = 'needs_approval';
+    } else if (uncommittedCount && uncommittedCount > 0) status = 'dirty';
 
     const isNoCodeMode = approval.mode === 'no_code' || isDirectWorkspace;
     const directFolderLabel = repos[0]
-      ? `${repos[0].display_name || repos[0].name} · Trực tiếp`
+      ? repos[0].display_name || repos[0].name
       : 'Folder trực tiếp';
     return {
       branchName: isDirectWorkspace ? directFolderLabel : workspace.branch,
       isDirectFolder: isDirectWorkspace,
+      isTaskCompletionMode: isNoCodeMode,
       shortSha: isDirectWorkspace
         ? null
         : headOid
@@ -208,12 +216,13 @@ export const AuxiliaryPaneContainer = memo(function AuxiliaryPaneContainer({
       uncommittedCount: isDirectWorkspace ? undefined : uncommittedCount,
       status,
       approving: approval.approving,
-      approveLabel: isNoCodeMode ? 'Duyệt & Hoàn thành' : 'Approve',
+      approveLabel: isNoCodeMode ? 'Hoàn thành thẻ' : 'Approve',
       approveTitle: isNoCodeMode
         ? isDirectWorkspace
-          ? 'Hoàn thành nhiệm vụ trên Folder trực tiếp và chuyển thẻ sang Done'
-          : 'Duyệt nghiệm thu (không có thay đổi code) và chuyển thẻ sang Done'
+          ? 'Đánh dấu hoàn thành công việc trên Folder trực tiếp và chuyển thẻ sang Done'
+          : 'Đánh dấu hoàn thành công việc (không có thay đổi Git) và chuyển thẻ sang Done'
         : 'Approve current HEAD revision',
+      approvedLabel: isNoCodeMode ? 'Đã hoàn thành' : 'Đã duyệt',
       onApprove:
         status === 'needs_approval' ? () => void approval.approve() : undefined,
       onOpenGitTab: isDirectWorkspace
@@ -228,6 +237,7 @@ export const AuxiliaryPaneContainer = memo(function AuxiliaryPaneContainer({
     isMerged,
     openAuxiliaryTab,
     repos,
+    selectedSummaryWs?.isRunning,
     workspace.branch,
   ]);
 
@@ -294,8 +304,7 @@ export const AuxiliaryPaneContainer = memo(function AuxiliaryPaneContainer({
       id: t.id,
       title: t.title,
       iconKind:
-        t.kind === 'image' ||
-        (t.kind === 'artifact' && isImageFileOrMime(t.path, t.mime))
+        t.kind === 'image' || isImageFileOrMime(t.path, t.mime)
           ? 'image'
           : t.kind === 'file'
             ? 'code'
@@ -308,17 +317,40 @@ export const AuxiliaryPaneContainer = memo(function AuxiliaryPaneContainer({
       useWorkbenchInspectorStore
         .getState()
         .setActiveInspectorTab(workspace.id, tabId);
+      setRightMainPanelMode(RIGHT_MAIN_PANEL_MODES.INSPECTOR);
     },
-    [workspace.id]
+    [setRightMainPanelMode, workspace.id]
   );
+
+  const isFolderExplorerManuallyOpen = useWorkbenchInspectorStore((s) =>
+    Boolean(s.folderExplorerOpenByWorkspace[workspace.id])
+  );
+  const showFolderExplorerTab = isDirectWorkspace || isFolderExplorerManuallyOpen;
+
+  const fileLookup = useWorkspaceFileIndex(
+    showFolderExplorerTab ? workspace.id : undefined
+  );
+  const folderFilesCount = fileLookup ? fileLookup.exactSet.size : undefined;
+
+  const handleSelectFolderExplorer = useCallback(() => {
+    useWorkbenchInspectorStore
+      .getState()
+      .setActiveInspectorTab(workspace.id, '');
+    setRightMainPanelMode(RIGHT_MAIN_PANEL_MODES.INSPECTOR);
+  }, [setRightMainPanelMode, workspace.id]);
 
   const handleCloseInspectorTab = useCallback(
     (tabId: string) => {
-      useWorkbenchInspectorStore
-        .getState()
-        .closeInspectorTab(workspace.id, tabId);
+      const store = useWorkbenchInspectorStore.getState();
+      const currentTabs = store.tabsByWorkspace[workspace.id] ?? [];
+      const isClosingLastTab =
+        currentTabs.length === 1 && currentTabs[0]?.id === tabId;
+      store.closeInspectorTab(workspace.id, tabId);
+      if (showFolderExplorerTab && isClosingLastTab) {
+        store.setActiveInspectorTab(workspace.id, '');
+      }
     },
-    [workspace.id]
+    [showFolderExplorerTab, workspace.id]
   );
 
   const rawBrowserTabs = useBrowserTabsStore(
@@ -379,6 +411,120 @@ export const AuxiliaryPaneContainer = memo(function AuxiliaryPaneContainer({
     [openAuxiliaryTab, workspace.id]
   );
 
+  const lastCloseShortcutAtRef = useRef(0);
+
+  const handleCloseActiveWorkbenchItem = useCallback((): boolean => {
+    const now = Date.now();
+    if (now - lastCloseShortcutAtRef.current < 80) return false;
+    if (
+      typeof document !== 'undefined' &&
+      document.querySelector('[role="dialog"]')
+    ) {
+      return false;
+    }
+
+    if (effectiveActiveMode === RIGHT_MAIN_PANEL_MODES.INSPECTOR) {
+      const list = rawInspectorTabs ?? [];
+      if (activeInspectorTabId === '') {
+        if (!isDirectWorkspace && isFolderExplorerManuallyOpen) {
+          lastCloseShortcutAtRef.current = now;
+          useWorkbenchInspectorStore
+            .getState()
+            .closeFolderExplorer(workspace.id);
+          return true;
+        }
+        if (isDirectWorkspace && list.length === 0) {
+          lastCloseShortcutAtRef.current = now;
+          handleCloseTab(RIGHT_MAIN_PANEL_MODES.INSPECTOR);
+          return true;
+        }
+        return false;
+      }
+      const target =
+        (activeInspectorTabId
+          ? list.find((t) => t.id === activeInspectorTabId)
+          : list[0]) ?? list[0];
+      lastCloseShortcutAtRef.current = now;
+      if (target) {
+        handleCloseInspectorTab(target.id);
+      } else {
+        handleCloseTab(RIGHT_MAIN_PANEL_MODES.INSPECTOR);
+      }
+      return true;
+    }
+
+    if (effectiveActiveMode === RIGHT_MAIN_PANEL_MODES.PREVIEW) {
+      const bList = rawBrowserTabs ?? [];
+      const targetBrowser =
+        (activeBrowserTabId
+          ? bList.find((t) => t.id === activeBrowserTabId)
+          : bList[0]) ?? bList[0];
+      lastCloseShortcutAtRef.current = now;
+      if (targetBrowser) {
+        handleCloseBrowserTab(targetBrowser.id);
+      } else {
+        handleCloseTab(RIGHT_MAIN_PANEL_MODES.PREVIEW);
+      }
+      return true;
+    }
+
+    lastCloseShortcutAtRef.current = now;
+    handleCloseTab(effectiveActiveMode as AuxiliaryPaneTabId);
+    return true;
+  }, [
+    activeBrowserTabId,
+    activeInspectorTabId,
+    effectiveActiveMode,
+    handleCloseBrowserTab,
+    handleCloseInspectorTab,
+    handleCloseTab,
+    isDirectWorkspace,
+    isFolderExplorerManuallyOpen,
+    rawBrowserTabs,
+    rawInspectorTabs,
+    workspace.id,
+  ]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = isMac()
+        ? e.metaKey && !e.ctrlKey
+        : e.ctrlKey && !e.metaKey;
+      if (
+        !mod ||
+        e.shiftKey ||
+        e.altKey ||
+        e.key.toLowerCase() !== 'w' ||
+        e.defaultPrevented
+      ) {
+        return;
+      }
+      if (!isMac() && (e.target as HTMLElement | null)?.closest?.('.xterm')) {
+        return;
+      }
+      if (handleCloseActiveWorkbenchItem()) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    const bridge = getDesktopBridge();
+    const unsubscribeDesktop = bridge?.onBrowserCommand((event) => {
+      if (
+        event.type === 'close_active_tab' &&
+        (!event.workspaceId || event.workspaceId === workspace.id)
+      ) {
+        handleCloseActiveWorkbenchItem();
+      }
+    });
+
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      unsubscribeDesktop?.();
+    };
+  }, [handleCloseActiveWorkbenchItem, workspace.id]);
+
   const showTrafficLightClearance = Boolean(
     desktopShell?.isDesktopApp &&
       desktopShell.isMacWindowed &&
@@ -398,6 +544,27 @@ export const AuxiliaryPaneContainer = memo(function AuxiliaryPaneContainer({
         openTabs={openTabs as AuxiliaryPaneTabId[]}
         activeMode={effectiveActiveMode as AuxiliaryPaneTabId}
         hiddenTabIds={hiddenTabIds}
+        showFolderExplorerTab={showFolderExplorerTab}
+        folderFilesCount={folderFilesCount}
+        isFolderExplorerActive={
+          showFolderExplorerTab &&
+          effectiveActiveMode === RIGHT_MAIN_PANEL_MODES.INSPECTOR &&
+          !activeInspectorTabId
+        }
+        onSelectFolderExplorer={handleSelectFolderExplorer}
+        canCloseFolderExplorerTab={!isDirectWorkspace}
+        onCloseFolderExplorerTab={() =>
+          useWorkbenchInspectorStore
+            .getState()
+            .closeFolderExplorer(workspace.id)
+        }
+        showFolderExplorerInMenu={!isDirectWorkspace}
+        isFolderExplorerOpen={isFolderExplorerManuallyOpen}
+        onOpenFolderExplorerFromMenu={() =>
+          useWorkbenchInspectorStore
+            .getState()
+            .openFolderExplorer(workspace.id)
+        }
         onSelectMode={handleSelectMode}
         onOpenTab={handleOpenTab}
         onCloseTab={handleCloseTab}
@@ -452,13 +619,49 @@ export const AuxiliaryPaneContainer = memo(function AuxiliaryPaneContainer({
                 : 'w-0 opacity-0 border-r-0 pointer-events-none'
             )}
           >
-            <div className="w-[220px] h-full overflow-auto">
-              <FileTreeContainer
-                key={workspace.id}
-                workspaceId={workspace.id}
-                diffs={diffs}
-                className=""
-              />
+            <div className="w-[220px] h-full flex flex-col overflow-hidden">
+              <div className="flex items-center gap-1 border-b border-border/70 px-2 py-1.5 bg-secondary/60 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setChangesTreeScope('changed')}
+                  className={cn(
+                    'flex-1 rounded-sm px-2 py-0.5 text-[11px] font-medium transition-colors truncate',
+                    changesTreeScope === 'changed'
+                      ? 'bg-primary text-high shadow-xs border border-border'
+                      : 'text-low hover:text-normal'
+                  )}
+                >
+                  Đã sửa ({diffs.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChangesTreeScope('all')}
+                  className={cn(
+                    'flex-1 rounded-sm px-2 py-0.5 text-[11px] font-medium transition-colors truncate',
+                    changesTreeScope === 'all'
+                      ? 'bg-primary text-high shadow-xs border border-border'
+                      : 'text-low hover:text-normal'
+                  )}
+                >
+                  Tất cả
+                </button>
+              </div>
+              {changesTreeScope === 'changed' ? (
+                <div className="flex-1 min-h-0 overflow-auto">
+                  <FileTreeContainer
+                    key={workspace.id}
+                    workspaceId={workspace.id}
+                    diffs={diffs}
+                    className=""
+                  />
+                </div>
+              ) : (
+                <WorkspaceFolderExplorer
+                  workspaceId={workspace.id}
+                  compact
+                  className="flex-1 min-h-0"
+                />
+              )}
             </div>
           </div>
           <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">

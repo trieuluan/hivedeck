@@ -197,7 +197,10 @@ export function KanbanFiltersDialog({
             Hiển thị
           </div>
           <div className="grid grid-cols-2 gap-2">
-            <div className="flex items-center justify-between gap-2 rounded border border-border/70 bg-panel px-2.5 py-2">
+            <div
+              className="flex items-center justify-between gap-2 rounded border border-border/70 bg-panel px-2.5 py-2"
+              title="Hiện hoặc ẩn các thẻ con (sub-issue) trên bảng"
+            >
               <span className="truncate text-xs font-medium text-normal">
                 {t('kanban.subIssuesFilterLabel', 'Issue con')}
               </span>
@@ -207,9 +210,12 @@ export function KanbanFiltersDialog({
               />
             </div>
 
-            <div className="flex items-center justify-between gap-2 rounded border border-border/70 bg-panel px-2.5 py-2">
+            <div
+              className="flex items-center justify-between gap-2 rounded border border-border/70 bg-panel px-2.5 py-2"
+              title="Bật/tắt phần chi tiết workspace (nhánh, diff, trạng thái agent) hiển thị bên trong mỗi thẻ"
+            >
               <span className="truncate text-xs font-medium text-normal">
-                {t('kanban.workspacesFilterLabel', 'Workspace')}
+                {t('kanban.workspacesFilterLabel', 'Chi tiết WS')}
               </span>
               <Switch
                 checked={showWorkspaces}
@@ -217,7 +223,10 @@ export function KanbanFiltersDialog({
               />
             </div>
 
-            <div className="flex items-center justify-between gap-2 rounded border border-border/70 bg-panel px-2.5 py-2">
+            <div
+              className="flex items-center justify-between gap-2 rounded border border-border/70 bg-panel px-2.5 py-2"
+              title="Ẩn các thẻ đang bị thẻ khác chặn (blocking)"
+            >
               <span className="truncate text-xs font-medium text-normal">
                 {t('kanban.hideBlockedFilterLabel', 'Ẩn bị chặn')}
               </span>
@@ -229,6 +238,7 @@ export function KanbanFiltersDialog({
 
             {onOnlyWithWorkspaceChange && (
               <div
+                title="Lọc bảng: chỉ hiện những thẻ hiện vẫn còn workspace chưa dọn trên máy"
                 className={cn(
                   'flex items-center justify-between gap-2 rounded border px-2.5 py-2 transition-colors',
                   onlyWithWorkspace
@@ -237,7 +247,7 @@ export function KanbanFiltersDialog({
                 )}
               >
                 <span className="truncate text-xs font-medium text-normal">
-                  Còn WS
+                  {t('kanban.onlyWithWorkspaceFilterLabel', 'Chỉ thẻ có WS')}
                   {withWorkspaceCount > 0 ? ` (${withWorkspaceCount})` : ''}
                 </span>
                 <Switch

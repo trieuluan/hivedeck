@@ -276,16 +276,21 @@ impl McpServer {
         Ok(())
     }
 
-    // Expands @tagname references in text by replacing them with tag content.
+    // Expands @[tag:name] pill mentions and @tagname references in text by replacing them with tag content.
     async fn expand_tags(&self, text: &str) -> String {
-        let tag_pattern = match Regex::new(r"@([^\s@]+)") {
+        let tag_pattern = match Regex::new(r"@\[tag:([^\][\r\n]+)\]|@([^\s@\[\]]+)") {
             Ok(re) => re,
             Err(_) => return text.to_string(),
         };
 
         let tag_names: Vec<String> = tag_pattern
             .captures_iter(text)
-            .filter_map(|cap| cap.get(1).map(|m| m.as_str().to_string()))
+            .filter_map(|cap| {
+                cap.get(1)
+                    .or_else(|| cap.get(2))
+                    .map(|m| m.as_str().trim().to_string())
+            })
+            .filter(|s| !s.is_empty())
             .collect::<std::collections::HashSet<_>>()
             .into_iter()
             .collect();
@@ -311,7 +316,11 @@ impl McpServer {
             .collect();
 
         let result = tag_pattern.replace_all(text, |caps: &regex::Captures| {
-            let tag_name = caps.get(1).map(|m| m.as_str()).unwrap_or("");
+            let tag_name = caps
+                .get(1)
+                .or_else(|| caps.get(2))
+                .map(|m| m.as_str().trim())
+                .unwrap_or("");
             match tag_map.get(tag_name) {
                 Some(content) => (*content).to_string(),
                 None => caps.get(0).map(|m| m.as_str()).unwrap_or("").to_string(),

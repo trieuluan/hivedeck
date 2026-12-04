@@ -28,6 +28,7 @@ import { RetryUiProvider } from '@/features/workspace-chat/model/contexts/RetryU
 import { ApprovalFeedbackProvider } from '@/features/workspace-chat/model/contexts/ApprovalFeedbackContext';
 import { forwardWheelToScroller } from '@/features/workspace-chat/ui/forwardWheelToScroller';
 import { useDiffStats } from '@/shared/stores/useWorkspaceDiffStore';
+import { isDirectWorkspaceRepos } from '@/shared/lib/directFolder';
 
 /**
  * Isolated component that reads diffStats from WorkspaceContext.
@@ -46,6 +47,7 @@ function ChatBoxWithDiffStats({
   onScrollToBottom,
   onScrollToUserMessage,
   getActiveTurnPatchKey,
+  isDirectWorkspace,
 }: {
   session: Session | undefined;
   workspaceId: string | undefined;
@@ -57,6 +59,7 @@ function ChatBoxWithDiffStats({
   onScrollToBottom: (behavior?: 'auto' | 'smooth') => void;
   onScrollToUserMessage: (patchKey: string) => void;
   getActiveTurnPatchKey: () => string | null;
+  isDirectWorkspace: boolean;
 }) {
   const diffStats = useDiffStats();
 
@@ -84,6 +87,7 @@ function ChatBoxWithDiffStats({
       linesRemoved={diffStats.lines_removed}
       disableViewCode={false}
       showOpenWorkspaceButton={false}
+      isDirectWorkspace={isDirectWorkspace}
       onScrollToPreviousMessage={onScrollToPreviousMessage}
       onScrollToBottom={onScrollToBottom}
       onScrollToUserMessage={onScrollToUserMessage}
@@ -282,6 +286,11 @@ export const WorkspacesMainContainer = forwardRef<
     </div>
   ) : null;
 
+  const isDirectWorkspace = useMemo(
+    () => isDirectWorkspaceRepos(repos),
+    [repos]
+  );
+
   const chatBoxContent = (
     <ChatBoxWithDiffStats
       session={session}
@@ -294,6 +303,7 @@ export const WorkspacesMainContainer = forwardRef<
       onScrollToBottom={handleScrollToBottom}
       onScrollToUserMessage={handleScrollToUserMessage}
       getActiveTurnPatchKey={handleGetActiveTurnPatchKey}
+      isDirectWorkspace={isDirectWorkspace}
     />
   );
 

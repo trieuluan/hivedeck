@@ -66,9 +66,10 @@ export function ChatFileEntry({
   const isDenied = status?.status === 'denied';
   const hasDiffContent = Boolean(diffContent && renderDiffBody);
 
+  const displayFilename = filename?.trim() || "Tệp đã chỉnh sửa";
   const handleClick = () => {
     if (isVSCode) {
-      onOpenInVSCode?.(filename);
+      onOpenInVSCode?.(displayFilename);
       return;
     }
     onToggle?.();
@@ -115,7 +116,7 @@ export function ChatFileEntry({
                 />
               )}
             </span>
-            <span className="text-sm text-normal truncate">{filename}</span>
+            <span className="text-sm text-normal truncate">{displayFilename}</span>
             {onOpenInChanges && (
               <button
                 type="button"
@@ -183,7 +184,7 @@ export function ChatFileEntry({
             />
           )}
         </span>
-        <span className="text-sm text-normal truncate">{filename}</span>
+        <span className="text-sm text-normal truncate">{displayFilename}</span>
         {onOpenInChanges && (
           <button
             type="button"

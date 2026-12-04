@@ -50,6 +50,7 @@ export interface AuxiliaryGitPillState {
   uncommittedCount?: number;
   status: 'merged' | 'approved' | 'needs_approval' | 'dirty' | 'clean';
   isDirectFolder?: boolean;
+  isTaskCompletionMode?: boolean;
   approving?: boolean;
   approveLabel?: string;
   approveTitle?: string;
@@ -74,6 +75,15 @@ export interface AuxiliaryPaneHeaderProps {
   onSelectInspectorTab?: (tabId: string) => void;
   onCloseInspectorTab?: (tabId: string) => void;
   onLaunchBrowserUrl?: (url: string) => void;
+  showFolderExplorerTab?: boolean;
+  folderFilesCount?: number;
+  isFolderExplorerActive?: boolean;
+  onSelectFolderExplorer?: () => void;
+  canCloseFolderExplorerTab?: boolean;
+  onCloseFolderExplorerTab?: () => void;
+  showFolderExplorerInMenu?: boolean;
+  isFolderExplorerOpen?: boolean;
+  onOpenFolderExplorerFromMenu?: () => void;
   autoDetectedUrl?: string | null;
   diffCount?: number;
   artifactsCount?: number;
@@ -153,6 +163,15 @@ export function AuxiliaryPaneHeader({
   onSelectInspectorTab,
   onCloseInspectorTab,
   onLaunchBrowserUrl,
+  showFolderExplorerTab = false,
+  folderFilesCount,
+  isFolderExplorerActive = false,
+  onSelectFolderExplorer,
+  canCloseFolderExplorerTab = false,
+  onCloseFolderExplorerTab,
+  showFolderExplorerInMenu = false,
+  isFolderExplorerOpen = false,
+  onOpenFolderExplorerFromMenu,
   autoDetectedUrl,
   diffCount,
   artifactsCount,
@@ -169,8 +188,37 @@ export function AuxiliaryPaneHeader({
 }: AuxiliaryPaneHeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [launcherInput, setLauncherInput] = useState('');
+  const [gitPillOpen, setGitPillOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const launcherInputRef = useRef<HTMLInputElement>(null);
+  const tabListRef = useRef<HTMLDivElement>(null);
+  const gitPillTimerRef = useRef<number | null>(null);
+
+  const openGitPillPopover = () => {
+    if (gitPillTimerRef.current !== null) {
+      window.clearTimeout(gitPillTimerRef.current);
+      gitPillTimerRef.current = null;
+    }
+    setGitPillOpen(true);
+  };
+
+  const scheduleCloseGitPillPopover = () => {
+    if (gitPillTimerRef.current !== null) {
+      window.clearTimeout(gitPillTimerRef.current);
+    }
+    gitPillTimerRef.current = window.setTimeout(() => {
+      gitPillTimerRef.current = null;
+      setGitPillOpen(false);
+    }, 120);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (gitPillTimerRef.current !== null) {
+        window.clearTimeout(gitPillTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -194,6 +242,56 @@ export function AuxiliaryPaneHeader({
   const visibleTabs = rawVisibleTabs.filter((id) => !hiddenSet.has(id));
   const menuTabs = TABS.filter((tab) => !hiddenSet.has(tab.id));
   const hasMultiBrowserTabs = Boolean(browserTabs && browserTabs.length > 0);
+
+  useEffect(() => {
+    const list = tabListRef.current;
+    if (!list) return;
+    const rafId = window.requestAnimationFrame(() => {
+      const activeEl = list.querySelector<HTMLElement>(
+        '[data-active-tab="true"]'
+      );
+      if (!activeEl) return;
+      const listRect = list.getBoundingClientRect();
+      const elRect = activeEl.getBoundingClientRect();
+      if (listRect.width > 0 && elRect.width > 0) {
+        const pad = 8;
+        if (elRect.left < listRect.left + pad) {
+          const targetLeft = Math.max(
+            0,
+            list.scrollLeft - (listRect.left + pad - elRect.left)
+          );
+          if (typeof list.scrollTo === 'function') {
+            list.scrollTo({ left: targetLeft, behavior: 'smooth' });
+          } else {
+            list.scrollLeft = targetLeft;
+          }
+        } else if (elRect.right > listRect.right - pad) {
+          const targetLeft =
+            list.scrollLeft + (elRect.right - (listRect.right - pad));
+          if (typeof list.scrollTo === 'function') {
+            list.scrollTo({ left: targetLeft, behavior: 'smooth' });
+          } else {
+            list.scrollLeft = targetLeft;
+          }
+        }
+      } else if (typeof activeEl.scrollIntoView === 'function') {
+        activeEl.scrollIntoView({
+          behavior: 'smooth',
+          block: 'nearest',
+          inline: 'nearest',
+        });
+      }
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [
+    activeMode,
+    activeInspectorTabId,
+    activeBrowserTabId,
+    isFolderExplorerActive,
+    inspectorTabs?.length,
+    browserTabs?.length,
+    visibleTabs.length,
+  ]);
 
   const handleLauncherSubmit = () => {
     const trimmed = launcherInput.trim();
@@ -237,10 +335,98 @@ export function AuxiliaryPaneHeader({
           </>
         )}
         <div
+          ref={tabListRef}
           role="tablist"
           aria-label="Workspace auxiliary tabs"
+          onWheel={(e) => {
+            const list = tabListRef.current;
+            if (!list || list.scrollWidth <= list.clientWidth) return;
+            if (e.deltaY !== 0 && e.deltaX === 0) {
+              list.scrollLeft += e.deltaY;
+            }
+          }}
           className="flex flex-nowrap items-center gap-1 min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
+          {showFolderExplorerTab &&
+            onSelectFolderExplorer &&
+            (canCloseFolderExplorerTab && onCloseFolderExplorerTab ? (
+              <div
+                data-active-tab={isFolderExplorerActive ? 'true' : undefined}
+                className={cn(
+                  'group flex items-center rounded-sm border text-xs font-medium transition-[transform,background-color,color,border-color,box-shadow] duration-150 ease-out active:scale-[0.97] shrink-0 motion-reduce:transition-none',
+                  isFolderExplorerActive
+                    ? 'bg-primary text-high shadow-xs border-border'
+                    : 'text-low hover:text-normal hover:bg-primary/50 border-transparent'
+                )}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={isFolderExplorerActive}
+                  data-testid="aux-tab-folder-explorer"
+                  onClick={onSelectFolderExplorer}
+                  className="flex items-center gap-1.5 pl-2 pr-1 py-1 whitespace-nowrap"
+                  title="Danh sách tệp trong thư mục làm việc"
+                >
+                  <FolderOpenIcon
+                    className={cn(
+                      'size-icon-xs shrink-0',
+                      isFolderExplorerActive ? 'text-sky-400' : 'text-low'
+                    )}
+                    weight={isFolderExplorerActive ? 'fill' : 'regular'}
+                  />
+                  <span>Tệp</span>
+                  {folderFilesCount !== undefined && folderFilesCount > 0 && (
+                    <span className="rounded bg-secondary px-1 py-px text-[10px] font-ibm-plex-mono text-low">
+                      {folderFilesCount}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  data-testid="aux-close-folder-explorer"
+                  aria-label="Đóng tab Tệp"
+                  title="Đóng tab Tệp"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onCloseFolderExplorerTab();
+                  }}
+                  className="mr-1 p-0.5 rounded-sm text-low hover:text-normal hover:bg-secondary transition-colors"
+                >
+                  <XIcon className="size-3" />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={isFolderExplorerActive}
+                data-active-tab={isFolderExplorerActive ? 'true' : undefined}
+                data-testid="aux-tab-folder-explorer"
+                onClick={onSelectFolderExplorer}
+                className={cn(
+                  'flex items-center gap-1.5 rounded-sm border px-2 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-[transform,background-color,color,border-color,box-shadow] duration-150 ease-out active:scale-[0.97] motion-reduce:transition-none',
+                  isFolderExplorerActive
+                    ? 'bg-primary text-high shadow-xs border-border'
+                    : 'text-low hover:text-normal hover:bg-primary/50 border-transparent'
+                )}
+                title="Danh sách tệp trong thư mục làm việc"
+              >
+                <FolderOpenIcon
+                  className={cn(
+                    'size-icon-xs shrink-0',
+                    isFolderExplorerActive ? 'text-sky-400' : 'text-low'
+                  )}
+                  weight={isFolderExplorerActive ? 'fill' : 'regular'}
+                />
+                <span>Tệp</span>
+                {folderFilesCount !== undefined && folderFilesCount > 0 && (
+                  <span className="rounded bg-secondary px-1 py-px text-[10px] font-ibm-plex-mono text-low">
+                    {folderFilesCount}
+                  </span>
+                )}
+              </button>
+            ))}
           {visibleTabs.map((tabId) => {
             if (tabId === 'preview' && hasMultiBrowserTabs && browserTabs) {
               return browserTabs.map((bTab, idx) => {
@@ -255,6 +441,7 @@ export function AuxiliaryPaneHeader({
                 return (
                   <div
                     key={bTab.id}
+                    data-active-tab={isBrowserActive ? 'true' : undefined}
                     className={cn(
                       'group flex items-center rounded-sm border text-xs font-medium transition-[transform,background-color,color,border-color,box-shadow] duration-150 ease-out active:scale-[0.97] shrink-0 motion-reduce:transition-none',
                       isBrowserActive
@@ -327,9 +514,10 @@ export function AuxiliaryPaneHeader({
               return (inspectorTabs ?? []).map((iTab, idx) => {
                 const isInspectorActive =
                   activeMode === 'inspector' &&
+                  !isFolderExplorerActive &&
                   (activeInspectorTabId
                     ? activeInspectorTabId === iTab.id
-                    : idx === 0);
+                    : activeInspectorTabId !== '' && idx === 0);
                 const InspectorIcon =
                   iTab.iconKind === 'image'
                     ? ImageIcon
@@ -339,6 +527,7 @@ export function AuxiliaryPaneHeader({
                 return (
                   <div
                     key={iTab.id}
+                    data-active-tab={isInspectorActive ? 'true' : undefined}
                     className={cn(
                       'group flex items-center rounded-sm border text-xs font-medium transition-[transform,background-color,color,border-color,box-shadow] duration-150 ease-out active:scale-[0.97] shrink-0 motion-reduce:transition-none',
                       isInspectorActive
@@ -416,6 +605,7 @@ export function AuxiliaryPaneHeader({
             return (
               <div
                 key={tab.id}
+                data-active-tab={isActive ? 'true' : undefined}
                 className={cn(
                   'group flex items-center rounded-sm border text-xs font-medium transition-[transform,background-color,color,border-color,box-shadow] duration-150 ease-out active:scale-[0.97] shrink-0 motion-reduce:transition-none',
                   isActive
@@ -537,6 +727,35 @@ export function AuxiliaryPaneHeader({
                   </button>
                 )}
 
+                {showFolderExplorerInMenu && onOpenFolderExplorerFromMenu && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="aux-spawn-folder-explorer"
+                    onClick={() => {
+                      onOpenFolderExplorerFromMenu();
+                      setMenuOpen(false);
+                    }}
+                    className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-sm text-xs text-normal hover:bg-secondary/70 transition-colors"
+                  >
+                    <span className="flex items-center gap-1.5 truncate">
+                      <FolderOpenIcon
+                        className="size-icon-xs text-sky-400 shrink-0"
+                        weight="bold"
+                      />
+                      <span className="truncate">
+                        Tệp trong thư mục (Explorer)
+                      </span>
+                    </span>
+                    {isFolderExplorerOpen && (
+                      <CheckIcon
+                        className="size-3 text-brand shrink-0"
+                        weight="bold"
+                      />
+                    )}
+                  </button>
+                )}
+
                 {menuTabs.map((tab) => {
                   const Icon = tab.icon;
                   const isOpen = openTabs.includes(tab.id);
@@ -584,73 +803,193 @@ export function AuxiliaryPaneHeader({
       {/* Right side: Quick Git Pill + Maximize + Close */}
       <div data-no-drag className="flex items-center gap-1 shrink-0 ml-auto">
         {gitPill && (
-          <div className="flex items-center gap-1 rounded-sm border border-border bg-primary/70 px-1.5 py-0.5 text-[11px] max-w-[230px]">
+          <div
+            data-testid="aux-git-pill-container"
+            className="relative shrink-0"
+            onMouseEnter={openGitPillPopover}
+            onMouseLeave={scheduleCloseGitPillPopover}
+          >
             <button
               type="button"
-              onClick={gitPill.onOpenGitTab}
-              disabled={!gitPill.onOpenGitTab}
-              title={
+              data-testid="aux-git-pill"
+              aria-expanded={gitPillOpen}
+              aria-label={
                 gitPill.isDirectFolder
                   ? `Chế độ Folder trực tiếp: ${gitPill.branchName}`
                   : `Branch: ${gitPill.branchName}${gitPill.shortSha ? ` (${gitPill.shortSha})` : ''}`
               }
+              onClick={() => {
+                if (gitPill.onOpenGitTab) {
+                  gitPill.onOpenGitTab();
+                  setGitPillOpen(false);
+                } else {
+                  setGitPillOpen((v) => !v);
+                }
+              }}
+              onFocus={openGitPillPopover}
               className={cn(
-                'flex items-center gap-1 text-normal transition-colors min-w-0',
-                gitPill.onOpenGitTab ? 'hover:text-high' : 'cursor-default'
+                'inline-flex h-6 items-center gap-1 rounded-sm border px-1.5 text-[11px] transition-colors',
+                gitPill.status === 'needs_approval'
+                  ? gitPill.isTaskCompletionMode
+                    ? 'border-emerald-500/45 bg-emerald-500/12 hover:bg-emerald-500/20'
+                    : 'border-amber-500/45 bg-amber-500/12 hover:bg-amber-500/20'
+                  : 'border-border bg-primary/70 hover:bg-primary hover:border-border'
               )}
             >
               {gitPill.isDirectFolder ? (
                 <FolderOpenIcon
-                  className="size-3 shrink-0 text-sky-400"
+                  className="size-3.5 shrink-0 text-sky-400"
                   weight="bold"
                 />
               ) : (
-                <GitBranchIcon className="size-3 shrink-0 text-low" />
+                <GitBranchIcon className="size-3.5 shrink-0 text-low" />
               )}
-              <span
-                className={cn(
-                  'truncate font-ibm-plex-mono max-w-[96px]',
-                  gitPill.isDirectFolder && 'text-sky-300'
-                )}
-              >
-                {gitPill.branchName}
-              </span>
-              {!gitPill.isDirectFolder &&
+
+              {(gitPill.status === 'merged' ||
+                gitPill.status === 'approved') && (
+                <CheckIcon
+                  className="size-3 shrink-0 text-emerald-400"
+                  weight="bold"
+                />
+              )}
+
+              {gitPill.status === 'needs_approval' &&
+                (gitPill.approving ? (
+                  <SpinnerIcon className="size-3 shrink-0 animate-spin text-emerald-300" />
+                ) : gitPill.isTaskCompletionMode ? (
+                  <>
+                    <span className="size-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                    <CheckIcon
+                      className="size-3 shrink-0 text-emerald-300"
+                      weight="bold"
+                    />
+                  </>
+                ) : (
+                  <WarningCircleIcon
+                    className="size-3 shrink-0 text-amber-300"
+                    weight="bold"
+                  />
+                ))}
+
+              {gitPill.status === 'dirty' &&
+                !gitPill.isDirectFolder &&
                 gitPill.uncommittedCount !== undefined &&
                 gitPill.uncommittedCount > 0 && (
-                  <span className="text-warning font-ibm-plex-mono shrink-0">
+                  <span className="font-ibm-plex-mono text-[10px] font-medium text-warning">
                     +{gitPill.uncommittedCount}
                   </span>
                 )}
+
+              {gitPill.status === 'clean' && (
+                <span className="size-1.5 rounded-full bg-emerald-400/70" />
+              )}
             </button>
 
-            {gitPill.status === 'merged' && (
-              <span className="inline-flex items-center gap-0.5 rounded px-1 py-px bg-emerald-500/15 text-emerald-400 font-medium shrink-0">
-                <CheckIcon className="size-2.5" weight="bold" />
-                Merged
-              </span>
-            )}
-            {gitPill.status === 'approved' && (
-              <span className="inline-flex items-center gap-0.5 rounded px-1 py-px bg-emerald-500/15 text-emerald-400 font-medium shrink-0">
-                <CheckIcon className="size-2.5" weight="bold" />
-                {gitPill.approvedLabel ?? 'Approved'}
-              </span>
-            )}
-            {gitPill.status === 'needs_approval' && gitPill.onApprove && (
-              <button
-                type="button"
-                disabled={gitPill.approving}
-                onClick={gitPill.onApprove}
-                className="inline-flex items-center gap-1 rounded px-1.5 py-px bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 font-medium transition-[transform,background-color] duration-150 ease-out active:scale-95 shrink-0 disabled:opacity-60 motion-reduce:transition-none whitespace-nowrap"
-                title={gitPill.approveTitle ?? 'Approve current HEAD revision'}
-              >
-                {gitPill.approving ? (
-                  <SpinnerIcon className="size-2.5 animate-spin" />
-                ) : (
-                  <WarningCircleIcon className="size-2.5" weight="bold" />
-                )}
-                {gitPill.approveLabel ?? 'Approve'}
-              </button>
+            {gitPillOpen && (
+              <div className="absolute right-0 top-full z-50 pt-1.5">
+                <div className="w-max min-w-[220px] max-w-[320px] rounded-md border border-border bg-primary p-2.5 shadow-xl space-y-2 origin-top-right animate-in fade-in-0 zoom-in-95 slide-in-from-top-1 duration-150 ease-out motion-reduce:animate-none">
+                  <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      {gitPill.isDirectFolder ? (
+                        <FolderOpenIcon
+                          className="size-3.5 shrink-0 text-sky-400"
+                          weight="bold"
+                        />
+                      ) : (
+                        <GitBranchIcon className="size-3.5 shrink-0 text-low" />
+                      )}
+                      <span className="font-medium text-low truncate">
+                        {gitPill.isDirectFolder
+                          ? 'Folder trực tiếp'
+                          : 'Nhánh Git'}
+                      </span>
+                      {!gitPill.isDirectFolder && gitPill.shortSha && (
+                        <span className="font-ibm-plex-mono text-[10px] text-low bg-secondary px-1 py-px rounded shrink-0">
+                          {gitPill.shortSha}
+                        </span>
+                      )}
+                    </div>
+
+                    {gitPill.status === 'merged' && (
+                      <span className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 bg-emerald-500/15 text-emerald-400 font-medium shrink-0">
+                        <CheckIcon className="size-2.5" weight="bold" />
+                        Merged
+                      </span>
+                    )}
+                    {gitPill.status === 'approved' && (
+                      <span className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 bg-emerald-500/15 text-emerald-400 font-medium shrink-0">
+                        <CheckIcon className="size-2.5" weight="bold" />
+                        {gitPill.approvedLabel ?? 'Approved'}
+                      </span>
+                    )}
+                    {gitPill.status === 'dirty' &&
+                      !gitPill.isDirectFolder &&
+                      gitPill.uncommittedCount !== undefined &&
+                      gitPill.uncommittedCount > 0 && (
+                        <span className="inline-flex items-center rounded px-1.5 py-0.5 bg-amber-500/15 text-amber-300 font-medium shrink-0">
+                          +{gitPill.uncommittedCount} thay đổi
+                        </span>
+                      )}
+                  </div>
+
+                  <div
+                    className={cn(
+                      'break-words font-ibm-plex-mono text-xs font-medium leading-snug',
+                      gitPill.isDirectFolder ? 'text-sky-300' : 'text-high'
+                    )}
+                  >
+                    {gitPill.branchName}
+                  </div>
+
+                  {((gitPill.status === 'needs_approval' && gitPill.onApprove) ||
+                    gitPill.onOpenGitTab) && (
+                    <div className="flex items-center gap-1.5 pt-1 border-t border-border/60">
+                      {gitPill.status === 'needs_approval' &&
+                        gitPill.onApprove && (
+                          <button
+                            type="button"
+                            disabled={gitPill.approving}
+                            onClick={gitPill.onApprove}
+                            className={cn(
+                              'inline-flex flex-1 items-center justify-center gap-1 rounded px-2 py-1 text-xs font-medium transition-[transform,background-color] duration-150 ease-out active:scale-95 disabled:opacity-60 motion-reduce:transition-none whitespace-nowrap',
+                              gitPill.isTaskCompletionMode
+                                ? 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300'
+                                : 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-300'
+                            )}
+                            title={
+                              gitPill.approveTitle ??
+                              'Approve current HEAD revision'
+                            }
+                          >
+                            {gitPill.approving ? (
+                              <SpinnerIcon className="size-3 animate-spin" />
+                            ) : gitPill.isTaskCompletionMode ? (
+                              <CheckIcon className="size-3" weight="bold" />
+                            ) : (
+                              <WarningCircleIcon
+                                className="size-3"
+                                weight="bold"
+                              />
+                            )}
+                            {gitPill.approveLabel ?? 'Approve'}
+                          </button>
+                        )}
+                      {gitPill.onOpenGitTab && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            gitPill.onOpenGitTab?.();
+                            setGitPillOpen(false);
+                          }}
+                          className="inline-flex items-center justify-center gap-1 rounded border border-border bg-secondary/70 hover:bg-secondary px-2 py-1 text-xs font-medium text-normal hover:text-high transition-colors whitespace-nowrap"
+                        >
+                          Mở tab Git
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
             )}
           </div>
         )}

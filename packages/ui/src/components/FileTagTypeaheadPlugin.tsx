@@ -1,4 +1,11 @@
-import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
+import {
+  useState,
+  useCallback,
+  useMemo,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
 import {
@@ -7,26 +14,33 @@ import {
 } from '@lexical/react/LexicalTypeaheadMenuPlugin';
 import {
   $createTextNode,
-  $getRoot,
-  $createParagraphNode,
-  $isParagraphNode,
-  KEY_ESCAPE_COMMAND,
+  $getSelection,
+  $isRangeSelection,
+  $isTextNode,
+  COMMAND_PRIORITY_CRITICAL,
   COMMAND_PRIORITY_NORMAL,
+  KEY_ENTER_COMMAND,
+  KEY_ESCAPE_COMMAND,
+  KEY_TAB_COMMAND,
+  type LexicalNode,
 } from 'lexical';
 import {
-  TagIcon,
+  CheckIcon,
   FileTextIcon,
   GearIcon,
   PlusIcon,
   PuzzlePieceIcon,
   SparkleIcon,
+  TagIcon,
+  XIcon,
 } from '@phosphor-icons/react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../lib/cn';
 import { useTypeaheadOpen } from './TypeaheadOpenContext';
 import { TypeaheadMenu } from './TypeaheadMenu';
+import { $createMentionPillNode } from './mention-pill-node';
 
-const MAX_FILE_RESULTS = 10;
+const MAX_FILE_RESULTS = 15;
 
 type DiffFileResult = {
   path: string;
@@ -34,6 +48,7 @@ type DiffFileResult = {
   is_file: boolean;
   match_type: 'FileName' | 'DirectoryName' | 'FullPath';
   score: bigint;
+  isDiff?: boolean;
 };
 
 export type FileTagLike = {
@@ -48,6 +63,7 @@ export type FileResultLike = {
   is_file: boolean;
   match_type: 'FileName' | 'DirectoryName' | 'FullPath';
   score: bigint | number;
+  isDiff?: boolean;
 };
 
 export type PluginMentionLike = {
@@ -57,6 +73,10 @@ export type PluginMentionLike = {
   skills_count: number;
   mcp_count: number;
   roles: string[];
+  forCrewOnly?: boolean;
+  isOnDemand?: boolean;
+  mcp_names?: string[];
+  skill_names?: string[];
 };
 
 export type SkillMentionLike = {
@@ -64,6 +84,8 @@ export type SkillMentionLike = {
   name: string;
   plugin_name: string;
   description?: string | null;
+  forCrewOnly?: boolean;
+  isOnDemand?: boolean;
 };
 
 export type SearchResultItemLike =
@@ -82,6 +104,9 @@ export type SearchResultItemLike =
   | {
       type: 'file';
       file: FileResultLike;
+    }
+  | {
+      type: 'create_tag';
     };
 
 export type RepoLike = {
@@ -98,10 +123,302 @@ type SearchArgs = {
   repoIds?: string[];
 };
 
-type MentionTab = 'all' | 'plugins' | 'skills' | 'tags' | 'files';
+type MentionTab = 'all' | 'files' | 'plugins' | 'skills' | 'tags';
+
+type PinnableSearchItem = Exclude<SearchResultItemLike, { type: 'create_tag' }>;
+
+interface PinnedMentionEntry {
+  key: string;
+  label: string;
+  item: PinnableSearchItem;
+}
+
+function getSearchItemKey(item: PinnableSearchItem): string {
+  switch (item.type) {
+    case 'plugin':
+      return `plugin:${item.plugin.name}`;
+    case 'skill':
+      return `skill:${item.skill.id}`;
+    case 'tag':
+      return `tag:${item.tag.id}`;
+    case 'file':
+      return `file:${item.file.path}`;
+  }
+}
+
+function getSearchItemShortLabel(item: PinnableSearchItem): string {
+  switch (item.type) {
+    case 'plugin':
+      return `@${item.plugin.name}`;
+    case 'skill':
+      return item.skill.name;
+    case 'tag':
+      return `@${item.tag.tag_name}`;
+    case 'file':
+      return item.file.name || item.file.path.split('/').pop() || item.file.path;
+  }
+}
+
+function parseMentionQuery(rawQuery: string): {
+  prefixTab: MentionTab | null;
+  cleanQuery: string;
+  rawPrefix: string;
+} {
+  if (rawQuery.startsWith('/')) {
+    return {
+      prefixTab: 'files',
+      cleanQuery: rawQuery.slice(1),
+      rawPrefix: '/',
+    };
+  }
+  if (rawQuery.startsWith('f:')) {
+    return {
+      prefixTab: 'files',
+      cleanQuery: rawQuery.slice(2),
+      rawPrefix: 'f:',
+    };
+  }
+  if (rawQuery.startsWith('p:')) {
+    return {
+      prefixTab: 'plugins',
+      cleanQuery: rawQuery.slice(2),
+      rawPrefix: 'p:',
+    };
+  }
+  if (rawQuery.startsWith('s:')) {
+    return {
+      prefixTab: 'skills',
+      cleanQuery: rawQuery.slice(2),
+      rawPrefix: 's:',
+    };
+  }
+  if (rawQuery.startsWith('t:')) {
+    return {
+      prefixTab: 'tags',
+      cleanQuery: rawQuery.slice(2),
+      rawPrefix: 't:',
+    };
+  }
+  return { prefixTab: null, cleanQuery: rawQuery, rawPrefix: '' };
+}
+
+function buildNodesForItem(item: PinnableSearchItem): LexicalNode[] {
+  if (item.type === 'plugin') {
+    return [
+      $createMentionPillNode({
+        kind: 'plugin',
+        value: item.plugin.name,
+      }),
+      $createTextNode(' '),
+    ];
+  }
+  if (item.type === 'skill') {
+    return [
+      $createMentionPillNode({
+        kind: 'skill',
+        value: item.skill.name,
+      }),
+      $createTextNode(' '),
+    ];
+  }
+  if (item.type === 'tag') {
+    return [
+      $createMentionPillNode({
+        kind: 'tag',
+        value: item.tag.tag_name,
+      }),
+      $createTextNode(' '),
+    ];
+  }
+  const fullPath = (item.file.path ?? item.file.name ?? '')
+    .trim()
+    .replace(/^@+/, '');
+  if (!fullPath) return [];
+  return [
+    $createMentionPillNode({
+      kind: 'file',
+      value: fullPath,
+    }),
+    $createTextNode(' '),
+  ];
+}
+
+class FileTagOption extends MenuOption {
+  item: SearchResultItemLike;
+
+  constructor(item: SearchResultItemLike) {
+    const key =
+      item.type === 'create_tag'
+        ? 'action-create-tag'
+        : item.type === 'plugin'
+          ? `plugin-${item.plugin.name}`
+          : item.type === 'skill'
+            ? `skill-${item.skill.id}`
+            : item.type === 'tag'
+              ? `tag-${item.tag.id}`
+              : `file-${item.file.path}`;
+    super(key);
+    this.item = item;
+  }
+}
+
+const PRIORITY_ROOT_FILES = new Set([
+  'package.json',
+  'cargo.toml',
+  'pubspec.yaml',
+  'pyproject.toml',
+]);
+
+function isKeyProjectFile(path: string): boolean {
+  const lower = path.toLowerCase();
+  const base = lower.split('/').pop() || lower;
+  return base.startsWith('readme') || PRIORITY_ROOT_FILES.has(base);
+}
+
+function getMatchingDiffFiles(
+  query: string,
+  diffPaths: Set<string>
+): DiffFileResult[] {
+  const lowerQuery = query.trim().toLowerCase();
+  return Array.from(diffPaths)
+    .filter((path) => {
+      if (!lowerQuery) return true;
+      const name = path.split('/').pop() || path;
+      return (
+        name.toLowerCase().includes(lowerQuery) ||
+        path.toLowerCase().includes(lowerQuery)
+      );
+    })
+    .map((path) => {
+      const name = path.split('/').pop() || path;
+      const nameMatches =
+        !lowerQuery || name.toLowerCase().includes(lowerQuery);
+      return {
+        path,
+        name,
+        is_file: true,
+        match_type: nameMatches ? ('FileName' as const) : ('FullPath' as const),
+        score: BigInt(Number.MAX_SAFE_INTEGER),
+        isDiff: true,
+      };
+    });
+}
+
+function searchWorkspaceFiles(
+  query: string,
+  workspaceFiles: string[],
+  diffPaths: Set<string>,
+  limit: number
+): DiffFileResult[] {
+  const seen = new Set<string>();
+  const combined: string[] = [];
+  for (const p of diffPaths) {
+    if (p && !seen.has(p)) {
+      seen.add(p);
+      combined.push(p);
+    }
+  }
+  for (const p of workspaceFiles) {
+    if (p && !seen.has(p)) {
+      seen.add(p);
+      combined.push(p);
+    }
+  }
+
+  const q = query.trim().toLowerCase();
+  if (!q) {
+    return combined
+      .sort((a, b) => {
+        const diffDiff = (diffPaths.has(a) ? 0 : 1) - (diffPaths.has(b) ? 0 : 1);
+        if (diffDiff !== 0) return diffDiff;
+        const keyDiff =
+          (isKeyProjectFile(a) ? 0 : 1) - (isKeyProjectFile(b) ? 0 : 1);
+        if (keyDiff !== 0) return keyDiff;
+        const depthDiff = a.split('/').length - b.split('/').length;
+        if (depthDiff !== 0) return depthDiff;
+        return a.localeCompare(b);
+      })
+      .slice(0, limit)
+      .map((path) => ({
+        path,
+        name: path.split('/').pop() || path,
+        is_file: true,
+        match_type: 'FileName' as const,
+        score: BigInt(diffPaths.has(path) ? Number.MAX_SAFE_INTEGER : 100),
+        isDiff: diffPaths.has(path),
+      }));
+  }
+
+  const scored: Array<{
+    path: string;
+    tier: number;
+    matchType: 'FileName' | 'FullPath';
+  }> = [];
+  for (const path of combined) {
+    const name = path.split('/').pop() || path;
+    const nameLower = name.toLowerCase();
+    const pathLower = path.toLowerCase();
+    const isDiff = diffPaths.has(path);
+
+    let tier = -1;
+    let matchType: 'FileName' | 'FullPath' = 'FullPath';
+    if (nameLower === q) {
+      tier = isDiff ? 0 : 1;
+      matchType = 'FileName';
+    } else if (nameLower.startsWith(q)) {
+      tier = isDiff ? 0 : 2;
+      matchType = 'FileName';
+    } else if (nameLower.includes(q)) {
+      tier = isDiff ? 0 : 3;
+      matchType = 'FileName';
+    } else if (pathLower.includes(q)) {
+      tier = isDiff ? 0 : 4;
+      matchType = 'FullPath';
+    }
+
+    if (tier >= 0) {
+      scored.push({ path, tier, matchType });
+    }
+  }
+
+  scored.sort((a, b) => {
+    if (a.tier !== b.tier) return a.tier - b.tier;
+    if (a.path.length !== b.path.length) return a.path.length - b.path.length;
+    return a.path.localeCompare(b.path);
+  });
+
+  return scored.slice(0, limit).map(({ path, tier, matchType }) => ({
+    path,
+    name: path.split('/').pop() || path,
+    is_file: true,
+    match_type: matchType,
+    score: BigInt(1000 - tier * 100),
+    isDiff: diffPaths.has(path),
+  }));
+}
+
+function getRepoDisplayName(repo: RepoLike): string {
+  return repo.display_name || repo.name;
+}
+
+function MenuOpenLifecycleSync({
+  onActiveChange,
+}: {
+  onActiveChange: (open: boolean) => void;
+}) {
+  useLayoutEffect(() => {
+    onActiveChange(true);
+    return () => {
+      onActiveChange(false);
+    };
+  }, [onActiveChange]);
+
+  return null;
+}
 
 type FileTagTypeaheadPluginProps = {
   repoIds?: string[];
+  workspaceFiles?: string[];
   diffPaths?: Set<string>;
   preferredRepoId?: string | null;
   setPreferredRepoId?: (repoId: string | null) => void;
@@ -117,57 +434,9 @@ type FileTagTypeaheadPluginProps = {
   skills?: SkillMentionLike[];
 };
 
-class FileTagOption extends MenuOption {
-  item: SearchResultItemLike;
-
-  constructor(item: SearchResultItemLike) {
-    const key =
-      item.type === 'plugin'
-        ? `plugin-${item.plugin.name}`
-        : item.type === 'skill'
-          ? `skill-${item.skill.id}`
-          : item.type === 'tag'
-            ? `tag-${item.tag.id}`
-            : `file-${item.file.path}`;
-    super(key);
-    this.item = item;
-  }
-}
-
-function getMatchingDiffFiles(
-  query: string,
-  diffPaths: Set<string>
-): DiffFileResult[] {
-  if (!query) return [];
-  const lowerQuery = query.toLowerCase();
-  return Array.from(diffPaths)
-    .filter((path) => {
-      const name = path.split('/').pop() || path;
-      return (
-        name.toLowerCase().includes(lowerQuery) ||
-        path.toLowerCase().includes(lowerQuery)
-      );
-    })
-    .map((path) => {
-      const name = path.split('/').pop() || path;
-      const nameMatches = name.toLowerCase().includes(lowerQuery);
-      return {
-        path,
-        name,
-        is_file: true,
-        match_type: nameMatches ? ('FileName' as const) : ('FullPath' as const),
-        // High score to rank diff files above server results.
-        score: BigInt(Number.MAX_SAFE_INTEGER),
-      };
-    });
-}
-
-function getRepoDisplayName(repo: RepoLike): string {
-  return repo.display_name || repo.name;
-}
-
 export function FileTagTypeaheadPlugin({
   repoIds,
+  workspaceFiles,
   diffPaths,
   preferredRepoId,
   setPreferredRepoId,
@@ -182,6 +451,7 @@ export function FileTagTypeaheadPlugin({
   const [editor] = useLexicalComposerContext();
   const [options, setOptions] = useState<FileTagOption[]>([]);
   const [activeTab, setActiveTab] = useState<MentionTab>('all');
+  const [pinnedItems, setPinnedItems] = useState<PinnedMentionEntry[]>([]);
   const [recentRepoCatalog, setRecentRepoCatalog] = useState<RepoLike[] | null>(
     null
   );
@@ -191,9 +461,37 @@ export function FileTagTypeaheadPlugin({
   const [showMissingRepoState, setShowMissingRepoState] = useState(false);
   const [isChoosingRepo, setIsChoosingRepo] = useState(false);
   const { t } = useTranslation('common');
-  const { setIsOpen } = useTypeaheadOpen();
+  const { isOpen: isTypeaheadOpen, setIsOpen } = useTypeaheadOpen();
   const searchRequestRef = useRef(0);
-  const lastQueryRef = useRef<string | null>(null);
+  const lastRawQueryRef = useRef<string | null>(null);
+  const lastPrefixTabRef = useRef<MentionTab | null>(null);
+
+  // Refs for synchronous keyboard command handlers
+  const isMenuOpenRef = useRef(false);
+  const pinnedItemsRef = useRef<PinnedMentionEntry[]>([]);
+  const filteredOptionsRef = useRef<FileTagOption[]>([]);
+  const selectedIndexRef = useRef<number | null>(null);
+  const activeTabRef = useRef<MentionTab>('all');
+  const visibleTabsRef = useRef<MentionTab[]>(['all']);
+  const setHighlightedIndexRef = useRef<((index: number) => void) | null>(null);
+  const selectOptionAndCleanUpRef = useRef<
+    ((option: FileTagOption) => void) | null
+  >(null);
+
+  const handleMenuLifecycleChange = useCallback(
+    (open: boolean) => {
+      isMenuOpenRef.current = open;
+      setIsOpen(open);
+      if (!open) {
+        setPinnedItems([]);
+      }
+    },
+    [setIsOpen]
+  );
+
+  pinnedItemsRef.current = pinnedItems;
+  activeTabRef.current = activeTab;
+  isMenuOpenRef.current = isTypeaheadOpen;
 
   const effectiveDiffPaths = useMemo(
     () => diffPaths ?? new Set<string>(),
@@ -213,7 +511,10 @@ export function FileTagTypeaheadPlugin({
     return preferredRepoId ? [preferredRepoId] : undefined;
   }, [preferredRepoId, repoIds, usePreferenceRepoSelection]);
 
-  const canSearchFiles = Boolean(effectiveRepoIds && effectiveRepoIds.length);
+  const hasWorkspaceFiles = Boolean(workspaceFiles && workspaceFiles.length > 0);
+  const canSearchFiles = Boolean(
+    hasWorkspaceFiles || (effectiveRepoIds && effectiveRepoIds.length)
+  );
 
   const loadRecentRepos = useCallback(
     async (force = false): Promise<RepoLike[]> => {
@@ -232,38 +533,54 @@ export function FileTagTypeaheadPlugin({
   );
 
   const runSearch = useCallback(
-    async (query: string, overrideRepoIds?: string[]) => {
+    async (rawQuery: string, overrideRepoIds?: string[]) => {
       const requestId = ++searchRequestRef.current;
+      const { cleanQuery } = parseMentionQuery(rawQuery);
       const scopedRepoIds = overrideRepoIds ?? effectiveRepoIds;
+      const useLocalWorkspaceIndex =
+        overrideRepoIds === undefined &&
+        Boolean(workspaceFiles && workspaceFiles.length > 0);
       const fileSearchEnabled = Boolean(
-        scopedRepoIds && scopedRepoIds.length > 0
+        useLocalWorkspaceIndex || (scopedRepoIds && scopedRepoIds.length > 0)
       );
 
-      const localFiles = fileSearchEnabled
-        ? getMatchingDiffFiles(query, effectiveDiffPaths)
-        : [];
+      const localFiles = useLocalWorkspaceIndex
+        ? searchWorkspaceFiles(
+            cleanQuery,
+            workspaceFiles!,
+            effectiveDiffPaths,
+            MAX_FILE_RESULTS
+          )
+        : fileSearchEnabled
+          ? getMatchingDiffFiles(cleanQuery, effectiveDiffPaths)
+          : [];
       const localFilePaths = new Set(localFiles.map((f) => f.path));
 
       try {
         const serverResults = searchTagsAndFiles
-          ? await searchTagsAndFiles(query, { repoIds: scopedRepoIds })
+          ? await searchTagsAndFiles(cleanQuery, {
+              repoIds: useLocalWorkspaceIndex ? undefined : scopedRepoIds,
+            })
           : [];
 
         if (requestId !== searchRequestRef.current) {
           return;
         }
 
-        const normalizedQuery = query.trim().toLowerCase();
+        const normalizedQuery = cleanQuery.trim().toLowerCase();
         const pluginResults: SearchResultItemLike[] = (plugins ?? [])
           .filter((p) => {
             if (!normalizedQuery) return true;
             return (
               p.name.toLowerCase().includes(normalizedQuery) ||
               (p.display_name ?? '').toLowerCase().includes(normalizedQuery) ||
-              (p.description ?? '').toLowerCase().includes(normalizedQuery)
+              (p.description ?? '').toLowerCase().includes(normalizedQuery) ||
+              (p.mcp_names ?? []).some((m) =>
+                m.toLowerCase().includes(normalizedQuery)
+              )
             );
           })
-          .slice(0, 8)
+          .slice(0, 20)
           .map((plugin) => ({ type: 'plugin' as const, plugin }));
 
         const skillResults: SearchResultItemLike[] = (skills ?? [])
@@ -275,27 +592,46 @@ export function FileTagTypeaheadPlugin({
               (s.description ?? '').toLowerCase().includes(normalizedQuery)
             );
           })
-          .slice(0, 10)
+          .slice(0, 25)
           .map((skill) => ({ type: 'skill' as const, skill }));
 
         const tagResults = serverResults.filter((r) => r.type === 'tag');
-        const serverFileResults = serverResults
-          .filter((r) => r.type === 'file')
-          .filter((r) => !localFilePaths.has(r.file.path));
+        const serverFileResults = useLocalWorkspaceIndex
+          ? []
+          : serverResults
+              .filter(
+                (r): r is Extract<SearchResultItemLike, { type: 'file' }> =>
+                  r.type === 'file'
+              )
+              .filter((r) => !localFilePaths.has(r.file.path))
+              .map((r) => ({
+                type: 'file' as const,
+                file: {
+                  ...r.file,
+                  isDiff: effectiveDiffPaths.has(r.file.path),
+                },
+              }));
 
         const limitedLocalFiles = localFiles.slice(0, MAX_FILE_RESULTS);
         const remainingSlots = MAX_FILE_RESULTS - limitedLocalFiles.length;
         const limitedServerFiles = serverFileResults.slice(0, remainingSlots);
 
+        const includeCreateTag = Boolean(onCreateTag) && !normalizedQuery;
+        const createTagEntry: SearchResultItemLike[] = includeCreateTag
+          ? [{ type: 'create_tag' }]
+          : [];
+
+        // Prioritize Files first (diff files at top), then Plugins, Skills, Tags
         const mergedResults: SearchResultItemLike[] = [
-          ...pluginResults,
-          ...skillResults,
-          ...tagResults,
           ...limitedLocalFiles.map((file) => ({
             type: 'file' as const,
             file,
           })),
           ...limitedServerFiles,
+          ...pluginResults,
+          ...skillResults,
+          ...tagResults,
+          ...createTagEntry,
         ];
 
         setOptions(mergedResults.map((result) => new FileTagOption(result)));
@@ -305,13 +641,27 @@ export function FileTagTypeaheadPlugin({
         }
         console.error('Failed to search tags/files', {
           requestId,
-          query,
+          rawQuery,
           err,
         });
       }
     },
-    [effectiveDiffPaths, effectiveRepoIds, plugins, searchTagsAndFiles, skills]
+    [
+      effectiveDiffPaths,
+      effectiveRepoIds,
+      onCreateTag,
+      plugins,
+      searchTagsAndFiles,
+      skills,
+      workspaceFiles,
+    ]
   );
+
+  useEffect(() => {
+    if (lastRawQueryRef.current !== null) {
+      void runSearch(lastRawQueryRef.current);
+    }
+  }, [runSearch]);
 
   useEffect(() => {
     if (!usePreferenceRepoSelection || !preferredRepoId || !listRecentRepos) {
@@ -350,7 +700,7 @@ export function FileTagTypeaheadPlugin({
         setShowMissingRepoState(true);
         setPreferredRepoId?.(null);
 
-        const queryToRefresh = lastQueryRef.current;
+        const queryToRefresh = lastRawQueryRef.current;
         if (queryToRefresh !== null) {
           void runSearch(queryToRefresh, []);
         }
@@ -395,7 +745,7 @@ export function FileTagTypeaheadPlugin({
       setPreferredRepoName(getRepoDisplayName(selectedRepo));
       setShowMissingRepoState(false);
 
-      const queryToRefresh = lastQueryRef.current;
+      const queryToRefresh = lastRawQueryRef.current;
       if (queryToRefresh !== null) {
         void runSearch(queryToRefresh, [selectedRepo.id]);
       }
@@ -419,7 +769,7 @@ export function FileTagTypeaheadPlugin({
     try {
       const saved = await onCreateTag();
       if (saved) {
-        const queryToRefresh = lastQueryRef.current;
+        const queryToRefresh = lastRawQueryRef.current;
         if (queryToRefresh !== null) {
           void runSearch(queryToRefresh);
         }
@@ -429,28 +779,310 @@ export function FileTagTypeaheadPlugin({
     }
   }, [closeTypeahead, onCreateTag, runSearch]);
 
+  const replaceActiveMentionWithText = useCallback(
+    (replacementText: string) => {
+      editor.update(() => {
+        const selection = $getSelection();
+        if (!$isRangeSelection(selection) || !selection.isCollapsed()) return;
+        const anchorNode = selection.anchor.getNode();
+        if (!$isTextNode(anchorNode)) return;
+        const offset = selection.anchor.offset;
+        const textBeforeCursor = anchorNode.getTextContent().slice(0, offset);
+        const match = /(?:^|\s)(@[^\s@]*)$/.exec(textBeforeCursor);
+        if (!match) return;
+        const tokenStart = offset - match[1].length;
+        selection.anchor.set(anchorNode.getKey(), tokenStart, 'text');
+        selection.focus.set(anchorNode.getKey(), offset, 'text');
+        selection.removeText();
+        const node = $createTextNode(replacementText);
+        node.setFormat(0);
+        selection.insertNodes([node]);
+        node.select(replacementText.length, replacementText.length);
+      });
+    },
+    [editor]
+  );
+
+  const insertItemsIntoEditor = useCallback(
+    (items: PinnableSearchItem[], explicitNodeToReplace?: { replace: (n: LexicalNode) => void } | null) => {
+      if (items.length === 0) return;
+
+      editor.update(() => {
+        const nodesToInsert: LexicalNode[] = [];
+        for (const item of items) {
+          nodesToInsert.push(...buildNodesForItem(item));
+        }
+        if (nodesToInsert.length === 0) return;
+
+        if (explicitNodeToReplace) {
+          const first = nodesToInsert[0];
+          explicitNodeToReplace.replace(first);
+          let cursorTarget: LexicalNode = first;
+          for (let i = 1; i < nodesToInsert.length; i += 1) {
+            cursorTarget.insertAfter(nodesToInsert[i]);
+            cursorTarget = nodesToInsert[i];
+          }
+          if ($isTextNode(cursorTarget)) {
+            cursorTarget.setFormat(0);
+            cursorTarget.select(
+              cursorTarget.getTextContentSize(),
+              cursorTarget.getTextContentSize()
+            );
+          }
+          return;
+        }
+
+        const selection = $getSelection();
+        if (!$isRangeSelection(selection) || !selection.isCollapsed()) return;
+        const anchorNode = selection.anchor.getNode();
+        if ($isTextNode(anchorNode)) {
+          const offset = selection.anchor.offset;
+          const textBeforeCursor = anchorNode.getTextContent().slice(0, offset);
+          const match = /(?:^|\s)(@[^\s@]*)$/.exec(textBeforeCursor);
+          if (match) {
+            const tokenStart = offset - match[1].length;
+            selection.anchor.set(anchorNode.getKey(), tokenStart, 'text');
+            selection.focus.set(anchorNode.getKey(), offset, 'text');
+            selection.removeText();
+          }
+        }
+        selection.insertNodes(nodesToInsert);
+        const lastNode = nodesToInsert[nodesToInsert.length - 1];
+        if ($isTextNode(lastNode)) {
+          lastNode.setFormat(0);
+          lastNode.select(
+            lastNode.getTextContentSize(),
+            lastNode.getTextContentSize()
+          );
+        }
+      });
+    },
+    [editor]
+  );
+
+  const togglePinItem = useCallback(
+    (item: PinnableSearchItem, resetQueryIfTyping = true) => {
+      const key = getSearchItemKey(item);
+      setPinnedItems((prev) => {
+        const exists = prev.some((entry) => entry.key === key);
+        if (exists) {
+          return prev.filter((entry) => entry.key !== key);
+        }
+        return [
+          ...prev,
+          {
+            key,
+            label: getSearchItemShortLabel(item),
+            item,
+          },
+        ];
+      });
+
+      if (resetQueryIfTyping && lastRawQueryRef.current !== null) {
+        const { cleanQuery, rawPrefix } = parseMentionQuery(
+          lastRawQueryRef.current
+        );
+        if (cleanQuery.length > 0) {
+          replaceActiveMentionWithText(`@${rawPrefix}`);
+          setHighlightedIndexRef.current?.(0);
+        }
+      }
+    },
+    [replaceActiveMentionWithText]
+  );
+
+  const commitPinnedItems = useCallback(() => {
+    const itemsToInsert = pinnedItemsRef.current.map((e) => e.item);
+    if (itemsToInsert.length === 0) return;
+    insertItemsIntoEditor(itemsToInsert);
+    setPinnedItems([]);
+    closeTypeahead();
+  }, [closeTypeahead, insertItemsIntoEditor]);
+
   const onQueryChange = useCallback(
     (query: string | null) => {
       if (query === null) {
+        lastRawQueryRef.current = null;
+        lastPrefixTabRef.current = null;
         setOptions([]);
         return;
       }
 
-      lastQueryRef.current = query;
+      lastRawQueryRef.current = query;
+      const { prefixTab } = parseMentionQuery(query);
+      if (prefixTab !== null) {
+        lastPrefixTabRef.current = prefixTab;
+        setActiveTab(prefixTab);
+      } else if (lastPrefixTabRef.current !== null) {
+        lastPrefixTabRef.current = null;
+        setActiveTab('all');
+      }
+
       void runSearch(query);
     },
     [runSearch]
   );
 
+  const tabCounts = useMemo(() => {
+    const files = options.filter((o) => o.item.type === 'file').length;
+    const plg = options.filter((o) => o.item.type === 'plugin').length;
+    const skl = options.filter((o) => o.item.type === 'skill').length;
+    const tgs = options.filter((o) => o.item.type === 'tag').length;
+    return {
+      all: files + plg + skl + tgs,
+      files,
+      plugins: plg,
+      skills: skl,
+      tags: tgs,
+    };
+  }, [options]);
+
+  const visibleTabs = useMemo<MentionTab[]>(() => {
+    const tabs: MentionTab[] = ['all'];
+    if (tabCounts.files > 0 || canSearchFiles || canManageRepoPreference) {
+      tabs.push('files');
+    }
+    if (tabCounts.plugins > 0) tabs.push('plugins');
+    if (tabCounts.skills > 0) tabs.push('skills');
+    if (tabCounts.tags > 0 || Boolean(onCreateTag)) tabs.push('tags');
+    return tabs;
+  }, [
+    canManageRepoPreference,
+    canSearchFiles,
+    onCreateTag,
+    tabCounts.files,
+    tabCounts.plugins,
+    tabCounts.skills,
+    tabCounts.tags,
+  ]);
+
+  visibleTabsRef.current = visibleTabs;
+
+  // Ensure activeTab stays valid when visible tabs shrink
+  useEffect(() => {
+    if (!visibleTabs.includes(activeTab)) {
+      setActiveTab('all');
+    }
+  }, [activeTab, visibleTabs]);
+
   const filteredOptions = useMemo(() => {
     if (activeTab === 'all') return options;
     return options.filter((opt) => {
+      if (activeTab === 'files') return opt.item.type === 'file';
       if (activeTab === 'plugins') return opt.item.type === 'plugin';
       if (activeTab === 'skills') return opt.item.type === 'skill';
-      if (activeTab === 'tags') return opt.item.type === 'tag';
-      return opt.item.type === 'file';
+      return opt.item.type === 'tag' || opt.item.type === 'create_tag';
     });
   }, [activeTab, options]);
+
+  filteredOptionsRef.current = filteredOptions;
+
+  useEffect(() => {
+    if (isMenuOpenRef.current) {
+      setHighlightedIndexRef.current?.(0);
+    }
+  }, [activeTab]);
+
+  // Critical-priority Lexical command handlers + Ctrl+Space listener when menu is open
+  useEffect(() => {
+    const unregisterTab = editor.registerCommand(
+      KEY_TAB_COMMAND,
+      (event: KeyboardEvent | null) => {
+        if (!isMenuOpenRef.current) return false;
+        if (event?.isComposing || editor.isComposing()) return false;
+        const tabs = visibleTabsRef.current;
+        if (tabs.length <= 1) return true;
+        event?.preventDefault();
+        event?.stopPropagation();
+        const dir = event?.shiftKey ? -1 : 1;
+        setActiveTab((prev) => {
+          const idx = tabs.indexOf(prev);
+          const nextIdx =
+            idx === -1 ? 0 : (idx + dir + tabs.length) % tabs.length;
+          return tabs[nextIdx];
+        });
+        setHighlightedIndexRef.current?.(0);
+        return true;
+      },
+      COMMAND_PRIORITY_CRITICAL
+    );
+
+    const unregisterEnter = editor.registerCommand(
+      KEY_ENTER_COMMAND,
+      (event: KeyboardEvent | null) => {
+        if (!isMenuOpenRef.current) return false;
+        if (event?.isComposing || editor.isComposing()) return false;
+
+        if (event?.shiftKey) {
+          event.preventDefault();
+          event.stopPropagation();
+          event.stopImmediatePropagation();
+          const currentOpts = filteredOptionsRef.current;
+          const idx = selectedIndexRef.current ?? 0;
+          const highlighted = currentOpts[idx] ?? currentOpts[0];
+          if (highlighted && highlighted.item.type !== 'create_tag') {
+            togglePinItem(highlighted.item, true);
+          }
+          return true;
+        }
+
+        event?.preventDefault();
+        event?.stopPropagation();
+        event?.stopImmediatePropagation();
+
+        if (pinnedItemsRef.current.length > 0) {
+          commitPinnedItems();
+          return true;
+        }
+
+        const currentOpts = filteredOptionsRef.current;
+        const idx = selectedIndexRef.current ?? 0;
+        const target = currentOpts[idx] ?? currentOpts[0];
+        if (target) {
+          selectOptionAndCleanUpRef.current?.(target);
+        } else {
+          closeTypeahead();
+        }
+        return true;
+      },
+      COMMAND_PRIORITY_CRITICAL
+    );
+
+    return () => {
+      unregisterTab();
+      unregisterEnter();
+    };
+  }, [closeTypeahead, commitPinnedItems, editor, togglePinItem]);
+
+  useEffect(() => {
+    if (!isTypeaheadOpen) return;
+    const rootEl = editor.getRootElement();
+    if (!rootEl) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (!isMenuOpenRef.current) return;
+      if (event.ctrlKey && event.code === 'Space') {
+        event.preventDefault();
+        event.stopPropagation();
+        const currentOpts = filteredOptionsRef.current;
+        const idx = selectedIndexRef.current ?? 0;
+        const highlighted = currentOpts[idx];
+        if (highlighted && highlighted.item.type !== 'create_tag') {
+          togglePinItem(highlighted.item, true);
+        }
+      }
+    };
+
+    rootEl.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      rootEl.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, [editor, isTypeaheadOpen, togglePinItem]);
+
+  const pinnedKeySet = useMemo(
+    () => new Set(pinnedItems.map((p) => p.key)),
+    [pinnedItems]
+  );
 
   return (
     <LexicalTypeaheadMenuPlugin<FileTagOption>
@@ -468,85 +1100,34 @@ export function FileTagTypeaheadPlugin({
       options={filteredOptions}
       onQueryChange={onQueryChange}
       onOpen={() => {
+        isMenuOpenRef.current = true;
         setActiveTab('all');
+        setPinnedItems([]);
         setIsOpen(true);
       }}
-      onClose={() => setIsOpen(false)}
+      onClose={() => {
+        isMenuOpenRef.current = false;
+        setPinnedItems([]);
+        setIsOpen(false);
+      }}
       onSelectOption={(option, nodeToReplace, closeMenu) => {
-        editor.update(() => {
-          if (!nodeToReplace) return;
+        if (option.item.type === 'create_tag') {
+          closeMenu();
+          void handleCreateTag();
+          return;
+        }
 
-          if (option.item.type === 'plugin') {
-            const mention = `@[plugin:${option.item.plugin.name}]`;
-            const pillNode = $createTextNode(mention);
-            pillNode.toggleFormat('code');
-            nodeToReplace.replace(pillNode);
-            const spaceNode = $createTextNode(' ');
-            pillNode.insertAfter(spaceNode);
-            spaceNode.setFormat(0);
-            spaceNode.select(1, 1);
-          } else if (option.item.type === 'skill') {
-            const mention = `@[skill:${option.item.skill.name}]`;
-            const pillNode = $createTextNode(mention);
-            pillNode.toggleFormat('code');
-            nodeToReplace.replace(pillNode);
-            const spaceNode = $createTextNode(' ');
-            pillNode.insertAfter(spaceNode);
-            spaceNode.setFormat(0);
-            spaceNode.select(1, 1);
-          } else if (option.item.type === 'tag') {
-            const textToInsert = option.item.tag.content ?? '';
-            const textNode = $createTextNode(textToInsert);
-            nodeToReplace.replace(textNode);
-            textNode.select(textToInsert.length, textToInsert.length);
-          } else {
-            const fileName = option.item.file.name ?? '';
-            const fullPath = option.item.file.path ?? '';
+        if (pinnedItemsRef.current.length > 0) {
+          insertItemsIntoEditor(
+            pinnedItemsRef.current.map((p) => p.item),
+            nodeToReplace
+          );
+          setPinnedItems([]);
+          closeMenu();
+          return;
+        }
 
-            const fileNameNode = $createTextNode(fileName);
-            fileNameNode.toggleFormat('code');
-            nodeToReplace.replace(fileNameNode);
-
-            const spaceNode = $createTextNode(' ');
-            fileNameNode.insertAfter(spaceNode);
-            spaceNode.setFormat(0);
-            spaceNode.select(1, 1);
-
-            const root = $getRoot();
-            const children = root.getChildren();
-            let pathAlreadyExists = false;
-
-            for (const child of children) {
-              if (!$isParagraphNode(child)) continue;
-
-              const textNodes = child.getAllTextNodes();
-              for (const textNode of textNodes) {
-                if (
-                  textNode.hasFormat('code') &&
-                  textNode.getTextContent() === fullPath
-                ) {
-                  pathAlreadyExists = true;
-                  break;
-                }
-              }
-              if (pathAlreadyExists) break;
-            }
-
-            if (!pathAlreadyExists && fullPath) {
-              const pathParagraph = $createParagraphNode();
-              const pathNode = $createTextNode(fullPath);
-              pathNode.toggleFormat('code');
-              pathParagraph.append(pathNode);
-
-              const trailingSpace = $createTextNode(' ');
-              pathParagraph.append(trailingSpace);
-              trailingSpace.setFormat(0);
-
-              root.append(pathParagraph);
-            }
-          }
-        });
-
+        insertItemsIntoEditor([option.item], nodeToReplace);
         closeMenu();
       }}
       menuRenderFn={(
@@ -555,19 +1136,24 @@ export function FileTagTypeaheadPlugin({
       ) => {
         if (!anchorRef.current) return null;
 
-        const allPluginsCount = options.filter(
-          (r) => r.item.type === 'plugin'
-        ).length;
-        const allSkillsCount = options.filter(
-          (r) => r.item.type === 'skill'
-        ).length;
-        const allTagsCount = options.filter(
-          (r) => r.item.type === 'tag'
-        ).length;
-        const allFilesCount = options.filter(
-          (r) => r.item.type === 'file'
-        ).length;
+        const safeSelectedIndex =
+          selectedIndex !== null && selectedIndex < filteredOptions.length
+            ? selectedIndex
+            : filteredOptions.length > 0
+              ? 0
+              : null;
 
+        selectedIndexRef.current = safeSelectedIndex;
+        setHighlightedIndexRef.current = setHighlightedIndex;
+        selectOptionAndCleanUpRef.current = selectOptionAndCleanUp;
+
+        const showFilesSection =
+          activeTab === 'all' || activeTab === 'files';
+        const showTagsSection = activeTab === 'all' || activeTab === 'tags';
+
+        const fileResults = filteredOptions.filter(
+          (r) => r.item.type === 'file'
+        );
         const pluginResults = filteredOptions.filter(
           (r) => r.item.type === 'plugin'
         );
@@ -575,310 +1161,746 @@ export function FileTagTypeaheadPlugin({
           (r) => r.item.type === 'skill'
         );
         const tagResults = filteredOptions.filter((r) => r.item.type === 'tag');
-        const fileResults = filteredOptions.filter(
-          (r) => r.item.type === 'file'
+        const createTagOption = filteredOptions.find(
+          (r) => r.item.type === 'create_tag'
         );
 
         const showChooseRepoControl =
-          canManageRepoPreference && !canSearchFiles;
-        const showSelectedRepoState = canManageRepoPreference && canSearchFiles;
-        const showTagsSection = activeTab === 'all' || activeTab === 'tags';
-        const showFilesSection =
-          (activeTab === 'all' || activeTab === 'files') &&
-          (fileResults.length > 0 ||
-            showChooseRepoControl ||
-            showSelectedRepoState ||
-            showMissingRepoState);
-        const hasSearchResults =
-          pluginResults.length > 0 ||
-          skillResults.length > 0 ||
-          tagResults.length > 0 ||
-          fileResults.length > 0;
-        const isPluginOrSkillTab =
-          activeTab === 'plugins' || activeTab === 'skills';
-        const showGlobalEmptyState =
-          !isPluginOrSkillTab &&
-          !hasSearchResults &&
-          !showFilesSection &&
-          !showTagsSection;
-        const selectedRepoLabel = preferredRepoName ?? preferredRepoId;
-        const repoCtaLabel = showSelectedRepoState
-          ? t('typeahead.selectedRepo', {
-              repoName: selectedRepoLabel,
-            })
-          : t('typeahead.chooseRepo');
+          canManageRepoPreference && !preferredRepoId;
+        const showSelectedRepoState =
+          canManageRepoPreference && Boolean(preferredRepoId);
 
-        const tabs: Array<{ id: MentionTab; label: string; count: number }> = [
-          { id: 'all', label: 'Tất cả', count: options.length },
-          { id: 'plugins', label: 'Plugins', count: allPluginsCount },
-          { id: 'skills', label: 'Skills', count: allSkillsCount },
-          { id: 'tags', label: 'Tags', count: allTagsCount },
-          { id: 'files', label: 'Files', count: allFilesCount },
+        const repoCtaLabel = isChoosingRepo
+          ? t('typeahead.choosingRepo')
+          : preferredRepoId
+            ? t('typeahead.changeRepoWithSelection', {
+                repoName: preferredRepoName ?? preferredRepoId,
+              })
+            : t('typeahead.chooseRepo');
+
+        const activeOption =
+          (safeSelectedIndex !== null
+            ? filteredOptions[safeSelectedIndex]
+            : null) ??
+          filteredOptions[0] ??
+          null;
+
+        const allTabDefs: Array<{
+          key: MentionTab;
+          label: string;
+          count: number;
+        }> = [
+          { key: 'all', label: 'Tất cả', count: tabCounts.all },
+          { key: 'files', label: 'Files', count: tabCounts.files },
+          { key: 'plugins', label: 'Plugins', count: tabCounts.plugins },
+          { key: 'skills', label: 'Skills', count: tabCounts.skills },
+          { key: 'tags', label: 'Tags', count: tabCounts.tags },
         ];
+        const tabDefs = allTabDefs.filter((tab) =>
+          visibleTabs.includes(tab.key)
+        );
+
+        const renderRoleBadge = (roles: string[], forCrewOnly?: boolean) => {
+          if (forCrewOnly) {
+            return (
+              <span className="rounded bg-sky-500/15 border border-sky-500/30 px-1.5 py-0.5 text-[10px] font-medium text-sky-300 shrink-0">
+                Cho Crew
+              </span>
+            );
+          }
+          if (roles.length === 0) return null;
+          return (
+            <span className="rounded bg-brand/15 px-1.5 py-0.5 text-[10px] font-medium text-brand shrink-0">
+              {roles
+                .map((r) =>
+                  r === 'crew' ? 'Crew' : r === 'captain' ? 'Captain' : r
+                )
+                .join(' · ')}
+            </span>
+          );
+        };
+
+        const renderCheckbox = (item: PinnableSearchItem) => {
+          const itemKey = getSearchItemKey(item);
+          const isChecked = pinnedKeySet.has(itemKey);
+          return (
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={isChecked ? 'Bỏ chọn' : 'Chọn nhiều'}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                togglePinItem(item, true);
+              }}
+              className={cn(
+                'size-3.5 rounded-[3px] border flex items-center justify-center shrink-0 transition-colors',
+                isChecked
+                  ? 'bg-brand border-brand text-white'
+                  : 'border-white/20 bg-white/[0.03] hover:border-white/40'
+              )}
+            >
+              {isChecked && <CheckIcon className="size-2.5" weight="bold" />}
+            </button>
+          );
+        };
+
+        const renderPreviewPane = () => {
+          if (!activeOption) {
+            return (
+              <div className="flex flex-col gap-2 text-xs text-low">
+                <div className="font-medium text-high">Tìm nhanh bằng tiền tố</div>
+                <div className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-1 text-[11px]">
+                  <kbd className="rounded bg-white/[0.06] px-1.5 py-0.5 font-ibm-plex-mono text-high">
+                    @/
+                  </kbd>
+                  <span>Chỉ tìm Files (hoặc @f:)</span>
+                  <kbd className="rounded bg-white/[0.06] px-1.5 py-0.5 font-ibm-plex-mono text-high">
+                    @p:
+                  </kbd>
+                  <span>Chỉ tìm Plugins / MCP</span>
+                  <kbd className="rounded bg-white/[0.06] px-1.5 py-0.5 font-ibm-plex-mono text-high">
+                    @s:
+                  </kbd>
+                  <span>Chỉ tìm Skills</span>
+                  <kbd className="rounded bg-white/[0.06] px-1.5 py-0.5 font-ibm-plex-mono text-high">
+                    @t:
+                  </kbd>
+                  <span>Chỉ tìm Tags / Snippets</span>
+                </div>
+              </div>
+            );
+          }
+
+          const item = activeOption.item;
+          if (item.type === 'file') {
+            return (
+              <div className="flex flex-col gap-2 min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <FileTextIcon
+                    className="size-4 shrink-0 text-brand"
+                    weight="bold"
+                  />
+                  <span className="font-medium text-xs text-high truncate">
+                    {item.file.name}
+                  </span>
+                  {item.file.isDiff && (
+                    <span className="rounded bg-amber-500/15 border border-amber-500/30 px-1.5 py-0.5 text-[10px] font-medium text-amber-300 shrink-0">
+                      Diff
+                    </span>
+                  )}
+                </div>
+                <div className="rounded border border-white/[0.08] bg-[#1a1b21] px-2 py-1.5 font-ibm-plex-mono text-[11px] text-normal break-all">
+                  {item.file.path}
+                </div>
+                <p className="text-[11px] text-low leading-relaxed">
+                  Gắn pill tệp repo-relative vào hội thoại. Khi bấm sau khi gửi,
+                  tệp sẽ mở trực tiếp trên Right Workbench.
+                </p>
+              </div>
+            );
+          }
+
+          if (item.type === 'plugin') {
+            const plugin = item.plugin;
+            return (
+              <div className="flex flex-col gap-2 min-w-0">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <PuzzlePieceIcon
+                      className="size-4 shrink-0 text-[#fb923c]"
+                      weight="bold"
+                    />
+                    <div className="min-w-0">
+                      <div className="font-medium text-xs text-high truncate">
+                        {plugin.display_name || plugin.name}
+                      </div>
+                      <div className="font-ibm-plex-mono text-[10px] text-low truncate">
+                        @{plugin.name}
+                      </div>
+                    </div>
+                  </div>
+                  {renderRoleBadge(plugin.roles, plugin.forCrewOnly)}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-low">
+                  {plugin.mcp_count > 0 && (
+                    <span className="rounded bg-white/[0.05] px-1.5 py-0.5">
+                      {plugin.mcp_count} MCP
+                    </span>
+                  )}
+                  {plugin.skills_count > 0 && (
+                    <span className="rounded bg-white/[0.05] px-1.5 py-0.5">
+                      {plugin.skills_count} skills
+                    </span>
+                  )}
+                  {plugin.isOnDemand && (
+                    <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-300">
+                      On-demand
+                    </span>
+                  )}
+                </div>
+
+                {plugin.mcp_names && plugin.mcp_names.length > 0 && (
+                  <div className="flex flex-col gap-1">
+                    <span className="text-[10px] uppercase tracking-wider text-low">
+                      MCP Servers
+                    </span>
+                    <div className="flex flex-wrap gap-1">
+                      {plugin.mcp_names.map((mcpName) => (
+                        <span
+                          key={mcpName}
+                          className="rounded border border-white/[0.08] bg-[#1a1b21] px-1.5 py-0.5 font-ibm-plex-mono text-[10px] text-normal"
+                        >
+                          {mcpName}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {plugin.skill_names && plugin.skill_names.length > 0 && (
+                  <div className="flex flex-col gap-1">
+                    <span className="text-[10px] uppercase tracking-wider text-low">
+                      Skills đi kèm
+                    </span>
+                    <div className="flex flex-wrap gap-1">
+                      {plugin.skill_names.slice(0, 8).map((skillName) => (
+                        <span
+                          key={skillName}
+                          className="rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-300"
+                        >
+                          {skillName}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {plugin.forCrewOnly && (
+                  <p className="rounded border border-sky-500/20 bg-sky-500/[0.07] px-2 py-1.5 text-[11px] text-sky-200/90 leading-relaxed">
+                    Dành cho Crew: Captain sẽ giữ token để tự động gắn MCP &
+                    skills này khi tạo thẻ Kanban cho Crew.
+                  </p>
+                )}
+              </div>
+            );
+          }
+
+          if (item.type === 'skill') {
+            const skill = item.skill;
+            return (
+              <div className="flex flex-col gap-2 min-w-0">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <SparkleIcon
+                      className="size-4 shrink-0 text-[#38bdf8]"
+                      weight="bold"
+                    />
+                    <span className="font-medium text-xs text-high truncate">
+                      {skill.name}
+                    </span>
+                  </div>
+                  <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-low shrink-0">
+                    {skill.plugin_name}
+                  </span>
+                </div>
+
+                {(skill.forCrewOnly || skill.isOnDemand) && (
+                  <div className="flex flex-wrap gap-1">
+                    {skill.forCrewOnly && (
+                      <span className="rounded bg-sky-500/15 border border-sky-500/30 px-1.5 py-0.5 text-[10px] font-medium text-sky-300">
+                        Cho Crew
+                      </span>
+                    )}
+                    {skill.isOnDemand && (
+                      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300">
+                        On-demand
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                <div className="rounded border border-white/[0.08] bg-[#1a1b21] p-2 text-[11px] text-normal leading-relaxed max-h-[160px] overflow-y-auto whitespace-pre-wrap">
+                  {skill.description || 'Kích hoạt skill này cho agent khi chạy.'}
+                </div>
+
+                {skill.forCrewOnly && (
+                  <p className="rounded border border-sky-500/20 bg-sky-500/[0.07] px-2 py-1.5 text-[11px] text-sky-200/90 leading-relaxed">
+                    Sẽ tự động được gắn vào thẻ Kanban & Crew workspace thay vì
+                    chạy trên Captain.
+                  </p>
+                )}
+              </div>
+            );
+          }
+
+          if (item.type === 'tag') {
+            return (
+              <div className="flex flex-col gap-2 min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <TagIcon
+                    className="size-4 shrink-0 text-[#a78bfa]"
+                    weight="bold"
+                  />
+                  <span className="font-medium text-xs text-high truncate">
+                    @{item.tag.tag_name}
+                  </span>
+                </div>
+                <div className="rounded border border-white/[0.08] bg-[#1a1b21] p-2 font-ibm-plex-mono text-[11px] text-normal leading-relaxed max-h-[160px] overflow-y-auto whitespace-pre-wrap">
+                  {item.tag.content || '(Trống)'}
+                </div>
+                <p className="text-[11px] text-low leading-relaxed">
+                  Chèn thành pill gọn, tự bung nội dung khi gửi. Nhấn đúp vào pill
+                  trong ô chat nếu muốn bung ra sửa chữ.
+                </p>
+              </div>
+            );
+          }
+
+          return (
+            <div className="flex flex-col gap-2 min-w-0">
+              <div className="flex items-center gap-1.5">
+                <PlusIcon className="size-4 shrink-0 text-brand" weight="bold" />
+                <span className="font-medium text-xs text-high">
+                  {t('typeahead.createTag')}
+                </span>
+              </div>
+              <p className="text-[11px] text-low leading-relaxed">
+                Tạo snippet văn bản tái sử dụng nhanh bằng cú pháp `@ten_tag`.
+              </p>
+            </div>
+          );
+        };
 
         return createPortal(
           <TypeaheadMenu
             anchorEl={anchorRef.current}
             editorEl={editor.getRootElement()}
             onClickOutside={closeTypeahead}
+            className="w-[min(640px,calc(100vw-24px))] !bg-[#17181d] border-white/[0.12] shadow-2xl"
           >
-            <div className="flex shrink-0 items-center gap-1 border-b border-border/60 px-base py-half overflow-x-auto">
-              {tabs.map((tab) => {
-                const isActive = activeTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      setActiveTab(tab.id);
-                      setHighlightedIndex(0);
-                    }}
-                    className={cn(
-                      'inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium whitespace-nowrap transition-colors',
-                      isActive
-                        ? 'bg-brand text-white'
-                        : 'text-low hover:bg-secondary/70 hover:text-normal'
-                    )}
-                  >
-                    <span>{tab.label}</span>
-                    {tab.count > 0 && (
-                      <span
-                        className={cn(
-                          'text-[10px] tabular-nums',
-                          isActive ? 'text-white/80' : 'text-low/80'
-                        )}
-                      >
-                        {tab.count}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
+            <MenuOpenLifecycleSync onActiveChange={handleMenuLifecycleChange} />
+            {/* Header Tab Bar */}
+            <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 border-b border-white/[0.08] bg-[#14151a]">
+              <div className="flex items-center gap-1 overflow-x-auto">
+                {tabDefs.map((tab) => {
+                  const isActive = activeTab === tab.key;
+                  return (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      tabIndex={-1}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                      }}
+                      onClick={() => {
+                        setActiveTab(tab.key);
+                        setHighlightedIndex(0);
+                      }}
+                      className={cn(
+                        'px-2 py-0.5 rounded text-[11px] font-medium transition-colors flex items-center gap-1 shrink-0',
+                        isActive
+                          ? 'bg-brand text-white'
+                          : 'text-low hover:text-high hover:bg-white/[0.06]'
+                      )}
+                    >
+                      <span>{tab.label}</span>
+                      {tab.count > 0 && (
+                        <span
+                          className={cn(
+                            'text-[10px]',
+                            isActive ? 'text-white/80' : 'text-low/70'
+                          )}
+                        >
+                          {tab.count}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+              {tabDefs.length > 1 && (
+                <kbd className="hidden sm:inline-flex items-center rounded border border-white/[0.1] bg-white/[0.04] px-1.5 py-0.5 font-ibm-plex-mono text-[10px] text-low shrink-0">
+                  Tab
+                </kbd>
+              )}
             </div>
 
-            {showGlobalEmptyState ? (
-              <TypeaheadMenu.Empty>
-                {t('typeahead.noTagsOrFiles')}
-              </TypeaheadMenu.Empty>
-            ) : (
-              <TypeaheadMenu.ScrollArea>
-                {pluginResults.length > 0 && (
-                  <>
-                    <TypeaheadMenu.SectionHeader>
-                      Plugins
-                    </TypeaheadMenu.SectionHeader>
-                    {pluginResults.map((option) => {
-                      if (option.item.type !== 'plugin') return null;
-                      const index = filteredOptions.indexOf(option);
-                      const plugin = option.item.plugin;
-                      const summaryParts: string[] = [];
-                      if (plugin.skills_count > 0) {
-                        summaryParts.push(`${plugin.skills_count} skills`);
-                      }
-                      if (plugin.mcp_count > 0) {
-                        summaryParts.push(`${plugin.mcp_count} MCP`);
-                      }
-                      return (
-                        <TypeaheadMenu.Item
-                          key={option.key}
-                          isSelected={index === selectedIndex}
-                          index={index}
-                          setHighlightedIndex={setHighlightedIndex}
-                          onClick={() => selectOptionAndCleanUp(option)}
+            {/* Multi-select Pinned Tray */}
+            {pinnedItems.length > 0 && (
+              <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 border-b border-white/[0.08] bg-white/[0.025]">
+                <div className="flex items-center gap-1 flex-wrap min-w-0">
+                  <span className="text-[11px] text-low shrink-0 mr-0.5">
+                    Đã chọn:
+                  </span>
+                  {pinnedItems.map((entry) => (
+                    <span
+                      key={entry.key}
+                      className="inline-flex items-center gap-1 rounded bg-white/[0.08] border border-white/[0.1] px-1.5 py-0.5 text-[11px] text-high max-w-[140px]"
+                    >
+                      <span className="truncate">{entry.label}</span>
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        aria-label={`Bỏ ${entry.label}`}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                        }}
+                        onClick={() => togglePinItem(entry.item, false)}
+                        className="text-low hover:text-high shrink-0"
+                      >
+                        <XIcon className="size-2.5" weight="bold" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }}
+                    onClick={() => setPinnedItems([])}
+                    className="px-1.5 py-0.5 rounded text-[11px] text-low hover:text-high"
+                  >
+                    Xóa
+                  </button>
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }}
+                    onClick={commitPinnedItems}
+                    className="px-2 py-0.5 rounded bg-brand text-white text-[11px] font-medium hover:opacity-90"
+                  >
+                    Chèn ({pinnedItems.length}) ↵
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Split Two-Column Body */}
+            <div className="flex h-[272px] min-h-[160px] max-h-[calc(var(--typeahead-menu-max-height,360px)-72px)]">
+              {/* Left Column: Compact 1-Line List */}
+              <div className="w-full sm:w-[58%] flex flex-col min-w-0 sm:border-r sm:border-white/[0.08]">
+                <TypeaheadMenu.ScrollArea className="py-1">
+                  {showFilesSection && (
+                    <>
+                      {fileResults.length > 0 && activeTab === 'all' && (
+                        <TypeaheadMenu.SectionHeader>
+                          {t('typeahead.files')}
+                        </TypeaheadMenu.SectionHeader>
+                      )}
+                      {showMissingRepoState && (
+                        <TypeaheadMenu.Empty>
+                          {t('typeahead.missingRepo')}
+                        </TypeaheadMenu.Empty>
+                      )}
+                      {(showChooseRepoControl || showSelectedRepoState) && (
+                        <TypeaheadMenu.Action
+                          onClick={() => {
+                            void handleChooseRepo();
+                          }}
+                          disabled={isChoosingRepo}
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-half font-medium min-w-0">
-                              <PuzzlePieceIcon
-                                className="size-icon-xs shrink-0 text-brand"
-                                weight="bold"
+                          <span className="flex items-center gap-half text-xs">
+                            <GearIcon className="size-icon-xs" weight="bold" />
+                            <span>{repoCtaLabel}</span>
+                          </span>
+                        </TypeaheadMenu.Action>
+                      )}
+                      {fileResults.map((option) => {
+                        if (option.item.type !== 'file') return null;
+                        const item = option.item;
+                        const file = item.file;
+                        const index = filteredOptions.indexOf(option);
+                        const isSelected = index === safeSelectedIndex;
+                        return (
+                          <TypeaheadMenu.Item
+                            key={option.key}
+                            isSelected={isSelected}
+                            index={index}
+                            setHighlightedIndex={setHighlightedIndex}
+                            onClick={() => selectOptionAndCleanUp(option)}
+                            className={cn(
+                              'h-8 py-0 px-2 rounded-none flex items-center justify-between gap-2 border-l-2',
+                              isSelected
+                                ? 'border-l-brand bg-white/[0.08] text-high'
+                                : 'border-l-transparent hover:bg-white/[0.04]'
+                            )}
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                              {renderCheckbox(item)}
+                              <FileTextIcon
+                                className="size-3.5 shrink-0 text-low"
+                                weight="regular"
                               />
-                              <span className="truncate">
+                              <span className="text-xs font-medium truncate">
+                                {file.name}
+                              </span>
+                              <span className="text-[11px] text-low/75 truncate">
+                                {file.path}
+                              </span>
+                            </div>
+                            {file.isDiff && (
+                              <span className="rounded bg-amber-500/15 px-1 py-px text-[10px] font-medium text-amber-300 shrink-0">
+                                Diff
+                              </span>
+                            )}
+                          </TypeaheadMenu.Item>
+                        );
+                      })}
+                    </>
+                  )}
+
+                  {pluginResults.length > 0 && (
+                    <>
+                      {fileResults.length > 0 && activeTab === 'all' && (
+                        <TypeaheadMenu.Divider />
+                      )}
+                      {activeTab === 'all' && (
+                        <TypeaheadMenu.SectionHeader>
+                          Plugins
+                        </TypeaheadMenu.SectionHeader>
+                      )}
+                      {pluginResults.map((option) => {
+                        if (option.item.type !== 'plugin') return null;
+                        const item = option.item;
+                        const plugin = item.plugin;
+                        const index = filteredOptions.indexOf(option);
+                        const isSelected = index === safeSelectedIndex;
+                        return (
+                          <TypeaheadMenu.Item
+                            key={option.key}
+                            isSelected={isSelected}
+                            index={index}
+                            setHighlightedIndex={setHighlightedIndex}
+                            onClick={() => selectOptionAndCleanUp(option)}
+                            className={cn(
+                              'h-8 py-0 px-2 rounded-none flex items-center justify-between gap-2 border-l-2',
+                              isSelected
+                                ? 'border-l-brand bg-white/[0.08] text-high'
+                                : 'border-l-transparent hover:bg-white/[0.04]'
+                            )}
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                              {renderCheckbox(item)}
+                              <PuzzlePieceIcon
+                                className="size-3.5 shrink-0 text-[#fb923c]"
+                                weight="regular"
+                              />
+                              <span className="text-xs font-medium truncate">
                                 {plugin.display_name || plugin.name}
                               </span>
-                              <span className="text-[11px] font-normal text-low truncate">
+                              <span className="text-[11px] text-low/75 truncate">
                                 @{plugin.name}
                               </span>
                             </div>
+                            {renderRoleBadge(plugin.roles, plugin.forCrewOnly)}
+                          </TypeaheadMenu.Item>
+                        );
+                      })}
+                    </>
+                  )}
+
+                  {skillResults.length > 0 && (
+                    <>
+                      {(fileResults.length > 0 || pluginResults.length > 0) &&
+                        activeTab === 'all' && <TypeaheadMenu.Divider />}
+                      {activeTab === 'all' && (
+                        <TypeaheadMenu.SectionHeader>
+                          Skills
+                        </TypeaheadMenu.SectionHeader>
+                      )}
+                      {skillResults.map((option) => {
+                        if (option.item.type !== 'skill') return null;
+                        const item = option.item;
+                        const skill = item.skill;
+                        const index = filteredOptions.indexOf(option);
+                        const isSelected = index === safeSelectedIndex;
+                        return (
+                          <TypeaheadMenu.Item
+                            key={option.key}
+                            isSelected={isSelected}
+                            index={index}
+                            setHighlightedIndex={setHighlightedIndex}
+                            onClick={() => selectOptionAndCleanUp(option)}
+                            className={cn(
+                              'h-8 py-0 px-2 rounded-none flex items-center justify-between gap-2 border-l-2',
+                              isSelected
+                                ? 'border-l-brand bg-white/[0.08] text-high'
+                                : 'border-l-transparent hover:bg-white/[0.04]'
+                            )}
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                              {renderCheckbox(item)}
+                              <SparkleIcon
+                                className="size-3.5 shrink-0 text-[#38bdf8]"
+                                weight="regular"
+                              />
+                              <span className="text-xs font-medium truncate">
+                                {skill.name}
+                              </span>
+                            </div>
                             <div className="flex items-center gap-1 shrink-0">
-                              {plugin.roles.length > 0 && (
-                                <span className="rounded bg-brand/15 px-1.5 py-0.5 text-[10px] font-medium text-brand">
-                                  {plugin.roles
-                                    .map((r) =>
-                                      r === 'crew'
-                                        ? 'Crew'
-                                        : r === 'captain'
-                                          ? 'Captain'
-                                          : r
-                                    )
-                                    .join(' · ')}
+                              {skill.forCrewOnly && (
+                                <span className="rounded bg-sky-500/15 border border-sky-500/30 px-1 py-px text-[10px] font-medium text-sky-300">
+                                  Cho Crew
                                 </span>
                               )}
+                              <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-low max-w-[90px] truncate">
+                                {skill.plugin_name}
+                              </span>
                             </div>
-                          </div>
-                          {(plugin.description || summaryParts.length > 0) && (
-                            <div className="text-xs text-low truncate">
-                              {summaryParts.length > 0
-                                ? `${summaryParts.join(' · ')}${plugin.description ? ` — ${plugin.description}` : ''}`
-                                : plugin.description}
-                            </div>
-                          )}
-                        </TypeaheadMenu.Item>
-                      );
-                    })}
-                  </>
-                )}
+                          </TypeaheadMenu.Item>
+                        );
+                      })}
+                    </>
+                  )}
 
-                {skillResults.length > 0 && (
-                  <>
-                    {pluginResults.length > 0 && <TypeaheadMenu.Divider />}
-                    <TypeaheadMenu.SectionHeader>
-                      Skills
-                    </TypeaheadMenu.SectionHeader>
-                    {skillResults.map((option) => {
-                      if (option.item.type !== 'skill') return null;
-                      const index = filteredOptions.indexOf(option);
-                      const skill = option.item.skill;
-                      return (
-                        <TypeaheadMenu.Item
-                          key={option.key}
-                          isSelected={index === selectedIndex}
-                          index={index}
-                          setHighlightedIndex={setHighlightedIndex}
-                          onClick={() => selectOptionAndCleanUp(option)}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-half font-medium min-w-0">
-                              <SparkleIcon
-                                className="size-icon-xs shrink-0 text-sky-400"
+                  {showTagsSection &&
+                    (tagResults.length > 0 || createTagOption) && (
+                      <>
+                        {(fileResults.length > 0 ||
+                          pluginResults.length > 0 ||
+                          skillResults.length > 0) &&
+                          activeTab === 'all' && <TypeaheadMenu.Divider />}
+                        {activeTab === 'all' && (
+                          <TypeaheadMenu.SectionHeader>
+                            {t('typeahead.tags')}
+                          </TypeaheadMenu.SectionHeader>
+                        )}
+                        {tagResults.map((option) => {
+                          if (option.item.type !== 'tag') return null;
+                          const item = option.item;
+                          const tag = item.tag;
+                          const index = filteredOptions.indexOf(option);
+                          const isSelected = index === safeSelectedIndex;
+                          const singleLinePreview = tag.content
+                            ? tag.content.replace(/\s+/g, ' ').trim().slice(0, 90)
+                            : '';
+                          return (
+                            <TypeaheadMenu.Item
+                              key={option.key}
+                              isSelected={isSelected}
+                              index={index}
+                              setHighlightedIndex={setHighlightedIndex}
+                              onClick={() => selectOptionAndCleanUp(option)}
+                              className={cn(
+                                'h-8 py-0 px-2 rounded-none flex items-center justify-between gap-2 border-l-2',
+                                isSelected
+                                  ? 'border-l-brand bg-white/[0.08] text-high'
+                                  : 'border-l-transparent hover:bg-white/[0.04]'
+                              )}
+                            >
+                              <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                                {renderCheckbox(item)}
+                                <TagIcon
+                                  className="size-3.5 shrink-0 text-[#a78bfa]"
+                                  weight="regular"
+                                />
+                                <span className="text-xs font-medium text-high shrink-0 max-w-[150px] truncate">
+                                  @{tag.tag_name}
+                                </span>
+                                {singleLinePreview && (
+                                  <span className="text-[11px] text-low/70 truncate flex-1 min-w-0">
+                                    {singleLinePreview}
+                                  </span>
+                                )}
+                              </div>
+                            </TypeaheadMenu.Item>
+                          );
+                        })}
+                        {createTagOption && (() => {
+                          const index = filteredOptions.indexOf(createTagOption);
+                          const isSelected = index === safeSelectedIndex;
+                          return (
+                            <TypeaheadMenu.Item
+                              key={createTagOption.key}
+                              isSelected={isSelected}
+                              index={index}
+                              setHighlightedIndex={setHighlightedIndex}
+                              onClick={() =>
+                                selectOptionAndCleanUp(createTagOption)
+                              }
+                              className={cn(
+                                'h-8 py-0 px-2 rounded-none flex items-center gap-1.5 border-l-2 text-low',
+                                isSelected
+                                  ? 'border-l-brand bg-white/[0.08] text-high'
+                                  : 'border-l-transparent hover:bg-white/[0.04]'
+                              )}
+                            >
+                              <PlusIcon
+                                className="size-3.5 shrink-0"
                                 weight="bold"
                               />
-                              <span className="truncate">{skill.name}</span>
-                            </div>
-                            <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] text-low shrink-0">
-                              {skill.plugin_name}
-                            </span>
-                          </div>
-                          {skill.description && (
-                            <div className="text-xs text-low truncate">
-                              {skill.description}
-                            </div>
-                          )}
-                        </TypeaheadMenu.Item>
-                      );
-                    })}
-                  </>
-                )}
-
-                {showTagsSection && (
-                  <>
-                    {(pluginResults.length > 0 || skillResults.length > 0) && (
-                      <TypeaheadMenu.Divider />
+                              <span className="text-xs">
+                                {t('typeahead.createTag')}
+                              </span>
+                            </TypeaheadMenu.Item>
+                          );
+                        })()}
+                      </>
                     )}
-                    <TypeaheadMenu.SectionHeader>
-                      {t('typeahead.tags')}
-                    </TypeaheadMenu.SectionHeader>
-                    <TypeaheadMenu.Action onClick={() => void handleCreateTag()}>
-                      <span className="flex items-center gap-half">
-                        <PlusIcon className="size-icon-xs" weight="bold" />
-                        <span>{t('typeahead.createTag')}</span>
-                      </span>
-                    </TypeaheadMenu.Action>
 
-                    {tagResults.map((option) => {
-                      if (option.item.type !== 'tag') return null;
-                      const index = filteredOptions.indexOf(option);
-                      const tag = option.item.tag;
-                      return (
-                        <TypeaheadMenu.Item
-                          key={option.key}
-                          isSelected={index === selectedIndex}
-                          index={index}
-                          setHighlightedIndex={setHighlightedIndex}
-                          onClick={() => selectOptionAndCleanUp(option)}
-                        >
-                          <div className="flex items-center gap-half font-medium">
-                            <TagIcon
-                              className="size-icon-xs shrink-0"
-                              weight="bold"
-                            />
-                            <span>@{tag.tag_name}</span>
-                          </div>
-                          {tag.content && (
-                            <div className="text-xs text-low truncate">
-                              {tag.content.slice(0, 60)}
-                              {tag.content.length > 60 ? '...' : ''}
-                            </div>
-                          )}
-                        </TypeaheadMenu.Item>
-                      );
-                    })}
-                  </>
-                )}
-
-                {showFilesSection && (
-                  <>
-                    {(pluginResults.length > 0 ||
-                      skillResults.length > 0 ||
-                      showTagsSection) && <TypeaheadMenu.Divider />}
-                    <TypeaheadMenu.SectionHeader>
-                      {t('typeahead.files')}
-                    </TypeaheadMenu.SectionHeader>
-                    {showMissingRepoState && (
+                  {filteredOptions.length === 0 &&
+                    !showChooseRepoControl &&
+                    !showMissingRepoState && (
                       <TypeaheadMenu.Empty>
-                        {t('typeahead.missingRepo')}
+                        Không có kết quả phù hợp
                       </TypeaheadMenu.Empty>
                     )}
-                    {(showChooseRepoControl || showSelectedRepoState) && (
-                      <TypeaheadMenu.Action
-                        onClick={() => {
-                          void handleChooseRepo();
-                        }}
-                        disabled={isChoosingRepo}
-                      >
-                        <span className="flex items-center gap-half">
-                          <GearIcon className="size-icon-xs" weight="bold" />
-                          <span>{repoCtaLabel}</span>
-                        </span>
-                      </TypeaheadMenu.Action>
-                    )}
-                    {fileResults.map((option) => {
-                      if (option.item.type !== 'file') return null;
-                      const index = filteredOptions.indexOf(option);
-                      const file = option.item.file;
-                      return (
-                        <TypeaheadMenu.Item
-                          key={option.key}
-                          isSelected={index === selectedIndex}
-                          index={index}
-                          setHighlightedIndex={setHighlightedIndex}
-                          onClick={() => selectOptionAndCleanUp(option)}
-                        >
-                          <div className="flex items-center gap-half font-medium truncate">
-                            <FileTextIcon
-                              className="size-icon-xs shrink-0"
-                              weight="bold"
-                            />
-                            <span>{file.name}</span>
-                          </div>
-                          <div className="text-xs text-low truncate">
-                            {file.path}
-                          </div>
-                        </TypeaheadMenu.Item>
-                      );
-                    })}
-                  </>
-                )}
+                </TypeaheadMenu.ScrollArea>
+              </div>
 
-                {!hasSearchResults &&
-                  !showFilesSection &&
-                  (activeTab === 'plugins' || activeTab === 'skills') && (
-                    <TypeaheadMenu.Empty>
-                      Không có {activeTab === 'plugins' ? 'plugin' : 'skill'} phù hợp
-                    </TypeaheadMenu.Empty>
-                  )}
-              </TypeaheadMenu.ScrollArea>
-            )}
+              {/* Right Column: Live Detail Preview */}
+              <div className="hidden sm:flex sm:w-[42%] flex-col justify-between p-3 bg-[#131419] overflow-y-auto">
+                {renderPreviewPane()}
+              </div>
+            </div>
+
+            {/* Bottom Keyboard Shortcut Hint Bar */}
+            <div className="px-3 py-1.5 border-t border-white/[0.08] bg-[#111216] flex items-center justify-between gap-2 text-[10px] text-low">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <span>
+                  <kbd className="rounded bg-white/[0.06] px-1 py-px font-ibm-plex-mono text-normal">
+                    ↑↓
+                  </kbd>{' '}
+                  Chọn
+                </span>
+                <span>
+                  <kbd className="rounded bg-white/[0.06] px-1 py-px font-ibm-plex-mono text-normal">
+                    Tab
+                  </kbd>{' '}
+                  Đổi mục
+                </span>
+                <span>
+                  <kbd className="rounded bg-white/[0.06] px-1 py-px font-ibm-plex-mono text-normal">
+                    Shift+↵
+                  </kbd>{' '}
+                  Chọn nhiều
+                </span>
+              </div>
+              <span className="shrink-0">
+                <kbd className="rounded bg-white/[0.06] px-1 py-px font-ibm-plex-mono text-normal">
+                  ↵
+                </kbd>{' '}
+                {pinnedItems.length > 0
+                  ? `Chèn (${pinnedItems.length})`
+                  : 'Chèn'}
+              </span>
+            </div>
           </TypeaheadMenu>,
           document.body
         );

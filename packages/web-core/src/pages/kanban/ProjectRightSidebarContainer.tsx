@@ -41,6 +41,7 @@ import {
 import { RetryUiProvider } from '@/features/workspace-chat/model/contexts/RetryUiContext';
 import { createWorkspaceWithSession } from '@/shared/types/attempt';
 import { useAppNavigation } from '@/shared/hooks/useAppNavigation';
+import { isDirectFolderBranch } from '@/shared/lib/directFolder';
 import { useCurrentKanbanRouteState } from '@/shared/hooks/useCurrentKanbanRouteState';
 import {
   buildKanbanIssueComposerKey,
@@ -54,6 +55,8 @@ export interface WorkspaceSessionPanelProps {
   /** Hide the Issue / Workspace breadcrumb bar (the captain column has its
    *  own header). */
   hideHeader?: boolean;
+  /** Fallback repo IDs for workspaces without workspace_repos (e.g. Captain). */
+  fallbackRepoIds?: string[];
 }
 
 interface WorkspaceCreatePanelProps {
@@ -155,6 +158,7 @@ export function WorkspaceSessionPanel({
   workspaceId,
   onClose,
   hideHeader = false,
+  fallbackRepoIds,
 }: WorkspaceSessionPanelProps) {
   const { t } = useTranslation();
   const appNavigation = useAppNavigation();
@@ -430,7 +434,11 @@ export function WorkspaceSessionPanel({
                     className={breadcrumbButtonClass}
                     aria-label={t('common:ui.openWorkspace')}
                   >
-                    {workspaceBranch ?? 'Workspace'}
+                    {isDirectFolderBranch(workspaceBranch)
+                      ? workspace?.name ||
+                        workspaceSummary?.name ||
+                        'Folder trực tiếp'
+                      : (workspaceBranch ?? 'Workspace')}
                   </button>
                 </div>
 
@@ -575,6 +583,7 @@ export function WorkspaceSessionPanel({
                   filesChanged={workspaceSummary?.filesChanged ?? 0}
                   linesAdded={workspaceSummary?.linesAdded ?? 0}
                   linesRemoved={workspaceSummary?.linesRemoved ?? 0}
+                  fallbackRepoIds={fallbackRepoIds}
                   disableViewCode
                   showOpenWorkspaceButton
                   onScrollToPreviousMessage={handleScrollToPreviousMessage}

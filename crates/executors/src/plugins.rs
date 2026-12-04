@@ -2876,6 +2876,272 @@ pub fn list_on_demand_skills(
     out
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PromptMentions {
+    pub plugins: Vec<String>,
+    pub skills: Vec<String>,
+    pub files: Vec<String>,
+    pub tags: Vec<String>,
+}
+
+fn push_unique_mention(target: &mut Vec<String>, value: &str) {
+    let trimmed = value.trim();
+    if !trimmed.is_empty() && !target.iter().any(|existing| existing == trimmed) {
+        target.push(trimmed.to_string());
+    }
+}
+
+fn parse_mention_token(slice: &str) -> Option<(usize, &str, &str)> {
+    let rest = slice.strip_prefix("@[")?;
+    let (kind, after_kind) = if let Some(v) = rest.strip_prefix("plugin:") {
+        ("plugin", v)
+    } else if let Some(v) = rest.strip_prefix("skill:") {
+        ("skill", v)
+    } else if let Some(v) = rest.strip_prefix("file:") {
+        ("file", v)
+    } else if let Some(v) = rest.strip_prefix("tag:") {
+        ("tag", v)
+    } else {
+        return None;
+    };
+    let close_idx = after_kind.find(']')?;
+    let raw_val = &after_kind[..close_idx];
+    let val = raw_val.trim();
+    if val.is_empty() || raw_val.contains('[') || raw_val.contains('\r') || raw_val.contains('\n') {
+        return None;
+    }
+    let total_len = 2 + kind.len() + 1 + close_idx + 1;
+    Some((total_len, kind, val))
+}
+
+/// Extracts unique `@[plugin:<name>]`, `@[skill:<name>]`, and `@[file:<path>]`
+/// mentions from a user chat prompt while preserving appearance order.
+pub fn extract_prompt_mentions(prompt: &str) -> PromptMentions {
+    let mut mentions = PromptMentions::default();
+    let mut cursor = 0;
+    while let Some(rel_idx) = prompt[cursor..].find("@[") {
+        let idx = cursor + rel_idx;
+        if let Some((token_len, kind, val)) = parse_mention_token(&prompt[idx..]) {
+            match kind {
+                "plugin" => push_unique_mention(&mut mentions.plugins, val),
+                "skill" => push_unique_mention(&mut mentions.skills, val),
+                "file" => push_unique_mention(&mut mentions.files, val),
+                "tag" => push_unique_mention(&mut mentions.tags, val),
+                _ => {}
+            }
+            cursor = idx + token_len;
+        } else {
+            cursor = idx + 2;
+        }
+    }
+    mentions
+}
+
+/// Resolves `@[plugin:<name>]` and `@[skill:<name>]` mentions in `text` into
+/// `(mcp_server_names, skill_names)` allowed for the given `role` and optional `board`.
+pub fn resolve_mentioned_role_on_demand(
+    plugins: &[InstalledPlugin],
+    text: &str,
+    role: &str,
+    board: Option<&str>,
+) -> (Vec<String>, Vec<String>) {
+    let mentions = extract_prompt_mentions(text);
+    let mut mcps = Vec::new();
+    let mut skills = Vec::new();
+
+    for plugin_name in &mentions.plugins {
+        if let Some(plugin) = plugins.iter().find(|p| p.enabled && p.name == *plugin_name) {
+            for entry in &plugin.mcp {
+                if entry.enabled
+                    && entry.name != "hivedeck"
+                    && entry.roles.iter().any(|item| item == role)
+                    && (entry.boards.is_empty()
+                        || board
+                            .is_some_and(|b| entry.boards.iter().any(|item| item == b)))
+                {
+                    push_unique_mention(&mut mcps, &entry.name);
+                }
+            }
+            for skill in &plugin.skills {
+                if skill.enabled
+                    && skill.roles.iter().any(|item| item == role)
+                    && (skill.boards.is_empty()
+                        || board
+                            .is_some_and(|b| skill.boards.iter().any(|item| item == b)))
+                {
+                    push_unique_mention(&mut skills, &skill.name);
+                }
+            }
+        }
+    }
+
+    for skill_name in &mentions.skills {
+        let has_matching_skill = plugins.iter().any(|p| {
+            p.enabled
+                && p.skills.iter().any(|s| {
+                    s.enabled
+                        && s.name == *skill_name
+                        && s.roles.iter().any(|item| item == role)
+                        && (s.boards.is_empty()
+                            || board.is_some_and(|b| s.boards.iter().any(|item| item == b)))
+                })
+        });
+        if has_matching_skill {
+            push_unique_mention(&mut skills, skill_name);
+        }
+    }
+
+    (mcps, skills)
+}
+
+fn append_expanded_tag_content(
+    out: &mut String,
+    val: &str,
+    tag_contents: &std::collections::HashMap<String, String>,
+    trailing_prompt: &str,
+) -> usize {
+    let Some(content) = tag_contents.get(val) else {
+        out.push('@');
+        out.push_str(val);
+        return 0;
+    };
+
+    let trimmed = content.trim();
+    if trimmed.is_empty() {
+        return 0;
+    }
+
+    if trimmed.contains('\n') {
+        while out.ends_with(' ') || out.ends_with('\t') {
+            out.pop();
+        }
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push_str("\n\n");
+        }
+        out.push_str(trimmed);
+
+        let skipped_ws = trailing_prompt.len()
+            - trailing_prompt.trim_start_matches([' ', '\t']).len();
+        let after_ws = &trailing_prompt[skipped_ws..];
+        if !after_ws.is_empty() && !after_ws.starts_with('\n') {
+            out.push_str("\n\n");
+            return skipped_ws;
+        }
+        0
+    } else {
+        out.push_str(trimmed);
+        0
+    }
+}
+
+/// Expands only `@[tag:<name>]` pills into saved tag template content using `tag_contents`,
+/// leaving other `@[kind:value]` tokens untouched.
+pub fn expand_tag_pill_mentions(
+    prompt: &str,
+    tag_contents: &std::collections::HashMap<String, String>,
+) -> String {
+    let mut out = String::with_capacity(prompt.len());
+    let mut cursor = 0;
+
+    while let Some(rel_idx) = prompt[cursor..].find("@[") {
+        let idx = cursor + rel_idx;
+        out.push_str(&prompt[cursor..idx]);
+        if let Some((token_len, kind, val)) = parse_mention_token(&prompt[idx..]) {
+            if kind == "tag" {
+                let consumed_ws = append_expanded_tag_content(
+                    &mut out,
+                    val,
+                    tag_contents,
+                    &prompt[idx + token_len..],
+                );
+                cursor = idx + token_len + consumed_ws;
+            } else {
+                out.push_str(&prompt[idx..idx + token_len]);
+                cursor = idx + token_len;
+            }
+        } else {
+            out.push_str("@[");
+            cursor = idx + 2;
+        }
+    }
+    out.push_str(&prompt[cursor..]);
+    out
+}
+
+/// Expands UI `@[kind:value]` tokens into agent-readable references and expands
+/// `@[tag:<name>]` template pills using `tag_contents`.
+pub fn expand_prompt_mentions_for_agent(
+    prompt: &str,
+    tag_contents: &std::collections::HashMap<String, String>,
+) -> String {
+    let mentions = extract_prompt_mentions(prompt);
+    let mut out = String::with_capacity(prompt.len());
+    let mut cursor = 0;
+
+    while let Some(rel_idx) = prompt[cursor..].find("@[") {
+        let idx = cursor + rel_idx;
+        out.push_str(&prompt[cursor..idx]);
+        if let Some((token_len, kind, val)) = parse_mention_token(&prompt[idx..]) {
+            match kind {
+                "file" => {
+                    let clean = val.trim_start_matches('@').trim();
+                    out.push_str(&format!("`@{clean}`"));
+                    cursor = idx + token_len;
+                }
+                "plugin" => {
+                    out.push_str(&format!("`@plugin:{val}`"));
+                    cursor = idx + token_len;
+                }
+                "skill" => {
+                    out.push_str(&format!("`@skill:{val}`"));
+                    cursor = idx + token_len;
+                }
+                "tag" => {
+                    let consumed_ws = append_expanded_tag_content(
+                        &mut out,
+                        val,
+                        tag_contents,
+                        &prompt[idx + token_len..],
+                    );
+                    cursor = idx + token_len + consumed_ws;
+                }
+                _ => {
+                    out.push_str(&prompt[idx..idx + token_len]);
+                    cursor = idx + token_len;
+                }
+            }
+        } else {
+            out.push_str("@[");
+            cursor = idx + 2;
+        }
+    }
+    out.push_str(&prompt[cursor..]);
+
+    if (!mentions.plugins.is_empty() || !mentions.skills.is_empty())
+        && !out.trim_start().starts_with('/')
+    {
+        let mut refs = Vec::new();
+        for p in &mentions.plugins {
+            refs.push(format!("plugin:{p}"));
+        }
+        for s in &mentions.skills {
+            refs.push(format!("skill:{s}"));
+        }
+        out.push_str(&format!(
+            "\n\n[Explicit @mention in user request — prioritize using the activated plugin(s)/skill(s): {}]",
+            refs.join(", ")
+        ));
+    }
+
+    out
+}
+
+/// Expands UI `@[kind:value]` tokens into agent-readable inline code references
+/// for headless coding CLIs and adds an explicit usage hint for mentioned plugins/skills.
+pub fn expand_prompt_mentions_for_headless_agent(prompt: &str) -> String {
+    expand_prompt_mentions_for_agent(prompt, &std::collections::HashMap::new())
+}
+
 pub fn select_skills_for_run(
     asset_dir: &Path,
     plugins: &[InstalledPlugin],
@@ -3946,5 +4212,114 @@ mod tests {
         cleanup_run_skills(asset_dir.path(), "run-droid");
         assert!(!cursor_dir.exists());
         assert!(!droid_path.exists());
+    }
+
+    #[test]
+    fn prompt_mentions_extract_and_expand_safely() {
+        let prompt = "Dùng @[plugin:codemap] và @[skill:impeccable] kiểm tra @[file:GEMINI ULTRA V2/Hướng_dẫn.sh#L10-L24] cùng @[plugin:codemap].";
+        let extracted = extract_prompt_mentions(prompt);
+        assert_eq!(extracted.plugins, vec!["codemap"]);
+        assert_eq!(extracted.skills, vec!["impeccable"]);
+        assert_eq!(
+            extracted.files,
+            vec!["GEMINI ULTRA V2/Hướng_dẫn.sh#L10-L24"]
+        );
+
+        let expanded = expand_prompt_mentions_for_headless_agent(prompt);
+        assert!(expanded.contains("`@plugin:codemap`"));
+        assert!(expanded.contains("`@skill:impeccable`"));
+        assert!(expanded.contains("`@GEMINI ULTRA V2/Hướng_dẫn.sh#L10-L24`"));
+        assert!(expanded.contains("Explicit @mention in user request"));
+        assert!(expanded.contains("plugin:codemap, skill:impeccable"));
+
+        // Slash commands should not get extra hint appended
+        assert_eq!(
+            expand_prompt_mentions_for_headless_agent("/compact @[plugin:codemap]"),
+            "/compact `@plugin:codemap`"
+        );
+    }
+
+    #[test]
+    fn resolve_mentioned_role_on_demand_respects_roles_and_boards() {
+        let plugins = vec![InstalledPlugin {
+            name: "crew-tools".to_string(),
+            version: "1.0.0".to_string(),
+            source: "local".to_string(),
+            commit: None,
+            tag: None,
+            enabled: true,
+            asset_hash: "abc".to_string(),
+            mcp: vec![PluginMcpEntry {
+                name: "playwright".to_string(),
+                transport: "stdio".to_string(),
+                command: None,
+                args: vec![],
+                url: None,
+                headers: BTreeMap::new(),
+                env: BTreeMap::new(),
+                roles: vec!["crew".to_string()],
+                boards: vec!["proj-1".to_string()],
+                oauth: false,
+                enabled: true,
+                injection_mode: McpInjectionMode::OnDemand,
+                tool_policies: BTreeMap::new(),
+                instructions: None,
+                server_instructions: None,
+            }],
+            skills: vec![PluginSkillEntry {
+                name: "ui-polish".to_string(),
+                path: "skills/ui-polish/SKILL.md".to_string(),
+                roles: vec!["crew".to_string()],
+                boards: vec![],
+                clis: vec![],
+                enabled: true,
+                injection_mode: McpInjectionMode::OnDemand,
+            }],
+            unsupported: vec![],
+            notes: vec![],
+        }];
+
+        let text = "Giao task @[plugin:crew-tools] cùng @[skill:ui-polish]";
+
+        let (crew_mcps, crew_skills) =
+            resolve_mentioned_role_on_demand(&plugins, text, "crew", Some("proj-1"));
+        assert_eq!(crew_mcps, vec!["playwright"]);
+        assert_eq!(crew_skills, vec!["ui-polish"]);
+
+        let (other_board_mcps, other_board_skills) =
+            resolve_mentioned_role_on_demand(&plugins, text, "crew", Some("proj-2"));
+        assert!(other_board_mcps.is_empty());
+        assert_eq!(other_board_skills, vec!["ui-polish"]);
+
+        let (captain_mcps, captain_skills) =
+            resolve_mentioned_role_on_demand(&plugins, text, "captain", Some("proj-1"));
+        assert!(captain_mcps.is_empty());
+        assert!(captain_skills.is_empty());
+    }
+
+    #[test]
+    fn tag_mentions_extract_and_expand_multiline_cleanly() {
+        let prompt = "Kiểm tra @[tag:bug_analysis] trong @[file:src/main.rs] cùng @[tag:missing_tag]";
+        let extracted = extract_prompt_mentions(prompt);
+        assert_eq!(extracted.tags, vec!["bug_analysis", "missing_tag"]);
+        assert_eq!(extracted.files, vec!["src/main.rs"]);
+
+        let mut tags = std::collections::HashMap::new();
+        tags.insert(
+            "bug_analysis".to_string(),
+            "## Checklist\n- [ ] Check A\n- [ ] Check B".to_string(),
+        );
+
+        let expanded = expand_prompt_mentions_for_agent(prompt, &tags);
+        assert_eq!(
+            expanded,
+            "Kiểm tra\n\n## Checklist\n- [ ] Check A\n- [ ] Check B\n\ntrong `@src/main.rs` cùng @missing_tag"
+        );
+
+        let interactive = expand_tag_pill_mentions(prompt, &tags);
+        assert_eq!(
+            interactive,
+            "Kiểm tra\n\n## Checklist\n- [ ] Check A\n- [ ] Check B\n\ntrong @[file:src/main.rs] cùng @missing_tag"
+        );
     }
 }

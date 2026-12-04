@@ -1,15 +1,23 @@
-import { type ElementType, type ReactNode, useMemo } from 'react';
+import {
+  type ElementType,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   CaretDownIcon,
   FileIcon as DefaultFileIcon,
 } from '@phosphor-icons/react';
-import { FileDiff, PatchDiff } from '@pierre/diffs/react';
+import { File as PierreFile, FileDiff, PatchDiff } from '@pierre/diffs/react';
 import {
   parseDiffFromFile,
   type FileContents,
   type FileDiffMetadata,
   type ChangeContent,
+  type SelectedLineRange,
 } from '@pierre/diffs';
 import { cn } from '../lib/cn';
 import { ToolStatusDot, type ToolStatusLike } from './ToolStatusDot';
@@ -102,6 +110,21 @@ const PIERRE_DIFFS_THEME_CSS = `
     --diffs-bg-deletion-hover-override: hsl(12, 30%, 23%) !important;
     
     /* Line numbers */
+    --diffs-fg-number-override: hsl(var(--text-low)) !important;
+  }
+
+  /* Single-file Code Viewer overrides */
+  [data-file][data-theme-type='light'] {
+    --diffs-light-bg: hsl(var(--bg-primary)) !important;
+    --diffs-bg-context-override: hsl(var(--bg-primary)) !important;
+    --diffs-bg-hover-override: hsl(var(--bg-secondary)) !important;
+    --diffs-fg-number-override: hsl(var(--text-low)) !important;
+  }
+
+  [data-file][data-theme-type='dark'] {
+    --diffs-dark-bg: hsl(var(--bg-primary)) !important;
+    --diffs-bg-context-override: hsl(var(--bg-primary)) !important;
+    --diffs-bg-hover-override: hsl(0, 0%, 18%) !important;
     --diffs-fg-number-override: hsl(var(--text-low)) !important;
   }
 `;
@@ -400,4 +423,121 @@ export function DiffViewBody({
   }
 
   return null;
+}
+
+function resolveDotEnvLang(filePath: string): 'dotenv' | undefined {
+  const base = filePath.split('/').pop() ?? filePath;
+  if (
+    /^\.env(?:\.|$)/i.test(base) &&
+    !/\.(?:sh|bash|zsh|bat|cmd|ps1|py|js|mjs|cjs|ts|json|ya?ml|toml|md)$/i.test(
+      base
+    )
+  ) {
+    return 'dotenv';
+  }
+  return undefined;
+}
+
+function toSelectedLineRange(
+  lineStart?: number,
+  lineEnd?: number
+): SelectedLineRange | null {
+  if (!lineStart || !Number.isFinite(lineStart) || lineStart < 1) {
+    return null;
+  }
+  const end =
+    lineEnd && Number.isFinite(lineEnd) && lineEnd >= lineStart
+      ? lineEnd
+      : lineStart;
+  return { start: lineStart, end };
+}
+
+export interface CodeViewBodyProps {
+  filePath: string;
+  contents: string;
+  theme: DiffViewTheme;
+  wrapText?: boolean;
+  lineStart?: number;
+  lineEnd?: number;
+  scrollKey?: string;
+  className?: string;
+  onSelectedLinesChange?: (range: SelectedLineRange | null) => void;
+}
+
+/**
+ * Syntax-highlighted single-file code viewer powered by @pierre/diffs (Shiki).
+ */
+export function CodeViewBody({
+  filePath,
+  contents,
+  theme,
+  wrapText = false,
+  lineStart,
+  lineEnd,
+  scrollKey,
+  className,
+  onSelectedLinesChange,
+}: CodeViewBodyProps) {
+  const [selectedLines, setSelectedLines] = useState<SelectedLineRange | null>(
+    () => toSelectedLineRange(lineStart, lineEnd)
+  );
+  const targetKey = `${scrollKey ?? filePath}:${lineStart ?? ''}:${lineEnd ?? ''}`;
+  const lineStartRef = useRef(lineStart);
+  const targetKeyRef = useRef(targetKey);
+  const scrolledKeyRef = useRef<string | null>(null);
+  const onSelectedLinesChangeRef = useRef(onSelectedLinesChange);
+
+  lineStartRef.current = lineStart;
+  targetKeyRef.current = targetKey;
+  onSelectedLinesChangeRef.current = onSelectedLinesChange;
+
+  useEffect(() => {
+    const nextRange = toSelectedLineRange(lineStart, lineEnd);
+    setSelectedLines(nextRange);
+    onSelectedLinesChangeRef.current?.(nextRange);
+    scrolledKeyRef.current = null;
+  }, [filePath, lineEnd, lineStart, scrollKey]);
+
+  const file = useMemo<FileContents>(() => {
+    const lang = resolveDotEnvLang(filePath);
+    return lang
+      ? { name: filePath, contents, lang }
+      : { name: filePath, contents };
+  }, [contents, filePath]);
+
+  const options = useMemo(
+    () => ({
+      themeType: theme,
+      overflow: wrapText ? ('wrap' as const) : ('scroll' as const),
+      disableFileHeader: true,
+      lineHoverHighlight: 'both' as const,
+      enableLineSelection: true,
+      onLineSelected: (range: SelectedLineRange | null) => {
+        setSelectedLines(range);
+        onSelectedLinesChangeRef.current?.(range);
+      },
+      theme: { dark: 'github-dark', light: 'github-light' } as const,
+      unsafeCSS: PIERRE_DIFFS_THEME_CSS,
+      onPostRender: (node: HTMLElement) => {
+        const targetLine = lineStartRef.current;
+        const currentKey = targetKeyRef.current;
+        if (!targetLine || scrolledKeyRef.current === currentKey) return;
+        const root: DocumentFragment | HTMLElement = node.shadowRoot ?? node;
+        const lineEl = root.querySelector<HTMLElement>(
+          `[data-column-number="${targetLine}"]`
+        );
+        if (lineEl && typeof lineEl.scrollIntoView === 'function') {
+          scrolledKeyRef.current = currentKey;
+          lineEl.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        }
+      },
+    }),
+    [theme, wrapText]
+  );
+
+  return (
+    <div className={cn('w-full', className)}>
+      <PierreFile file={file} options={options} selectedLines={selectedLines} />
+    </div>
+  );
 }

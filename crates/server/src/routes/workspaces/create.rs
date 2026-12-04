@@ -120,8 +120,8 @@ pub async fn create_and_start_workspace(
         prompt,
         attachment_ids,
         kind,
-        mcp_servers,
-        skills,
+        mut mcp_servers,
+        mut skills,
     } = payload;
 
     let mut workspace_prompt = normalize_prompt(&prompt).ok_or_else(|| {
@@ -226,6 +226,44 @@ pub async fn create_and_start_workspace(
 
     let workspace = managed_workspace.workspace.clone();
     tracing::info!("Created workspace {}", workspace.id);
+
+    if kind != Some(WorkspaceKind::Orchestrator) {
+        let mut mention_source = workspace_prompt.clone();
+        if let Some(issue) = &linked_local_issue
+            && let Some(desc) = issue.description.as_deref()
+        {
+            mention_source.push('\n');
+            mention_source.push_str(desc);
+        }
+        if let Ok(plugins) = executors::plugins::read_plugins(&utils::assets::asset_dir()) {
+            let board_id = linked_local_issue.as_ref().map(|i| i.project_id.to_string());
+            let (mentioned_mcps, mentioned_skills) =
+                executors::plugins::resolve_mentioned_role_on_demand(
+                    &plugins,
+                    &mention_source,
+                    "crew",
+                    board_id.as_deref(),
+                );
+            if !mentioned_mcps.is_empty() {
+                let mut merged = mcp_servers.unwrap_or_default();
+                for name in mentioned_mcps {
+                    if !merged.iter().any(|existing| existing == &name) {
+                        merged.push(name);
+                    }
+                }
+                mcp_servers = Some(merged);
+            }
+            if !mentioned_skills.is_empty() {
+                let mut merged = skills.unwrap_or_default();
+                for name in mentioned_skills {
+                    if !merged.iter().any(|existing| existing == &name) {
+                        merged.push(name);
+                    }
+                }
+                skills = Some(merged);
+            }
+        }
+    }
 
     if let Some(ref servers) = mcp_servers
         && let Err(e) = Workspace::set_selected_mcp_servers(pool, workspace.id, servers).await
@@ -546,7 +584,8 @@ async fn project_scope_line(pool: &sqlx::SqlitePool, project_id: Uuid) -> Result
 
     Ok(format!(
         "You are the captain of project \"{}\" (project_id {}; repos: {}). \
-         Work only on this project's board and repos; ignore other projects.{}",
+         Work only on this project's board and repos; ignore other projects. \
+         When the owner references a repo-relative `@path` in chat, inspect it read-only (`Read`/`Grep`/`Glob`) against the project repo paths above (never edit files or run git yourself), and always keep repo-relative paths (not host-absolute paths) in Crew card descriptions so Crew agents stay inside their isolated worktrees.{}",
         project.name, project_id, repos_desc, direct_rule
     ))
 }

@@ -9,6 +9,10 @@ import { useWorkspaceContext } from '@/shared/hooks/useWorkspaceContext';
 import { useAppNavigation } from '@/shared/hooks/useAppNavigation';
 import { useProjectWorkspaceCreateDraft } from '@/shared/hooks/useProjectWorkspaceCreateDraft';
 import { workspacesApi } from '@/shared/lib/api';
+import {
+  isDirectFolderBranch,
+  isDirectWorkspaceRepos,
+} from '@/shared/lib/directFolder';
 import { getWorkspaceDefaults } from '@/shared/lib/workspaceDefaults';
 import {
   buildLinkedIssueCreateState,
@@ -282,14 +286,24 @@ export function IssueWorkspacesSectionContainer({
         return;
       }
 
+      const repos = await workspacesApi
+        .getRepos(localWorkspaceId)
+        .catch(() => []);
+      const isDirectFolder =
+        isDirectFolderBranch(localWorkspace.branch) ||
+        isDirectWorkspaceRepos(repos);
+
       const result = await DeleteWorkspaceDialog.show({
         branchName: localWorkspace.branch,
         hasOpenPR:
-          workspacesWithStats
+          !isDirectFolder &&
+          (workspacesWithStats
             .find(
               (workspace) => workspace.localWorkspaceId === localWorkspaceId
             )
-            ?.prs.some((pr) => pr.status === 'open') ?? false,
+            ?.prs.some((pr) => pr.status === 'open') ??
+            false),
+        isDirectFolder,
         isLinkedToIssue: true,
         linkedIssueSimpleId: getIssue(issueId)?.simple_id,
       });

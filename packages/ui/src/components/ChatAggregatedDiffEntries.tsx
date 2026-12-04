@@ -288,7 +288,9 @@ export function ChatAggregatedDiffEntries({
               />
             )}
           </span>
-          <span className="text-sm text-normal truncate">{filePath}</span>
+          <span className="text-sm text-normal truncate">
+            {filePath?.trim() || 'Tệp đã chỉnh sửa'}
+          </span>
           <span className="text-xs text-low shrink-0">
             · {entries.length} {entries.length === 1 ? 'edit' : 'edits'}
           </span>

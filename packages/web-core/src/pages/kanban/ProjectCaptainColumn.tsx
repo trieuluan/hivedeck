@@ -320,6 +320,7 @@ export function ProjectCaptainColumn({
 
   const agent = status?.executor ? AGENT_LABEL[status.executor] : undefined;
   const hasRepo = (repos?.length ?? 0) > 0;
+  const projectRepoIds = useMemo(() => repos?.map((r) => r.id) ?? [], [repos]);
 
   if (mode === 'dock') {
     return (
@@ -567,6 +568,7 @@ export function ProjectCaptainColumn({
         {status?.workspace_id ? (
           <WorkspaceSessionPanel
             workspaceId={status.workspace_id}
+            fallbackRepoIds={projectRepoIds}
             onClose={() => onModeChange('dock')}
             hideHeader
           />

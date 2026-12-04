@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  ArrowsClockwiseIcon,
   ArrowsOutSimpleIcon,
+  ArrowSquareOutIcon,
+  AtIcon,
   CheckIcon,
+  ClipboardTextIcon,
   CopyIcon,
   DownloadSimpleIcon,
   GlobeIcon,
@@ -12,7 +16,9 @@ import {
   PencilSimpleIcon,
   SpinnerIcon,
 } from '@phosphor-icons/react';
+import { WorkspaceFolderExplorer } from './WorkspaceFolderExplorer';
 import {
+  CodeViewBody,
   DiffViewBody,
   useDiffData,
 } from '@vibe/ui/components/PierreConversationDiff';
@@ -33,6 +39,8 @@ import { useTheme } from '@/shared/hooks/useTheme';
 import { getActualTheme } from '@/shared/lib/theme';
 import { getFileIcon } from '@/shared/lib/fileTypeIcon';
 import { writeClipboardViaBridge } from '@/shared/lib/clipboard';
+import { formatWorkspaceChatFileMention } from '@/shared/lib/workspaceChatMention';
+import { workspaceFileImageUrl } from '@/shared/lib/imagePath';
 import { makeLocalApiRequest } from '@/shared/lib/localApiTransport';
 import { cn } from '@/shared/lib/utils';
 import { useDiffs, useWorkspaceDiffStore } from '@/shared/stores/useWorkspaceDiffStore';
@@ -55,6 +63,9 @@ import {
 import { useUniversalPlanStore } from '@/shared/stores/useUniversalPlanStore';
 import { getPlanWorkflowMeta, isPlanArtifactPath } from '@/shared/lib/planWorkflow';
 import { kanbanApi } from '@/shared/lib/api';
+import { useOpenInEditor } from '@/shared/hooks/useOpenInEditor';
+import { useWorkspaceRepo } from '@/shared/hooks/useWorkspaceRepo';
+import { useWorkspaceContext } from '@/shared/hooks/useWorkspaceContext';
 import { useWorkspacesContext } from '@/shared/hooks/useWorkspacesContext';
 
 interface WorkspaceFileContentResponse {
@@ -110,10 +121,23 @@ function InlineImageViewer({
   const [loadError, setLoadError] = useState(false);
   const [attaching, setAttaching] = useState(false);
   const [attachedOk, setAttachedOk] = useState(false);
+  const [isPanning, setIsPanning] = useState(false);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const panStateRef = useRef<{
+    startX: number;
+    startY: number;
+    scrollLeft: number;
+    scrollTop: number;
+  } | null>(null);
+  const didDragRef = useRef(false);
 
   const src =
     tab.imageUrl ??
-    (tab.issueId && tab.path ? fileUrl(tab.issueId, tab.path) : '');
+    (tab.kind === 'artifact' && tab.issueId && tab.path
+      ? fileUrl(tab.issueId, tab.path)
+      : tab.path
+        ? workspaceFileImageUrl(workspaceId, tab.path, tab.sessionId)
+        : '');
 
   useEffect(() => {
     setZoomMode('fit');
@@ -121,13 +145,24 @@ function InlineImageViewer({
     setDimensions(null);
     setLoadError(false);
     setAttachedOk(false);
+    setIsPanning(false);
+    panStateRef.current = null;
+    didDragRef.current = false;
   }, [src, tab.id]);
+
+  useEffect(() => {
+    if (zoomMode !== 'actual') {
+      setIsPanning(false);
+      panStateRef.current = null;
+      didDragRef.current = false;
+    }
+  }, [zoomMode]);
 
   const handleAttachToChat = async () => {
     if (!src || attaching) return;
     setAttaching(true);
     try {
-      const response = await fetch(src, { cache: 'no-store' });
+      const response = await makeLocalApiRequest(src, { cache: 'no-store' });
       if (!response.ok) return;
       const blob = await response.blob();
       const filename =
@@ -166,7 +201,7 @@ function InlineImageViewer({
   };
 
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-primary">
+    <div className="flex h-full min-w-0 flex-col overflow-hidden bg-primary">
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border bg-secondary/30 px-3 text-xs">
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate font-ibm-plex-mono font-medium text-high">
@@ -292,40 +327,98 @@ function InlineImageViewer({
         </div>
       </div>
 
-      <div className="flex flex-1 min-h-0 items-center justify-center overflow-auto bg-secondary/20 p-4">
-        {loadError || !src ? (
-          <div className="text-xs text-error">Không thể tải ảnh xem trước.</div>
-        ) : (
-          <img
-            src={src}
-            alt={tab.title}
-            onClick={() => {
-              setZoomMode((m) => (m === 'fit' ? 'actual' : 'fit'));
-              setZoomScale(1);
-            }}
-            onLoad={(e) =>
-              setDimensions({
-                w: e.currentTarget.naturalWidth,
-                h: e.currentTarget.naturalHeight,
-              })
-            }
-            onError={() => setLoadError(true)}
-            style={
-              zoomMode === 'actual' && dimensions
-                ? {
-                    width: Math.round(dimensions.w * zoomScale),
-                    height: Math.round(dimensions.h * zoomScale),
-                  }
-                : undefined
-            }
-            className={cn(
-              'rounded-md border border-border bg-primary shadow-md transition-transform',
-              zoomMode === 'fit'
-                ? 'max-h-full max-w-full cursor-zoom-in object-contain'
-                : 'max-h-none max-w-none shrink-0 cursor-zoom-out'
-            )}
-          />
+      <div
+        ref={viewportRef}
+        onMouseDown={(e) => {
+          if (zoomMode !== 'actual' || e.button !== 0 || loadError || !src)
+            return;
+          const viewport = viewportRef.current;
+          if (!viewport) return;
+          didDragRef.current = false;
+          panStateRef.current = {
+            startX: e.clientX,
+            startY: e.clientY,
+            scrollLeft: viewport.scrollLeft,
+            scrollTop: viewport.scrollTop,
+          };
+        }}
+        onMouseMove={(e) => {
+          const pan = panStateRef.current;
+          const viewport = viewportRef.current;
+          if (!pan || !viewport) return;
+          const dx = e.clientX - pan.startX;
+          const dy = e.clientY - pan.startY;
+          if (!didDragRef.current && Math.hypot(dx, dy) > 4) {
+            didDragRef.current = true;
+            setIsPanning(true);
+          }
+          if (didDragRef.current) {
+            viewport.scrollLeft = pan.scrollLeft - dx;
+            viewport.scrollTop = pan.scrollTop - dy;
+          }
+        }}
+        onMouseUp={() => {
+          panStateRef.current = null;
+          setIsPanning(false);
+        }}
+        onMouseLeave={() => {
+          panStateRef.current = null;
+          setIsPanning(false);
+        }}
+        className={cn(
+          'flex flex-1 min-h-0 min-w-0 overflow-auto bg-secondary/20',
+          zoomMode === 'actual' &&
+            (isPanning ? 'cursor-grabbing select-none' : 'cursor-grab')
         )}
+      >
+        <div
+          className={cn(
+            'm-auto flex items-center justify-center p-4',
+            zoomMode === 'fit' ? 'h-full w-full' : 'shrink-0'
+          )}
+        >
+          {loadError || !src ? (
+            <div className="text-xs text-error">Không thể tải ảnh xem trước.</div>
+          ) : (
+            <img
+              src={src}
+              alt={tab.title}
+              draggable={false}
+              onClick={() => {
+                if (didDragRef.current) {
+                  didDragRef.current = false;
+                  return;
+                }
+                setZoomMode((m) => (m === 'fit' ? 'actual' : 'fit'));
+                setZoomScale(1);
+              }}
+              onLoad={(e) =>
+                setDimensions({
+                  w: e.currentTarget.naturalWidth,
+                  h: e.currentTarget.naturalHeight,
+                })
+              }
+              onError={() => setLoadError(true)}
+              style={
+                zoomMode === 'actual' && dimensions
+                  ? {
+                      width: Math.round(dimensions.w * zoomScale),
+                      height: Math.round(dimensions.h * zoomScale),
+                    }
+                  : undefined
+              }
+              className={cn(
+                'rounded-md border border-border bg-primary shadow-md transition-transform',
+                zoomMode === 'fit'
+                  ? 'max-h-full max-w-full cursor-zoom-in object-contain'
+                  : cn(
+                      'max-h-none max-w-none shrink-0',
+                      isPanning ? 'cursor-grabbing' : 'cursor-grab'
+                    )
+              )}
+            />
+          )}
+        </div>
       </div>
     </div>
   );
@@ -502,7 +595,7 @@ function InlineArtifactDocViewer({
   );
 
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-primary">
+    <div className="flex h-full min-w-0 flex-col overflow-hidden bg-primary">
       {isPlanTab && (
         <div
           className={cn(
@@ -688,9 +781,15 @@ function InlineArtifactDocViewer({
             />
           </div>
         ) : (
-          <pre className="whitespace-pre-wrap break-words font-ibm-plex-mono text-xs leading-relaxed text-normal select-text">
-            {displayedText}
-          </pre>
+          <CodeViewBody
+            filePath={tab.path}
+            contents={displayedText}
+            theme={actualTheme}
+            wrapText
+            lineStart={tab.lineStart}
+            lineEnd={tab.lineEnd}
+            scrollKey={`${tab.id}:${docSubMode}`}
+          />
         )}
       </div>
     </div>
@@ -710,8 +809,25 @@ function InlineWorkspaceFileViewer({
   const diffs = useDiffs();
   const updateTab = useWorkbenchInspectorStore((s) => s.updateInspectorTab);
   const { openAuxiliaryTab } = useWorkspacePanelState(workspaceId);
+  const fileIndexLookup = useWorkspaceFileIndex(workspaceId);
+  const { repos } = useWorkspaceRepo(workspaceId);
+  const queryClient = useQueryClient();
+  const { activeWorkspaces } = useWorkspaceContext();
+  const openInEditor = useOpenInEditor(workspaceId);
   const [copied, setCopied] = useState(false);
-  const lineRefs = useRef<Record<number, HTMLDivElement | null>>({});
+  const [copiedPath, setCopiedPath] = useState(false);
+  const [insertedToChat, setInsertedToChat] = useState(false);
+  const [wrapLines, setWrapLines] = useState(false);
+  const [selectedCodeLines, setSelectedCodeLines] = useState<{
+    start: number;
+    end: number;
+  } | null>(null);
+
+  const isWorkspaceRunning = useMemo(
+    () => activeWorkspaces.some((w) => w.id === workspaceId && w.isRunning),
+    [activeWorkspaces, workspaceId]
+  );
+  const wasRunningRef = useRef(isWorkspaceRunning);
 
   const matchedDiff = useMemo(
     () => findMatchingDiffForPath(diffs, tab.path),
@@ -721,6 +837,10 @@ function InlineWorkspaceFileViewer({
   // Default to Diff first whenever file has Git changes (User Decision #1)
   const effectiveSubMode: 'diff' | 'code' =
     matchedDiff && (tab.codeSubMode ?? 'diff') === 'diff' ? 'diff' : 'code';
+  const isMarkdownFile = /\.(?:md|mdx|markdown)$/i.test(tab.path);
+  const isSvgFile = /\.svg$/i.test(tab.path);
+  const effectiveMdMode: 'rendered' | 'raw' =
+    tab.docSubMode ?? (tab.lineStart ? 'raw' : 'rendered');
 
   const diffData = useDiffData(
     matchedDiff && !matchedDiff.contentOmitted
@@ -737,7 +857,9 @@ function InlineWorkspaceFileViewer({
   const {
     data: fileResponse,
     isLoading,
+    isFetching,
     error,
+    refetch,
   } = useQuery<WorkspaceFileContentResponse>({
     queryKey: ['workbench-file-content', workspaceId, tab.path, tab.sessionId],
     queryFn: async () => {
@@ -756,21 +878,64 @@ function InlineWorkspaceFileViewer({
       return body.data as WorkspaceFileContentResponse;
     },
     enabled: Boolean(workspaceId && tab.path) && effectiveSubMode === 'code',
+    refetchInterval: isWorkspaceRunning ? 2500 : false,
   });
 
-  const codeLines = useMemo(() => {
-    if (!fileResponse?.content) return [];
-    return fileResponse.content.split(/\r?\n/);
-  }, [fileResponse?.content]);
-
   useEffect(() => {
-    if (effectiveSubMode !== 'code' || !tab.lineStart || codeLines.length === 0)
-      return;
-    const targetEl = lineRefs.current[tab.lineStart];
-    if (targetEl && typeof targetEl.scrollIntoView === 'function') {
-      targetEl.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    if (wasRunningRef.current && !isWorkspaceRunning) {
+      if (effectiveSubMode === 'code') {
+        void refetch();
+      }
+      void queryClient.invalidateQueries({
+        queryKey: ['workbench-folder-files', workspaceId],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ['workspace-file-index', workspaceId],
+      });
     }
-  }, [codeLines.length, effectiveSubMode, tab.id, tab.lineStart]);
+    wasRunningRef.current = isWorkspaceRunning;
+  }, [effectiveSubMode, isWorkspaceRunning, queryClient, refetch, workspaceId]);
+
+  const resolveCodeFile = useMemo(
+    () => (rawCode: string): MarkdownResolvedCodeFile | null => {
+      const target = resolveInlineCodeFileTarget(rawCode, {
+        findMatchingDiffPath: (candidatePath) => {
+          const match = findMatchingDiffForPath(diffs, candidatePath);
+          return match?.newPath ?? match?.oldPath ?? null;
+        },
+        lookup: fileIndexLookup,
+      });
+      if (!target) return null;
+      const hashMatch = /#L(\d+)/i.exec(target);
+      const path = hashMatch ? target.slice(0, hashMatch.index) : target;
+      const lineStart = hashMatch
+        ? Number.parseInt(hashMatch[1], 10)
+        : undefined;
+      return {
+        path,
+        ...(lineStart && Number.isFinite(lineStart) ? { lineStart } : {}),
+      };
+    },
+    [diffs, fileIndexLookup]
+  );
+
+  const handleOpenCodeFile = useCallback(
+    (resolved: MarkdownResolvedCodeFile) => {
+      openInWorkbench(workspaceId, {
+        type: 'file',
+        path: resolved.path,
+        sessionId: tab.sessionId,
+        lineStart: resolved.lineStart,
+        hasDiff: Boolean(findMatchingDiffForPath(diffs, resolved.path)),
+      });
+    },
+    [diffs, tab.sessionId, workspaceId]
+  );
+
+  const isShowingRenderedPreview =
+    effectiveSubMode === 'code' &&
+    (isMarkdownFile || isSvgFile) &&
+    effectiveMdMode === 'rendered';
 
   const FileIcon = useMemo(
     () => getFileIcon(tab.path, actualTheme),
@@ -790,11 +955,36 @@ function InlineWorkspaceFileViewer({
     window.setTimeout(() => setCopied(false), 1200);
   };
 
+  const handleInsertToChat = () => {
+    const startLine = selectedCodeLines?.start ?? tab.lineStart;
+    const endLine = selectedCodeLines?.end ?? tab.lineEnd;
+    const refText = formatWorkspaceChatFileMention(displayPath, {
+      singleRepoName: repos.length === 1 ? repos[0].name : null,
+      defaultWorkingDir: repos.length === 1 ? repos[0].default_working_dir : null,
+      lineStart: startLine,
+      lineEnd: endLine,
+    });
+    if (!refText) return;
+    window.dispatchEvent(
+      new CustomEvent('hivedeck:insert-chat-markdown', {
+        detail: { workspaceId, markdown: refText },
+      })
+    );
+    setInsertedToChat(true);
+    window.setTimeout(() => setInsertedToChat(false), 1500);
+  };
+
+  const handleCopyPath = async () => {
+    await writeClipboardViaBridge(displayPath);
+    setCopiedPath(true);
+    window.setTimeout(() => setCopiedPath(false), 1200);
+  };
+
   const additions = matchedDiff?.additions ?? diffData.additions;
   const deletions = matchedDiff?.deletions ?? diffData.deletions;
 
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-primary">
+    <div className="flex h-full min-w-0 flex-col overflow-hidden bg-primary">
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border bg-secondary/30 px-3 text-xs">
         <div className="flex min-w-0 items-center gap-1.5">
           <FileIcon className="size-4 shrink-0" />
@@ -815,6 +1005,45 @@ function InlineWorkspaceFileViewer({
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          {(isMarkdownFile || isSvgFile) && (
+            <div className="inline-flex rounded-sm border border-border bg-primary p-0.5">
+              <button
+                type="button"
+                onClick={() =>
+                  updateTab(workspaceId, tab.id, {
+                    codeSubMode: 'code',
+                    docSubMode: 'rendered',
+                  })
+                }
+                className={cn(
+                  'rounded-sm px-2 py-0.5 text-xs font-medium transition-colors',
+                  effectiveSubMode === 'code' && effectiveMdMode === 'rendered'
+                    ? 'bg-brand text-white'
+                    : 'text-low hover:text-normal'
+                )}
+              >
+                Preview
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  updateTab(workspaceId, tab.id, {
+                    codeSubMode: 'code',
+                    docSubMode: 'raw',
+                  })
+                }
+                className={cn(
+                  'rounded-sm px-2 py-0.5 text-xs font-medium transition-colors',
+                  effectiveSubMode === 'code' && effectiveMdMode === 'raw'
+                    ? 'bg-brand text-white'
+                    : 'text-low hover:text-normal'
+                )}
+              >
+                Code
+              </button>
+            </div>
+          )}
+
           {matchedDiff ? (
             <div className="inline-flex rounded-sm border border-border bg-primary p-0.5">
               <button
@@ -854,9 +1083,92 @@ function InlineWorkspaceFileViewer({
               </button>
             </div>
           ) : (
-            <span className="hidden sm:inline-flex rounded-sm border border-border bg-primary/60 px-2 py-0.5 font-ibm-plex-mono text-[11px] text-low">
-              Read-only
+            !(isMarkdownFile || isSvgFile) && (
+              <span className="hidden sm:inline-flex rounded-sm border border-border bg-primary/60 px-2 py-0.5 font-ibm-plex-mono text-[11px] text-low">
+                Read-only
+              </span>
+            )
+          )}
+
+          {effectiveSubMode === 'code' &&
+            !isShowingRenderedPreview &&
+            !fileResponse?.is_binary &&
+            !isLoading &&
+            !error && (
+              <button
+                type="button"
+                onClick={() => setWrapLines((v) => !v)}
+                title={
+                  wrapLines
+                    ? 'Tắt tự xuống dòng (Word Wrap)'
+                    : 'Bật tự xuống dòng (Word Wrap)'
+                }
+                className={cn(
+                  'inline-flex h-7 items-center rounded-sm border px-2 text-xs transition-colors',
+                  wrapLines
+                    ? 'border-brand/50 bg-brand/15 text-brand font-medium'
+                    : 'border-border bg-primary text-low hover:text-normal'
+                )}
+              >
+                Wrap
+              </button>
+            )}
+
+          <button
+            type="button"
+            onClick={handleInsertToChat}
+            title="Chèn @đường_dẫn (kèm dòng đang chọn) vào ô nhập Chat"
+            className="inline-flex h-7 items-center gap-1 rounded-sm border border-sky-500/35 bg-sky-500/10 px-2 text-xs font-medium text-sky-300 transition-colors hover:bg-sky-500/20"
+          >
+            {insertedToChat ? (
+              <CheckIcon className="size-3.5 text-emerald-400" weight="bold" />
+            ) : (
+              <AtIcon className="size-3.5" weight="bold" />
+            )}
+            <span className="hidden md:inline">
+              {insertedToChat ? 'Đã chèn' : 'Chat'}
             </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleCopyPath()}
+            title="Copy đường dẫn tệp"
+            aria-label="Copy đường dẫn tệp"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-sm border border-border bg-primary text-low hover:text-normal transition-colors"
+          >
+            {copiedPath ? (
+              <CheckIcon className="size-3.5 text-emerald-400" weight="bold" />
+            ) : (
+              <ClipboardTextIcon className="size-3.5" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void openInEditor({ filePath: displayPath })}
+            title="Mở trong Editor / IDE"
+            aria-label="Mở trong Editor / IDE"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-sm border border-border bg-primary text-low hover:text-normal transition-colors"
+          >
+            <ArrowSquareOutIcon className="size-3.5" />
+          </button>
+
+          {effectiveSubMode === 'code' && (
+            <button
+              type="button"
+              onClick={() => void refetch()}
+              title="Làm mới nội dung tệp"
+              aria-label="Làm mới nội dung tệp"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-sm border border-border bg-primary text-low hover:text-normal transition-colors"
+            >
+              <ArrowsClockwiseIcon
+                className={cn(
+                  'size-3.5',
+                  isFetching && !isLoading && 'animate-spin text-sky-400'
+                )}
+              />
+            </button>
           )}
 
           {copySource && (
@@ -921,46 +1233,47 @@ function InlineWorkspaceFileViewer({
               Đây là tệp nhị phân ({formatBytes(fileResponse.size_bytes)}),
               không hiển thị dạng văn bản.
             </div>
-          ) : (
-            <div className="min-w-max font-ibm-plex-mono text-xs leading-5 select-text">
+          ) : isSvgFile &&
+            effectiveMdMode === 'rendered' &&
+            fileResponse?.content ? (
+            <div className="flex h-full min-h-[240px] items-center justify-center p-6">
+              <img
+                src={`data:image/svg+xml;utf8,${encodeURIComponent(fileResponse.content)}`}
+                alt={displayPath}
+                className="max-h-[70vh] max-w-full rounded-md border border-border bg-secondary/20 p-4 object-contain"
+              />
+            </div>
+          ) : isMarkdownFile && effectiveMdMode === 'rendered' ? (
+            <div className="mx-auto max-w-[820px] px-6 py-4">
               {fileResponse?.truncated && (
-                <div className="mx-3 mb-2 rounded-sm border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-300">
+                <div className="mb-3 rounded-sm border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-300">
                   Tệp lớn hơn 1 MiB — đang hiển thị phần đầu tệp.
                 </div>
               )}
-              {codeLines.map((lineText, idx) => {
-                const lineNum = idx + 1;
-                const endLine = tab.lineEnd ?? tab.lineStart ?? -1;
-                const isHighlighted = Boolean(
-                  tab.lineStart && lineNum >= tab.lineStart && lineNum <= endLine
-                );
-                return (
-                  <div
-                    key={lineNum}
-                    ref={(node) => {
-                      lineRefs.current[lineNum] = node;
-                    }}
-                    className={cn(
-                      'flex items-start px-3 hover:bg-secondary/40',
-                      isHighlighted
-                        ? 'border-l-2 border-brand bg-brand/15'
-                        : 'border-l-2 border-transparent'
-                    )}
-                  >
-                    <span
-                      className={cn(
-                        'w-12 shrink-0 select-none pr-3 text-right tabular-nums',
-                        isHighlighted ? 'font-semibold text-brand' : 'text-low'
-                      )}
-                    >
-                      {lineNum}
-                    </span>
-                    <span className="whitespace-pre text-normal">
-                      {lineText || ' '}
-                    </span>
-                  </div>
-                );
-              })}
+              <MarkdownPreview
+                content={fileResponse?.content ?? ''}
+                theme={actualTheme}
+                resolveCodeFile={resolveCodeFile}
+                onOpenCodeFile={handleOpenCodeFile}
+              />
+            </div>
+          ) : (
+            <div className="px-1">
+              {fileResponse?.truncated && (
+                <div className="mx-2 mb-2 rounded-sm border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-300">
+                  Tệp lớn hơn 1 MiB — đang hiển thị phần đầu tệp.
+                </div>
+              )}
+              <CodeViewBody
+                filePath={displayPath}
+                contents={fileResponse?.content ?? ''}
+                theme={actualTheme}
+                wrapText={wrapLines}
+                lineStart={tab.lineStart}
+                lineEnd={tab.lineEnd}
+                scrollKey={`${tab.id}:${tab.lineStart ?? 0}:${tab.lineEnd ?? 0}`}
+                onSelectedLinesChange={setSelectedCodeLines}
+              />
             </div>
           )}
         </div>
@@ -976,35 +1289,32 @@ export function WorkbenchInspectorContainer({
   const tabs = useWorkbenchInspectorStore(
     (s) => s.tabsByWorkspace[workspaceId]
   );
-  const activeTabId = useWorkbenchInspectorStore(
-    (s) => s.activeTabIdByWorkspace[workspaceId] ?? ''
+  const rawActiveTabId = useWorkbenchInspectorStore(
+    (s) => s.activeTabIdByWorkspace[workspaceId]
   );
 
   const activeTab = useMemo(() => {
     const list = tabs ?? [];
-    return list.find((t) => t.id === activeTabId) ?? list[0];
-  }, [activeTabId, tabs]);
+    if (rawActiveTabId === '') return undefined;
+    if (rawActiveTabId) {
+      return list.find((t) => t.id === rawActiveTabId) ?? list[0];
+    }
+    return list[0];
+  }, [rawActiveTabId, tabs]);
 
   if (!activeTab) {
     return (
-      <div
-        className={cn(
-          'flex h-full items-center justify-center p-6 text-xs text-low',
-          className
-        )}
-      >
-        Chọn một tệp, ảnh hoặc artifact trong Chat để xem tại đây.
-      </div>
+      <WorkspaceFolderExplorer workspaceId={workspaceId} className={className} />
     );
   }
 
   const showAsImage =
     activeTab.kind === 'image' ||
-    (activeTab.kind === 'artifact' &&
+    ((activeTab.kind === 'artifact' || activeTab.kind === 'file') &&
       isImageFileOrMime(activeTab.path, activeTab.mime));
 
   return (
-    <div className={cn('h-full min-h-0 flex flex-col', className)}>
+    <div className={cn('h-full min-h-0 min-w-0 flex flex-col', className)}>
       {showAsImage ? (
         <InlineImageViewer
           key={activeTab.id}

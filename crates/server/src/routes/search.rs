@@ -15,6 +15,7 @@ use crate::{DeploymentImpl, error::ApiError};
 
 #[derive(Debug, Deserialize)]
 pub struct MultiRepoSearchQuery {
+    #[serde(default)]
     pub q: String,
     #[serde(default)]
     pub mode: SearchMode,
@@ -37,12 +38,6 @@ pub async fn search_files(
         return Err(ApiError::BadRequest(
             "repo_ids parameter is required".to_string(),
         ));
-    }
-
-    if query.q.trim().is_empty() {
-        return Ok(ResponseJson(ApiResponse::error(
-            "Query parameter 'q' is required and cannot be empty",
-        )));
     }
 
     let repos = Repo::find_by_ids(&deployment.db().pool, &repo_ids).await?;

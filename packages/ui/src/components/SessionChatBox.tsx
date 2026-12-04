@@ -221,6 +221,7 @@ interface SessionChatBoxProps<TExecutor extends string = string> {
   localAttachments?: LocalAttachmentMetadata[];
   onPrCommentClick?: () => void;
   onViewCode?: () => void;
+  viewFilesLabel?: string;
   onOpenWorkspace?: () => void;
   onScrollToPreviousMessage?: () => void;
   userMessageTurns?: TurnNavigationItem[];
@@ -304,6 +305,7 @@ export function SessionChatBox<TExecutor extends string = string>({
   localAttachments,
   onPrCommentClick,
   onViewCode,
+  viewFilesLabel,
   onOpenWorkspace,
   onScrollToPreviousMessage,
   userMessageTurns,
@@ -1037,27 +1039,37 @@ export function SessionChatBox<TExecutor extends string = string>({
                       onClick={onViewCode}
                       className="min-w-0"
                     >
-                      <span className="text-sm space-x-half whitespace-nowrap truncate">
-                        <span>
-                          {t("diff.filesChanged", { count: filesChanged })}
+                      {viewFilesLabel ? (
+                        <span className="text-sm whitespace-nowrap truncate text-sky-300">
+                          {viewFilesLabel}
                         </span>
-                        {(linesAdded !== undefined ||
-                          linesRemoved !== undefined) && (
-                          <span className="space-x-half">
-                            {linesAdded !== undefined && (
-                              <span className="text-success">
-                                +{linesAdded}
-                              </span>
-                            )}
-                            {linesRemoved !== undefined && (
-                              <span className="text-error">
-                                -{linesRemoved}
-                              </span>
-                            )}
+                      ) : (
+                        <span className="text-sm space-x-half whitespace-nowrap truncate">
+                          <span>
+                            {t("diff.filesChanged", { count: filesChanged })}
                           </span>
-                        )}
-                      </span>
+                          {(linesAdded !== undefined ||
+                            linesRemoved !== undefined) && (
+                            <span className="space-x-half">
+                              {linesAdded !== undefined && (
+                                <span className="text-success">
+                                  +{linesAdded}
+                                </span>
+                              )}
+                              {linesRemoved !== undefined && (
+                                <span className="text-error">
+                                  -{linesRemoved}
+                                </span>
+                              )}
+                            </span>
+                          )}
+                        </span>
+                      )}
                     </PrimaryButton>
+                  ) : viewFilesLabel ? (
+                    <span className="text-sm text-sky-300/90 whitespace-nowrap truncate min-w-0">
+                      {viewFilesLabel}
+                    </span>
                   ) : (
                     <span className="text-sm text-low space-x-half whitespace-nowrap truncate min-w-0">
                       <span>

@@ -660,9 +660,9 @@
   },
   "ship": {
     "button": "Merge",
-    "acceptFindings": "Hoàn thành",
-    "acceptConfirmTitle": "Chấp nhận kết quả & hoàn tất card?",
-    "acceptConfirmMessage": "Chuyển card sang Done mà không chạy git merge.",
+    "acceptFindings": "Hoàn thành thẻ",
+    "acceptConfirmTitle": "Đánh dấu hoàn thành thẻ?",
+    "acceptConfirmMessage": "Chuyển thẻ sang Done (không chạy git merge).",
     "merging": "Đang merge…",
     "confirmTitle": "Merge card này?",
     "confirmMessage": "HiveDeck sẽ commit phần còn sót, rebase lên branch đích nếu cần, merge thay đổi, push branch, lưu trữ workspace và chuyển card sang Done.",

@@ -428,13 +428,31 @@ export function InReviewApprovalPopup({
   const isApproved = effectiveHasCodeChanges
     ? gitUnlocked
     : Boolean(issue.approval_scope && issue.approval_owner);
+  const hasRunningWorkspace = workspaces.some((w) => w.isRunning);
 
   if (!effectiveHasCodeChanges) {
+    if (isApproved) {
+      return (
+        <span
+          className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded border border-emerald-500/30 bg-emerald-500/15 px-2.5 text-xs font-medium text-emerald-300"
+          title="Thẻ đã được đánh dấu hoàn thành"
+        >
+          <CheckIcon className="size-3.5" weight="bold" />
+          {t('review.completedTask', 'Đã hoàn thành')}
+        </span>
+      );
+    }
+
     return (
       <button
         type="button"
-        disabled={runningAction !== null}
+        disabled={runningAction !== null || hasRunningWorkspace}
         aria-busy={runningAction === 'approve'}
+        title={
+          hasRunningWorkspace
+            ? 'Agent đang chạy — chờ hoàn tất trước khi đánh dấu xong thẻ'
+            : 'Đánh dấu hoàn thành thẻ và chuyển sang Done'
+        }
         onMouseDown={(event) => event.stopPropagation()}
         onPointerDown={(event) => event.stopPropagation()}
         onClick={(event) => {
@@ -451,7 +469,7 @@ export function InReviewApprovalPopup({
         ) : (
           <CheckIcon className="size-3.5" weight="bold" />
         )}
-        {t('review.approveAndComplete', 'Duyệt & Hoàn thành')}
+        {t('review.completeTask', 'Hoàn thành thẻ')}
       </button>
     );
   }

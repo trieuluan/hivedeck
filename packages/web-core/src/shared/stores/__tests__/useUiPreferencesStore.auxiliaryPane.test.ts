@@ -153,4 +153,49 @@ describe('useUiPreferencesStore & useBrowserTabsStore', () => {
         .rightMainPanelMode
     ).toBe('changes');
   });
+
+  it('keeps inspector mode with Folder Explorer active when Direct Folder returns after closing last tab', () => {
+    const wsId = 'ws-inspector-direct-close';
+    useWorkbenchInspectorStore.setState({
+      tabsByWorkspace: {},
+      activeTabIdByWorkspace: {},
+    });
+
+    openInWorkbench(wsId, {
+      type: 'file',
+      path: 'README.md',
+      hasDiff: false,
+    });
+    openInWorkbench(wsId, {
+      type: 'file',
+      path: 'shot.png',
+      hasDiff: false,
+    });
+
+    let state = useWorkbenchInspectorStore.getState();
+    const tabs = state.tabsByWorkspace[wsId] ?? [];
+    expect(tabs.length).toBe(2);
+    expect(state.activeTabIdByWorkspace[wsId]).toBe(tabs[1].id);
+
+    state.closeInspectorTab(wsId, tabs[1].id);
+    state = useWorkbenchInspectorStore.getState();
+    expect(state.activeTabIdByWorkspace[wsId]).toBe(tabs[0].id);
+
+    const remainingBeforeLast = state.tabsByWorkspace[wsId] ?? [];
+    const closingLast =
+      remainingBeforeLast.length === 1 &&
+      remainingBeforeLast[0]?.id === tabs[0].id;
+    expect(closingLast).toBe(true);
+
+    state.closeInspectorTab(wsId, tabs[0].id);
+    state.setActiveInspectorTab(wsId, '');
+
+    expect(
+      useWorkbenchInspectorStore.getState().activeTabIdByWorkspace[wsId]
+    ).toBe('');
+    expect(
+      useUiPreferencesStore.getState().getWorkspacePanelState(wsId)
+        .rightMainPanelMode
+    ).toBe('inspector');
+  });
 });

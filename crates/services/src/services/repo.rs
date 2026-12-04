@@ -379,11 +379,14 @@ impl RepoService {
         query: &SearchQuery,
     ) -> Result<Vec<SearchResult>> {
         let query_str = query.q.trim();
-        if query_str.is_empty() || repositories.is_empty() {
+        if repositories.is_empty() {
             return Ok(vec![]);
         }
 
-        // Search in parallel and prefix paths with repo name
+        let multi_repo = repositories.len() > 1;
+
+        // Search in parallel; prefix paths with repo name only in multi-repo setups
+        // so single-repo relative paths match `Session::resolve_agent_working_dir`.
         let search_futures: Vec<_> = repositories
             .iter()
             .map(|repo| {
@@ -409,27 +412,37 @@ impl RepoService {
         let mut all_results: Vec<SearchResult> = repo_results
             .into_iter()
             .flat_map(|(repo_name, results)| {
-                results.into_iter().map(move |r| SearchResult {
-                    path: format!("{}/{}", repo_name, r.path),
-                    is_file: r.is_file,
-                    match_type: r.match_type.clone(),
-                    score: r.score,
+                results.into_iter().map(move |r| {
+                    let clean_path = r.path.replace('\\', "/");
+                    let path = if multi_repo {
+                        format!("{}/{}", repo_name, clean_path)
+                    } else {
+                        clean_path
+                    };
+                    SearchResult {
+                        path,
+                        is_file: r.is_file,
+                        match_type: r.match_type.clone(),
+                        score: r.score,
+                    }
                 })
             })
             .collect();
 
-        all_results.sort_by(|a, b| {
-            let priority = |m: &SearchMatchType| match m {
-                SearchMatchType::FileName => 0,
-                SearchMatchType::DirectoryName => 1,
-                SearchMatchType::FullPath => 2,
-            };
-            priority(&a.match_type)
-                .cmp(&priority(&b.match_type))
-                .then_with(|| b.score.cmp(&a.score)) // Higher scores first
-        });
+        if !query_str.is_empty() {
+            all_results.sort_by(|a, b| {
+                let priority = |m: &SearchMatchType| match m {
+                    SearchMatchType::FileName => 0,
+                    SearchMatchType::DirectoryName => 1,
+                    SearchMatchType::FullPath => 2,
+                };
+                priority(&a.match_type)
+                    .cmp(&priority(&b.match_type))
+                    .then_with(|| b.score.cmp(&a.score)) // Higher scores first
+            });
+        }
 
-        all_results.truncate(10);
+        all_results.truncate(15);
         Ok(all_results)
     }
 }
@@ -548,6 +561,91 @@ mod tests {
         assert_eq!(
             created.default_target_branch.as_deref(),
             Some(DIRECT_FOLDER_TARGET_BRANCH)
+        );
+    }
+
+    #[tokio::test]
+    async fn search_files_respects_single_vs_multi_repo_empty_query_and_direct_ignores() {
+        let pool = test_pool().await;
+        let svc = RepoService::new();
+        let git = GitService::new();
+        let cache = super::super::file_search::FileSearchCache::new();
+
+        let dir_a = TempDir::new().expect("temp dir a");
+        std::fs::write(dir_a.path().join(".gitignore"), "ignored.log\n").expect("gitignore");
+        std::fs::write(dir_a.path().join("README.md"), "# Hello\n").expect("readme");
+        std::fs::write(dir_a.path().join("ignored.log"), "secret").expect("ignored");
+        std::fs::create_dir_all(dir_a.path().join("src")).expect("src dir");
+        std::fs::write(dir_a.path().join("src/main.py"), "print(1)\n").expect("main.py");
+        std::fs::create_dir_all(dir_a.path().join(".venv/lib")).expect("venv dir");
+        std::fs::write(dir_a.path().join(".venv/lib/site.py"), "# skip\n").expect("site.py");
+
+        let dir_b = TempDir::new().expect("temp dir b");
+        std::fs::write(dir_b.path().join("package.json"), "{}\n").expect("package.json");
+        std::fs::create_dir_all(dir_b.path().join("app")).expect("app dir");
+        std::fs::write(dir_b.path().join("app/index.ts"), "export {};\n").expect("index.ts");
+
+        let repo_a = svc
+            .register_with_options(
+                &pool,
+                &git,
+                &dir_a.path().to_string_lossy(),
+                Some("folder-a"),
+                Some(RegisterRepoMode::Direct),
+                None,
+            )
+            .await
+            .expect("register direct folder a");
+        let repo_b = svc
+            .register_with_options(
+                &pool,
+                &git,
+                &dir_b.path().to_string_lossy(),
+                Some("folder-b"),
+                Some(RegisterRepoMode::Direct),
+                None,
+            )
+            .await
+            .expect("register direct folder b");
+
+        // Empty query returns initial suggested files without repo prefix in single-repo mode
+        let empty_single = svc
+            .search_files(
+                &cache,
+                std::slice::from_ref(&repo_a),
+                &super::super::file_search::SearchQuery {
+                    q: "".to_string(),
+                    mode: super::super::file_search::SearchMode::TaskForm,
+                },
+            )
+            .await
+            .expect("empty query single repo");
+        assert!(empty_single.iter().any(|r| r.path == "README.md"));
+        assert!(empty_single.iter().any(|r| r.path == "src/main.py"));
+        assert!(!empty_single.iter().any(|r| r.path.contains(".venv")));
+        assert!(!empty_single.iter().any(|r| r.path.contains("ignored.log")));
+        assert!(
+            empty_single
+                .iter()
+                .all(|r| !r.path.starts_with(&format!("{}/", repo_a.name)))
+        );
+
+        // Multi-repo search keeps `<repo_name>/` prefix
+        let multi = svc
+            .search_files(
+                &cache,
+                &[repo_a.clone(), repo_b.clone()],
+                &super::super::file_search::SearchQuery {
+                    q: "index.ts".to_string(),
+                    mode: super::super::file_search::SearchMode::TaskForm,
+                },
+            )
+            .await
+            .expect("multi repo search");
+        assert!(
+            multi
+                .iter()
+                .any(|r| r.path == format!("{}/app/index.ts", repo_b.name))
         );
     }
 }
