@@ -134,18 +134,29 @@ impl ManagedWorkspace {
             .await?
             .ok_or(RepoError::NotFound)?;
 
-        // Resolve an existing base branch. If the requested branch doesn't
-        // exist, fall back to the repo's configured default, then to the
-        // conventional `main`/`master`. Without this, an MCP/orchestrator
-        // start with a typo'd or stale branch hard-fails with a 400 that the
-        // driving agent may not recover from.
-        let effective_branch = resolve_existing_branch(
-            git,
-            &repo.path,
-            &repo.name,
-            &repo_ref.target_branch,
-            repo.default_target_branch.as_deref(),
-        )?;
+        let effective_branch = if db::models::repo::is_direct_branch(&repo_ref.target_branch)
+            || !repo.path.join(".git").exists()
+            || (repo
+                .default_target_branch
+                .as_deref()
+                .is_some_and(db::models::repo::is_direct_branch)
+                && repo_ref.target_branch.trim().is_empty())
+        {
+            db::models::repo::DIRECT_FOLDER_TARGET_BRANCH.to_string()
+        } else {
+            // Resolve an existing base branch. If the requested branch doesn't
+            // exist, fall back to the repo's configured default, then to the
+            // conventional `main`/`master`. Without this, an MCP/orchestrator
+            // start with a typo'd or stale branch hard-fails with a 400 that the
+            // driving agent may not recover from.
+            resolve_existing_branch(
+                git,
+                &repo.path,
+                &repo.name,
+                &repo_ref.target_branch,
+                repo.default_target_branch.as_deref(),
+            )?
+        };
 
         if WorkspaceRepo::find_by_workspace_and_repo_id(
             &self.db.pool,
@@ -269,9 +280,12 @@ impl WorkspaceManager {
                 }
             }
 
-            if delete_branches {
+            if delete_branches && !db::models::repo::is_direct_branch(&branch_name) {
                 let git_service = GitService::new();
                 for repo_path in repo_paths {
+                    if !repo_path.join(".git").exists() {
+                        continue;
+                    }
                     match git_service.delete_branch(&repo_path, &branch_name) {
                         Ok(()) => {
                             info!("Deleted branch '{}' from repo {:?}", branch_name, repo_path);
@@ -317,9 +331,58 @@ impl WorkspaceManager {
         tokio::fs::create_dir_all(workspace_dir).await?;
 
         let mut created_worktrees: Vec<RepoWorktree> = Vec::new();
+        let mut created_symlinks: Vec<PathBuf> = Vec::new();
 
         for input in repos {
             let worktree_path = workspace_dir.join(&input.repo.name);
+
+            if is_direct_repo_input(input) {
+                debug!(
+                    "Linking direct folder '{}' at {} -> {}",
+                    input.repo.name,
+                    worktree_path.display(),
+                    input.repo.path.display()
+                );
+
+                let link_result = async {
+                    if is_symlink_path(&worktree_path).await {
+                        remove_symlink_only(&worktree_path).await?;
+                    }
+                    create_dir_symlink(&input.repo.path, &worktree_path)
+                }
+                .await;
+
+                match link_result {
+                    Ok(()) => {
+                        created_symlinks.push(worktree_path.clone());
+                        created_worktrees.push(RepoWorktree {
+                            repo_id: input.repo.id,
+                            repo_name: input.repo.name.clone(),
+                            source_repo_path: input.repo.path.clone(),
+                            worktree_path,
+                        });
+                    }
+                    Err(e) => {
+                        error!(
+                            "Failed to link direct folder '{}': {}. Rolling back...",
+                            input.repo.name, e
+                        );
+                        Self::cleanup_created_symlinks(&created_symlinks).await;
+                        Self::cleanup_created_worktrees(&created_worktrees).await;
+                        if let Err(cleanup_err) = tokio::fs::remove_dir(workspace_dir).await {
+                            debug!(
+                                "Could not remove workspace dir during rollback: {}",
+                                cleanup_err
+                            );
+                        }
+                        return Err(WorkspaceError::PartialCreation(format!(
+                            "Failed to link direct folder '{}': {}",
+                            input.repo.name, e
+                        )));
+                    }
+                }
+                continue;
+            }
 
             debug!(
                 "Creating worktree for repo '{}' at {}",
@@ -350,7 +413,8 @@ impl WorkspaceManager {
                         input.repo.name, e
                     );
 
-                    // Rollback: cleanup all worktrees we've created so far
+                    // Rollback: cleanup all symlinks and worktrees we've created so far
+                    Self::cleanup_created_symlinks(&created_symlinks).await;
                     Self::cleanup_created_worktrees(&created_worktrees).await;
 
                     // Also remove the workspace directory if it's empty
@@ -370,7 +434,7 @@ impl WorkspaceManager {
         }
 
         info!(
-            "Successfully created workspace with {} worktrees",
+            "Successfully created workspace with {} repo entry(ies)",
             created_worktrees.len()
         );
 
@@ -390,9 +454,12 @@ impl WorkspaceManager {
             return Err(WorkspaceError::NoRepositories);
         }
 
-        // Try legacy migration first (single repo projects only)
+        // Try legacy migration first (single git repo projects only)
         // Old layout had worktree directly at workspace_dir; new layout has it at workspace_dir/{repo_name}
-        if repos.len() == 1 && Self::migrate_legacy_worktree(workspace_dir, &repos[0].repo).await? {
+        if repos.len() == 1
+            && !is_direct_repo_input(&repos[0])
+            && Self::migrate_legacy_worktree(workspace_dir, &repos[0].repo).await?
+        {
             return Ok(());
         }
 
@@ -405,6 +472,18 @@ impl WorkspaceManager {
         for input in repos {
             let repo = &input.repo;
             let worktree_path = workspace_dir.join(&repo.name);
+
+            if is_direct_repo_input(input) {
+                debug!(
+                    "Ensuring direct folder symlink exists for '{}' at {}",
+                    repo.name,
+                    worktree_path.display()
+                );
+                if !is_symlink_path(&worktree_path).await && !worktree_path.exists() {
+                    create_dir_symlink(&repo.path, &worktree_path)?;
+                }
+                continue;
+            }
 
             debug!(
                 "Ensuring worktree exists for repo '{}' at {}",
@@ -434,22 +513,49 @@ impl WorkspaceManager {
         Ok(())
     }
 
-    /// Clean up all worktrees in a workspace
+    /// Clean up all worktrees in a workspace (symlinks for Direct Folders are ONLY unlinked,
+    /// never followed or deleted from disk).
     pub async fn cleanup_workspace(
         workspace_dir: &Path,
         repos: &[Repo],
     ) -> Result<(), WorkspaceError> {
         info!("Cleaning up workspace at {}", workspace_dir.display());
 
-        let cleanup_data: Vec<WorktreeCleanup> = repos
-            .iter()
-            .map(|repo| {
-                let worktree_path = workspace_dir.join(&repo.name);
-                WorktreeCleanup::new(worktree_path, Some(repo.path.clone()))
-            })
-            .collect();
+        let mut cleanup_data: Vec<WorktreeCleanup> = Vec::new();
+        for repo in repos {
+            let worktree_path = workspace_dir.join(&repo.name);
+            if is_symlink_path(&worktree_path).await {
+                if let Err(e) = remove_symlink_only(&worktree_path).await {
+                    warn!(
+                        "Failed to remove direct folder symlink {}: {}",
+                        worktree_path.display(),
+                        e
+                    );
+                }
+                continue;
+            }
+            if !repo.path.join(".git").exists() || repo.is_direct_folder() {
+                continue;
+            }
+            cleanup_data.push(WorktreeCleanup::new(
+                worktree_path,
+                Some(repo.path.clone()),
+            ));
+        }
 
-        WorktreeManager::batch_cleanup_worktrees(&cleanup_data).await?;
+        if !cleanup_data.is_empty() {
+            WorktreeManager::batch_cleanup_worktrees(&cleanup_data).await?;
+        }
+
+        // Remove any lingering direct symlinks inside workspace_dir before recursive delete
+        if let Ok(entries) = std::fs::read_dir(workspace_dir) {
+            for entry in entries.filter_map(|e| e.ok()) {
+                let p = entry.path();
+                if is_symlink_path(&p).await {
+                    let _ = remove_symlink_only(&p).await;
+                }
+            }
+        }
 
         // Remove the workspace directory itself
         if workspace_dir.exists()
@@ -528,9 +634,27 @@ impl WorkspaceManager {
         Ok(true)
     }
 
+    async fn cleanup_created_symlinks(symlinks: &[PathBuf]) {
+        for link_path in symlinks {
+            if is_symlink_path(link_path).await
+                && let Err(e) = remove_symlink_only(link_path).await
+            {
+                error!(
+                    "Failed to remove direct symlink {} during rollback: {}",
+                    link_path.display(),
+                    e
+                );
+            }
+        }
+    }
+
     /// Helper to cleanup worktrees during rollback
     async fn cleanup_created_worktrees(worktrees: &[RepoWorktree]) {
         for worktree in worktrees {
+            if is_symlink_path(&worktree.worktree_path).await {
+                let _ = remove_symlink_only(&worktree.worktree_path).await;
+                continue;
+            }
             let cleanup = WorktreeCleanup::new(
                 worktree.worktree_path.clone(),
                 Some(worktree.source_repo_path.clone()),
@@ -668,6 +792,10 @@ impl WorkspaceManager {
 
         for entry in entries.filter_map(|e| e.ok()) {
             let path = entry.path();
+            if is_symlink_path(&path).await {
+                let _ = remove_symlink_only(&path).await;
+                continue;
+            }
             if path.is_dir()
                 && let Err(e) = WorktreeManager::cleanup_suspected_worktree(&path).await
             {
@@ -738,6 +866,40 @@ fn fallback_branch_candidates(requested: &str, repo_default: Option<&str>) -> Ve
     candidates
 }
 
+fn is_direct_repo_input(input: &RepoWorkspaceInput) -> bool {
+    db::models::repo::is_direct_branch(&input.target_branch)
+        || !input.repo.path.join(".git").exists()
+}
+
+fn create_dir_symlink(source: &Path, link_path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(source, link_path)
+    }
+    #[cfg(windows)]
+    {
+        std::os::windows::fs::symlink_dir(source, link_path)
+    }
+}
+
+async fn is_symlink_path(path: &Path) -> bool {
+    tokio::fs::symlink_metadata(path)
+        .await
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+}
+
+async fn remove_symlink_only(link_path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        tokio::fs::remove_file(link_path).await
+    }
+    #[cfg(windows)]
+    {
+        tokio::fs::remove_dir(link_path).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -770,5 +932,74 @@ mod tests {
     fn candidates_dedup_when_default_is_master() {
         let c = fallback_branch_candidates("feature", Some("master"));
         assert_eq!(c, vec!["feature", "master", "main"]);
+    }
+
+    #[tokio::test]
+    async fn direct_folder_workspace_links_without_copying_and_cleans_up_safely() {
+        use db::models::repo::DIRECT_FOLDER_TARGET_BRANCH;
+        use sqlx::types::chrono::Utc;
+
+        let test_root = std::env::temp_dir().join(format!("hd-direct-ws-{}", Uuid::new_v4()));
+        let source_folder = test_root.join("my-docs");
+        let workspace_dir = test_root.join("workspaces").join("ws-1");
+        std::fs::create_dir_all(&source_folder).expect("create source folder");
+        let secret_file = source_folder.join("important.md");
+        std::fs::write(&secret_file, "Do not lose this").expect("write original file");
+
+        let repo = Repo {
+            id: Uuid::new_v4(),
+            path: source_folder.clone(),
+            name: "my-docs".to_string(),
+            display_name: "my-docs".to_string(),
+            setup_script: None,
+            cleanup_script: None,
+            archive_script: None,
+            copy_files: None,
+            parallel_setup_script: false,
+            dev_server_script: None,
+            default_target_branch: Some(DIRECT_FOLDER_TARGET_BRANCH.to_string()),
+            default_working_dir: None,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        };
+        let input = RepoWorkspaceInput::new(repo.clone(), DIRECT_FOLDER_TARGET_BRANCH.to_string());
+
+        let container = WorkspaceManager::create_workspace(
+            &workspace_dir,
+            std::slice::from_ref(&input),
+            "vk/direct",
+        )
+        .await
+        .expect("create direct folder workspace");
+
+        assert_eq!(container.worktrees.len(), 1);
+        let linked_path = workspace_dir.join("my-docs");
+        assert!(is_symlink_path(&linked_path).await);
+
+        // Agent edits through workspace container path write directly into source folder
+        std::fs::write(linked_path.join("agent_note.md"), "Live edit")
+            .expect("write through symlink");
+        assert_eq!(
+            std::fs::read_to_string(source_folder.join("agent_note.md")).unwrap(),
+            "Live edit"
+        );
+
+        // Cleaning up the workspace must ONLY remove the symlink & container dir, NEVER source_folder!
+        WorkspaceManager::cleanup_workspace(&workspace_dir, &[repo])
+            .await
+            .expect("cleanup workspace");
+
+        assert!(!workspace_dir.exists());
+        assert!(source_folder.exists());
+        assert_eq!(
+            std::fs::read_to_string(&secret_file).unwrap(),
+            "Do not lose this"
+        );
+        assert_eq!(
+            std::fs::read_to_string(source_folder.join("agent_note.md")).unwrap(),
+            "Live edit"
+        );
+
+        let _ = std::fs::remove_dir_all(&test_root);
     }
 }

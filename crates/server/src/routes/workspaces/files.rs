@@ -30,6 +30,57 @@ pub struct Document {
     content: String,
 }
 
+const SKIP_WALK_DIRS: &[&str] = &[
+    ".git",
+    "node_modules",
+    "target",
+    "dist",
+    "build",
+    ".next",
+    ".nuxt",
+    ".dart_tool",
+    ".venv",
+    "__pycache__",
+];
+
+fn walk_relative_files(root: &Path, max_depth: Option<usize>, max_files: usize) -> Vec<String> {
+    let mut results = Vec::new();
+    let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.filter_map(|e| e.ok()) {
+            let path = entry.path();
+            let file_name = entry.file_name();
+            let name = file_name.to_string_lossy();
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_dir() {
+                if SKIP_WALK_DIRS.contains(&name.as_ref()) {
+                    continue;
+                }
+                if max_depth.is_none_or(|limit| depth + 1 < limit) {
+                    stack.push((path, depth + 1));
+                }
+            } else if ft.is_file()
+                && let Ok(rel) = path.strip_prefix(root)
+            {
+                let rel_str = rel.to_string_lossy().replace('\\', "/");
+                if !rel_str.is_empty() {
+                    results.push(rel_str);
+                    if results.len() >= max_files {
+                        return results;
+                    }
+                }
+            }
+        }
+    }
+    results.sort();
+    results
+}
+
 fn is_document_path(path: &str) -> bool {
     !path.is_empty()
         && path.ends_with(".md")
@@ -56,53 +107,77 @@ pub async fn get_documents(
         let Ok(canonical_root) = tokio::fs::canonicalize(&repo_path).await else {
             continue;
         };
-        let base = tokio::process::Command::new("git")
-            .current_dir(&repo_path)
-            .args(["merge-base", "--", &repo.target_branch, "HEAD"])
-            .output()
-            .await?;
-        if !base.status.success() {
-            continue;
-        }
-        let base = String::from_utf8_lossy(&base.stdout).trim().to_owned();
-        for args in [
-            vec![
-                "diff",
-                "--name-only",
-                "--diff-filter=ACMRT",
-                "-z",
-                &base,
-                "--",
-            ],
-            vec!["ls-files", "--others", "--exclude-standard", "-z"],
-        ] {
-            let output = tokio::process::Command::new("git")
+        let is_direct = db::models::repo::is_direct_branch(&repo.target_branch)
+            || !repo.repo.path.join(".git").exists()
+            || !repo_path.join(".git").exists();
+
+        let candidate_paths: Vec<String> = if is_direct {
+            let walk_root = canonical_root.clone();
+            tokio::task::spawn_blocking(move || walk_relative_files(&walk_root, Some(3), 500))
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|path| is_document_path(path))
+                .collect()
+        } else {
+            let base = tokio::process::Command::new("git")
                 .current_dir(&repo_path)
-                .args(args)
+                .args(["merge-base", "--", &repo.target_branch, "HEAD"])
                 .output()
                 .await?;
-            if !output.status.success() {
+            if !base.status.success() {
                 continue;
             }
-            for path in output
-                .stdout
-                .split(|byte| *byte == 0)
-                .filter_map(|bytes| std::str::from_utf8(bytes).ok())
-                .filter(|path| is_document_path(path))
-            {
-                let Ok(full_path) = tokio::fs::canonicalize(repo_path.join(path)).await else {
-                    continue;
-                };
-                if !full_path.starts_with(&canonical_root) {
+            let base = String::from_utf8_lossy(&base.stdout).trim().to_owned();
+            let mut git_paths = Vec::new();
+            for args in [
+                vec![
+                    "diff",
+                    "--name-only",
+                    "--diff-filter=ACMRT",
+                    "-z",
+                    &base,
+                    "--",
+                ],
+                vec!["ls-files", "--others", "--exclude-standard", "-z"],
+            ] {
+                let output = tokio::process::Command::new("git")
+                    .current_dir(&repo_path)
+                    .args(args)
+                    .output()
+                    .await?;
+                if !output.status.success() {
                     continue;
                 }
-                if let Ok(content) = tokio::fs::read_to_string(full_path).await {
-                    documents.push(Document {
-                        repo: repo.repo.name.clone(),
-                        path: path.to_owned(),
-                        content,
-                    });
+                for path in output
+                    .stdout
+                    .split(|byte| *byte == 0)
+                    .filter_map(|bytes| std::str::from_utf8(bytes).ok())
+                    .filter(|path| is_document_path(path))
+                {
+                    git_paths.push(path.to_owned());
                 }
+            }
+            git_paths
+        };
+
+        let mut seen_docs = std::collections::HashSet::new();
+        for path in candidate_paths {
+            if !seen_docs.insert(path.clone()) {
+                continue;
+            }
+            let Ok(full_path) = tokio::fs::canonicalize(repo_path.join(&path)).await else {
+                continue;
+            };
+            if !full_path.starts_with(&canonical_root) {
+                continue;
+            }
+            if let Ok(content) = tokio::fs::read_to_string(full_path).await {
+                documents.push(Document {
+                    repo: repo.repo.name.clone(),
+                    path,
+                    content,
+                });
             }
         }
     }
@@ -484,7 +559,7 @@ pub async fn get_workspace_file_index(
             .await
         {
             cached
-        } else {
+        } else if target_dir.join(".git").exists() {
             let output = tokio::process::Command::new("git")
                 .current_dir(&target_dir)
                 .args(["ls-files", "--cached", "--others", "--exclude-standard", "-z"])
@@ -498,8 +573,26 @@ pub async fn get_workspace_file_index(
                     .filter(|s| !s.is_empty())
                     .map(|s| s.replace('\\', "/"))
                     .collect(),
-                _ => Vec::new(),
+                _ => {
+                    let walk_root = tokio::fs::canonicalize(&target_dir)
+                        .await
+                        .unwrap_or_else(|_| target_dir.clone());
+                    tokio::task::spawn_blocking(move || {
+                        walk_relative_files(&walk_root, None, MAX_WORKSPACE_INDEX_FILES)
+                    })
+                    .await
+                    .unwrap_or_default()
+                }
             }
+        } else {
+            let walk_root = tokio::fs::canonicalize(&target_dir)
+                .await
+                .unwrap_or_else(|_| target_dir.clone());
+            tokio::task::spawn_blocking(move || {
+                walk_relative_files(&walk_root, None, MAX_WORKSPACE_INDEX_FILES)
+            })
+            .await
+            .unwrap_or_default()
         };
 
         for rel in rel_paths {
@@ -614,5 +707,25 @@ mod tests {
         assert!(!is_bin3);
         assert!(trunc3);
         assert_eq!(text3.as_deref(), Some("abcd"));
+    }
+
+    #[test]
+    fn walk_relative_files_skips_ignored_dirs_and_respects_depth() {
+        let dir = tempfile::TempDir::new().expect("temp dir");
+        std::fs::write(dir.path().join("plan.md"), "# Plan").unwrap();
+        std::fs::create_dir_all(dir.path().join("briefs/sub")).unwrap();
+        std::fs::write(dir.path().join("briefs/a.md"), "a").unwrap();
+        std::fs::write(dir.path().join("briefs/sub/deep.md"), "deep").unwrap();
+        std::fs::create_dir_all(dir.path().join("node_modules/pkg")).unwrap();
+        std::fs::write(dir.path().join("node_modules/pkg/ignored.md"), "skip").unwrap();
+
+        let shallow = super::walk_relative_files(dir.path(), Some(2), 100);
+        assert!(shallow.contains(&"plan.md".to_string()));
+        assert!(shallow.contains(&"briefs/a.md".to_string()));
+        assert!(!shallow.contains(&"briefs/sub/deep.md".to_string()));
+        assert!(!shallow.iter().any(|p| p.contains("node_modules")));
+
+        let full = super::walk_relative_files(dir.path(), None, 100);
+        assert!(full.contains(&"briefs/sub/deep.md".to_string()));
     }
 }

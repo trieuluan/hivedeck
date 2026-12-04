@@ -720,6 +720,14 @@ impl LocalContainerService {
 
         for repo in repos {
             let worktree_path = workspace_root.join(&repo.name);
+            let is_symlink = std::fs::symlink_metadata(&worktree_path)
+                .map(|m| m.file_type().is_symlink())
+                .unwrap_or(false);
+            if is_symlink || !repo.path.join(".git").exists() || !worktree_path.join(".git").exists()
+            {
+                tracing::debug!("Skipping git change check for direct folder '{}'", repo.name);
+                continue;
+            }
 
             match git.get_worktree_status(&worktree_path) {
                 Ok(ws) if !ws.entries.is_empty() => {
@@ -1300,6 +1308,14 @@ impl LocalContainerService {
 
     /// Copy project files and workspace attachments to the workspace.
     /// Skips files that already exist (fast no-op if all exist).
+    async fn is_direct_worktree_entry(worktree_path: &Path, repo_path: &Path) -> bool {
+        let is_symlink = tokio::fs::symlink_metadata(worktree_path)
+            .await
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(false);
+        is_symlink || !repo_path.join(".git").exists() || !worktree_path.join(".git").exists()
+    }
+
     async fn copy_files_and_images(
         &self,
         workspace_dir: &Path,
@@ -1312,6 +1328,9 @@ impl LocalContainerService {
                 && !copy_files.trim().is_empty()
             {
                 let worktree_path = workspace_dir.join(&repo.name);
+                if Self::is_direct_worktree_entry(&worktree_path, &repo.path).await {
+                    continue;
+                }
                 self.copy_project_files(&repo.path, &worktree_path, copy_files)
                     .await
                     .unwrap_or_else(|e| {
@@ -3767,6 +3786,11 @@ impl ContainerService for LocalContainerService {
                 );
                 continue;
             };
+            if db::models::repo::is_direct_branch(configured_target)
+                || Self::is_direct_worktree_entry(&worktree_path, &repo.path).await
+            {
+                continue;
+            }
             let target_branch = base_branch_override
                 .filter(|b| !b.trim().is_empty())
                 .unwrap_or(configured_target.as_str());

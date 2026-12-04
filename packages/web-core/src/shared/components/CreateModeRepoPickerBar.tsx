@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   ClockCounterClockwiseIcon,
+  FolderOpenIcon,
   GitBranchIcon,
   MagnifyingGlassIcon,
   PlusIcon,
@@ -30,6 +31,12 @@ import {
   buildBranchSelectionPages,
   type BranchSelectionResult,
 } from '@/shared/dialogs/command-bar/selections/branchSelection';
+import {
+  DIRECT_FOLDER_BRANCH,
+  formatTargetBranchLabel,
+  isDirectFolderBranch,
+  isDirectRepo,
+} from '@/shared/lib/directFolder';
 
 function toRepoItem(repo: Repo): RepoItem {
   return {
@@ -84,8 +91,12 @@ export function CreateModeRepoPickerBar({
   const isBusy = pendingAction !== null;
 
   const hasUnconfiguredRepo = useMemo(
-    () => repos.some((repo) => !repo.setup_script),
-    [repos]
+    () =>
+      repos.some(
+        (repo) =>
+          !isDirectFolderBranch(targetBranches[repo.id]) && !repo.setup_script
+      ),
+    [repos, targetBranches]
   );
   const showSetupHint = hasUnconfiguredRepo && !setupHintDismissed;
 
@@ -96,7 +107,16 @@ export function CreateModeRepoPickerBar({
 
   const pickBranchForRepo = useCallback(async (repo: Repo) => {
     const branches = await repoApi.getBranches(repo.id);
-    const branchItems = branches.map(toBranchItem);
+    if (branches.length === 0) {
+      return DIRECT_FOLDER_BRANCH;
+    }
+    const branchItems = [
+      ...branches.map(toBranchItem),
+      {
+        name: DIRECT_FOLDER_BRANCH,
+        isCurrent: isDirectRepo(repo),
+      },
+    ];
     const branchResult = (await SelectionDialog.show({
       initialPageId: 'selectBranch',
       pages: buildBranchSelectionPages(
@@ -136,6 +156,12 @@ export function CreateModeRepoPickerBar({
       if (selectedRepoIds.has(repo.id)) {
         setPickerError('Repository is already selected');
         return false;
+      }
+
+      if (isDirectRepo(repo)) {
+        addRepo(repo);
+        setTargetBranch(repo.id, DIRECT_FOLDER_BRANCH);
+        return true;
       }
 
       const selectedBranch = await pickBranchForRepo(repo);
@@ -194,13 +220,20 @@ export function CreateModeRepoPickerBar({
         });
         if (!selectedPath) return;
 
-        const repo = await repoApi.register({ path: selectedPath });
+        const inspected = await repoApi.inspect(selectedPath);
+        const repo = await repoApi.register({
+          path: inspected.path,
+          mode: inspected.is_git_repo ? 'git' : 'direct',
+          default_target_branch: inspected.is_git_repo
+            ? inspected.default_branch ?? 'main'
+            : DIRECT_FOLDER_BRANCH,
+        });
         queryClient.invalidateQueries({ queryKey: ['repos'] });
         await addRepoWithBranchSelection(repo);
       },
       'Failed to register repository'
     );
-  }, [addRepoWithBranchSelection, runPickerAction, t]);
+  }, [addRepoWithBranchSelection, queryClient, runPickerAction, t]);
 
   const handleCreateRepo = useCallback(async () => {
     await runPickerAction(
@@ -271,15 +304,22 @@ export function CreateModeRepoPickerBar({
                       type="button"
                       onClick={() => handleChangeBranch(repo)}
                       disabled={isBusy}
-                      className={repoRowButtonClassName}
+                      className={cn(
+                        repoRowButtonClassName,
+                        isDirectFolderBranch(branch) && 'text-sky-400 hover:text-sky-300'
+                      )}
                       title={t('common:ui.changeBranch')}
                     >
                       {isChangingBranch ? (
                         <SpinnerIcon className="size-icon-xs animate-spin" />
+                      ) : isDirectFolderBranch(branch) ? (
+                        <FolderOpenIcon className="size-icon-xs" weight="bold" />
                       ) : (
                         <GitBranchIcon className="size-icon-xs" weight="bold" />
                       )}
-                      <span className="max-w-[200px] truncate">{branch}</span>
+                      <span className="max-w-[200px] truncate">
+                        {formatTargetBranchLabel(branch, 'Trực tiếp trên Folder')}
+                      </span>
                     </button>
                     <span className="h-3 w-px shrink-0 bg-border/70" />
                     <button

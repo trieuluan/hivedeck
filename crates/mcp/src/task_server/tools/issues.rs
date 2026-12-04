@@ -35,6 +35,11 @@ struct McpCreateIssueRequest {
         description = "Optional existing project tag names, matched case-insensitively. Unknown names return an error listing available tags before creating the issue; tags are never created."
     )]
     tags: Option<Vec<String>>,
+    #[schemars(
+        description = "When true, enables single-card Plan-First workflow (`extension_metadata.plan_workflow = { enabled: true, status: 'planning' }`): the crew first explores read-only and produces `plan.md` (+ `mockup.html` for UI) for owner approval on the Right Workbench before writing code."
+    )]
+    #[serde(default)]
+    plan_first: Option<bool>,
 }
 
 #[derive(Debug, Serialize, schemars::JsonSchema)]
@@ -203,6 +208,11 @@ struct IssueDetails {
     approval_scope: Option<String>,
     #[schemars(description = "When the approval was recorded, if any")]
     approval_at: Option<String>,
+    #[schemars(
+        description = "Single-card Plan-First workflow state (`enabled`, `status`: 'planning' | 'awaiting_approval' | 'approved', `plan_path`, `approved_at`), omitted when unset"
+    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    plan_workflow: Option<serde_json::Value>,
     #[schemars(description = "When the issue was created")]
     created_at: String,
     #[schemars(description = "When the issue was last updated")]
@@ -580,6 +590,7 @@ impl McpServer {
             priority,
             parent_issue_id,
             tags,
+            plan_first,
         }): Parameters<McpCreateIssueRequest>,
     ) -> Result<CallToolResult, ErrorData> {
         let project_id = match self.resolve_project_id(project_id) {
@@ -634,6 +645,17 @@ impl McpServer {
             None => None,
         };
 
+        let extension_metadata = if plan_first == Some(true) {
+            serde_json::json!({
+                "plan_workflow": {
+                    "enabled": true,
+                    "status": "planning"
+                }
+            })
+        } else {
+            serde_json::json!({})
+        };
+
         let payload = CreateIssueRequest {
             id: None,
             project_id,
@@ -647,7 +669,7 @@ impl McpServer {
             sort_order: 0.0,
             parent_issue_id,
             parent_issue_sort_order: None,
-            extension_metadata: serde_json::json!({}),
+            extension_metadata,
         };
 
         let url = self.url("/api/issues");
@@ -1430,6 +1452,10 @@ impl McpServer {
             approval_revision: issue.approval_revision.clone(),
             approval_scope: issue.approval_scope.clone(),
             approval_at: issue.approval_at.map(|date| date.to_rfc3339()),
+            plan_workflow: issue
+                .extension_metadata
+                .get("plan_workflow")
+                .cloned(),
             created_at: issue.created_at.to_rfc3339(),
             updated_at: issue.updated_at.to_rfc3339(),
             pull_requests: pull_requests
@@ -2230,6 +2256,7 @@ mod tests {
             approval_revision: None,
             approval_scope: None,
             approval_at: None,
+            plan_workflow: None,
             created_at: issue.created_at.to_rfc3339(),
             updated_at: issue.updated_at.to_rfc3339(),
             pull_requests: Vec::new(),

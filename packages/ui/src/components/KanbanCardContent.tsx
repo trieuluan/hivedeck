@@ -129,6 +129,8 @@ export type KanbanCardContentProps<TTag extends KanbanTag = KanbanTag> = {
   title: string;
   statusName?: string;
   cancelReason?: string | null;
+  /** Optional single-card Plan-First workflow state badge. */
+  planWorkflowStatus?: "planning" | "awaiting_approval" | "approved" | null;
   description?: string | null;
   priority: PriorityLevel | null;
   tags: KanbanTag[];
@@ -194,6 +196,7 @@ export function KanbanCardContent<TTag extends KanbanTag = KanbanTag>({
   compact = false,
   retainedWorkspace,
   cancelReason,
+  planWorkflowStatus,
 }: KanbanCardContentProps<TTag>) {
   const normalizedStatus = statusName?.trim().toLowerCase() ?? "";
   const isCancelledStatus =
@@ -328,6 +331,30 @@ export function KanbanCardContent<TTag extends KanbanTag = KanbanTag>({
             title={statusName}
           >
             {statusName}
+          </span>
+        )}
+        {planWorkflowStatus === "awaiting_approval" && (
+          <span
+            className="rounded border border-amber-500/45 bg-amber-500/15 px-2 py-0.5 text-xs font-medium text-amber-300"
+            title="Plan đã sẵn sàng trên Right Workbench, chờ bạn duyệt để thực thi"
+          >
+            🟡 Chờ duyệt Plan
+          </span>
+        )}
+        {planWorkflowStatus === "planning" && (
+          <span
+            className="rounded border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-200/90"
+            title="Thẻ sẽ lên Plan trước khi Agent sửa code"
+          >
+            📋 Plan-First
+          </span>
+        )}
+        {planWorkflowStatus === "approved" && (
+          <span
+            className="rounded border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-300"
+            title="Plan đã được duyệt và đang triển khai"
+          >
+            ⚡ Plan đã duyệt
           </span>
         )}
         {tags.length > 0 && (

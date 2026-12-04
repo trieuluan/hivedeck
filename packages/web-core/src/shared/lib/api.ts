@@ -1078,6 +1078,19 @@ export const fileSystemApi = {
   },
 };
 
+export type RegisterRepoMode = 'git' | 'direct' | 'init_git';
+
+export interface InspectFolderResponse {
+  path: string;
+  name: string;
+  exists: boolean;
+  is_git_repo: boolean;
+  has_commits: boolean;
+  branches: GitBranch[];
+  default_branch: string | null;
+  existing_repo: Repo | null;
+}
+
 // Repo APIs
 export const repoApi = {
   list: async (hostId?: string | null): Promise<Repo[]> => {
@@ -1088,6 +1101,17 @@ export const repoApi = {
   listRecent: async (): Promise<Repo[]> => {
     const response = await makeRequest('/api/repos/recent');
     return handleApiResponse<Repo[]>(response);
+  },
+
+  inspect: async (
+    path: string,
+    hostId?: string | null
+  ): Promise<InspectFolderResponse> => {
+    const response = await makeHostAwareRequest('/api/repos/inspect', hostId, {
+      method: 'POST',
+      body: JSON.stringify({ path }),
+    });
+    return handleApiResponse<InspectFolderResponse>(response);
   },
 
   getById: async (repoId: string, hostId?: string | null): Promise<Repo> => {
@@ -1126,6 +1150,8 @@ export const repoApi = {
     data: {
       path: string;
       display_name?: string;
+      mode?: RegisterRepoMode;
+      default_target_branch?: string;
     },
     hostId?: string | null
   ): Promise<Repo> => {
@@ -1151,6 +1177,7 @@ export const repoApi = {
     data: {
       parent_path: string;
       folder_name: string;
+      init_git?: boolean;
     },
     hostId?: string | null
   ): Promise<Repo> => {
@@ -2028,6 +2055,18 @@ export const kanbanApi = {
   getIssue: async (issueId: string): Promise<RemoteIssue> => {
     const response = await makeRequest(`/api/issues/${issueId}`);
     return handleApiResponse<RemoteIssue>(response);
+  },
+  updateIssue: async (
+    issueId: string,
+    data: { extension_metadata?: unknown }
+  ): Promise<void> => {
+    const response = await makeRequest(`/api/issues/${issueId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    });
+    if (!response.ok) {
+      throw new Error(`Failed to update issue (${response.status})`);
+    }
   },
   approveIssue: async (
     issueId: string,

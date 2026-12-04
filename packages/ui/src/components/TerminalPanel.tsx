@@ -1,6 +1,10 @@
 import { useTranslation } from 'react-i18next';
 import type { ReactNode } from 'react';
-import { PlusIcon, XIcon } from '@phosphor-icons/react';
+import {
+  PlusIcon,
+  TerminalWindowIcon,
+  XIcon,
+} from '@phosphor-icons/react';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -47,7 +51,7 @@ export function TerminalPanel({
 
   return (
     <div className="flex flex-col h-full min-h-0 w-full">
-      {(tabs.length > 1 || (onNewTab && newTabOptions?.length)) && (
+      {tabs.length > 0 && (
         <div className="flex items-stretch gap-px shrink-0 border-b border-border bg-tertiary overflow-x-auto">
           {tabs.map((tab) => {
             const isActive = tab.id === activeTab?.id;
@@ -115,7 +119,27 @@ export function TerminalPanel({
         </div>
       )}
       <div className="flex-1 min-h-0 w-full">
-        {activeTab && renderTab(activeTab.id, true)}
+        {activeTab ? (
+          renderTab(activeTab.id, true)
+        ) : (
+          <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-secondary px-4 text-center">
+            <TerminalWindowIcon
+              className="size-7 text-low/60"
+              weight="duotone"
+            />
+            <p className="text-xs text-low">Đã đóng tất cả phiên Terminal</p>
+            {onNewTab && (
+              <button
+                type="button"
+                onClick={() => onNewTab(newTabOptions?.[0]?.id ?? 'shell')}
+                className="inline-flex items-center gap-1 rounded border border-border bg-primary px-2.5 py-1 text-xs font-medium text-normal transition-colors hover:bg-primary/80 hover:text-high"
+              >
+                <PlusIcon className="size-3.5" weight="bold" />
+                Mở Terminal mới
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

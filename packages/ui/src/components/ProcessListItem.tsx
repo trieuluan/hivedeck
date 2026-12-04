@@ -3,6 +3,8 @@ import {
   GearIcon,
   CodeIcon,
   GlobeIcon,
+  StopIcon,
+  XIcon,
 } from '@phosphor-icons/react';
 import { cn } from '../lib/cn';
 import { RunningDots } from './RunningDots';
@@ -11,8 +13,12 @@ interface ProcessListItemProps {
   runReason: string;
   status: string;
   startedAt: string;
+  labelOverride?: string;
+  subtitle?: string;
   selected?: boolean;
   onClick?: () => void;
+  onDismiss?: () => void;
+  onStop?: () => void;
   className?: string;
 }
 
@@ -86,22 +92,36 @@ export function ProcessListItem({
   runReason,
   status,
   startedAt,
+  labelOverride,
+  subtitle,
   selected,
   onClick,
+  onDismiss,
+  onStop,
   className,
 }: ProcessListItemProps) {
   const IconComponent = getRunReasonIcon(runReason);
-  const label = getRunReasonLabel(runReason);
+  const label = labelOverride || getRunReasonLabel(runReason);
   const statusColor = getStatusColor(status);
 
   const isRunning = status === 'running';
+  const hasHoverAction = (isRunning && Boolean(onStop)) || (!isRunning && Boolean(onDismiss));
 
   return (
-    <button
-      type="button"
+    <div
+      role="button"
+      tabIndex={0}
       onClick={onClick}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onClick?.();
+        }
+      }}
+      title={subtitle ? `${label} · ${subtitle}` : label}
       className={cn(
-        'w-full h-[26px] flex items-center gap-half px-half rounded-sm text-left transition-colors',
+        'group w-full h-[26px] flex items-center gap-half px-half rounded-sm text-left transition-colors cursor-pointer',
+        selected ? 'bg-primary border border-border/80' : 'hover:bg-primary/50',
         className
       )}
     >
@@ -125,9 +145,42 @@ export function ProcessListItem({
       >
         {label}
       </span>
-      <span className="text-xs text-low flex-shrink-0">
+      <span
+        className={cn(
+          'text-xs text-low flex-shrink-0',
+          hasHoverAction && 'group-hover:hidden'
+        )}
+      >
         {formatRelativeElapsed(startedAt)}
       </span>
-    </button>
+      {isRunning && onStop && (
+        <button
+          type="button"
+          title="Dừng tiến trình"
+          aria-label="Dừng tiến trình"
+          onClick={(e) => {
+            e.stopPropagation();
+            onStop();
+          }}
+          className="hidden group-hover:inline-flex items-center justify-center rounded p-0.5 text-rose-400 hover:bg-rose-500/15 hover:text-rose-300 flex-shrink-0"
+        >
+          <StopIcon className="size-3.5" weight="fill" />
+        </button>
+      )}
+      {!isRunning && onDismiss && (
+        <button
+          type="button"
+          title="Xoá khỏi danh sách"
+          aria-label="Xoá khỏi danh sách"
+          onClick={(e) => {
+            e.stopPropagation();
+            onDismiss();
+          }}
+          className="hidden group-hover:inline-flex items-center justify-center rounded p-0.5 text-low hover:bg-primary hover:text-normal flex-shrink-0"
+        >
+          <XIcon className="size-3.5" weight="bold" />
+        </button>
+      )}
+    </div>
   );
 }

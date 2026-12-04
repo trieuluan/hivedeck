@@ -50,6 +50,11 @@ struct StartWorkspaceRequest {
         description = "Optional list of on-demand skill names to inject into this workspace's crew sessions. Skills bundled with an enabled on-demand MCP are included automatically."
     )]
     skills: Option<Vec<String>>,
+    #[schemars(
+        description = "When true, runs the initial session in Plan-First mode (produces `plan.md` and pauses for owner approval on the Right Workbench before implementation). If `issue_id` is linked, also records `plan_workflow` on the issue."
+    )]
+    #[serde(default)]
+    plan_first: Option<bool>,
 }
 
 #[derive(Debug, Serialize, schemars::JsonSchema)]
@@ -121,6 +126,7 @@ impl McpServer {
             issue_id,
             mcp_servers,
             skills,
+            plan_first,
         }): Parameters<StartWorkspaceRequest>,
     ) -> Result<CallToolResult, ErrorData> {
         if repositories.is_empty() {
@@ -168,12 +174,57 @@ impl McpServer {
             })
             .collect();
 
-        let (linked_issue, issue_prompt) = if let Some(issue_id) = issue_id {
+        let (linked_issue, issue_prompt, issue_plan_first) = if let Some(issue_id) = issue_id {
             let issue_url = self.url(&format!("/api/issues/{issue_id}"));
-            let issue: api_types::Issue = match self.send_json(self.client.get(&issue_url)).await {
+            let mut issue: api_types::Issue = match self.send_json(self.client.get(&issue_url)).await {
                 Ok(issue) => issue,
                 Err(e) => return Ok(Self::tool_error(e)),
             };
+
+            let existing_plan_workflow = issue.extension_metadata.get("plan_workflow");
+            let existing_enabled = existing_plan_workflow
+                .and_then(|v| v.get("enabled"))
+                .and_then(|v| v.as_bool())
+                == Some(true);
+            let existing_approved = existing_plan_workflow
+                .and_then(|v| v.get("status"))
+                .and_then(|v| v.as_str())
+                == Some("approved");
+
+            if plan_first == Some(true) && !existing_enabled {
+                let patch = api_types::UpdateIssueRequest {
+                    status_id: None,
+                    title: None,
+                    description: None,
+                    priority: None,
+                    start_date: None,
+                    target_date: None,
+                    completed_at: None,
+                    sort_order: None,
+                    parent_issue_id: None,
+                    parent_issue_sort_order: None,
+                    extension_metadata: Some(serde_json::json!({
+                        "plan_workflow": {
+                            "enabled": true,
+                            "status": "planning"
+                        }
+                    })),
+                };
+                if let Err(e) = self
+                    .send_json::<api_types::MutationResponse<api_types::Issue>>(
+                        self.client.patch(&issue_url).json(&patch),
+                    )
+                    .await
+                {
+                    tracing::warn!(
+                        "failed to mark issue {issue_id} as plan_workflow.enabled=true: {e}"
+                    );
+                } else {
+                    issue.extension_metadata = serde_json::json!({
+                        "plan_workflow": { "enabled": true, "status": "planning" }
+                    });
+                }
+            }
 
             (
                 Some(LinkedIssueInfo {
@@ -181,12 +232,13 @@ impl McpServer {
                     issue_id,
                 }),
                 build_workspace_prompt_from_issue(&issue),
+                (plan_first == Some(true)) || (existing_enabled && !existing_approved),
             )
         } else {
-            (None, None)
+            (None, None, plan_first == Some(true))
         };
 
-        let workspace_prompt = match prompt.or(issue_prompt) {
+        let mut workspace_prompt = match prompt.or(issue_prompt) {
             Some(prompt) => prompt,
             None => {
                 return Self::err(
@@ -195,6 +247,31 @@ impl McpServer {
                 );
             }
         };
+
+        let mut permission_policy = None;
+        if issue_plan_first {
+            let native_plan = matches!(
+                base_executor,
+                executors::executors::BaseCodingAgent::ClaudeCode
+                    | executors::executors::BaseCodingAgent::ClaudeCodeHeaded
+                    | executors::executors::BaseCodingAgent::Codex
+            );
+            if native_plan {
+                permission_policy = Some(executors::model_selector::PermissionPolicy::Plan);
+            } else if !workspace_prompt.contains("<!-- vk:plan-mode:start -->") {
+                let block = [
+                    "<!-- vk:plan-mode:start -->",
+                    "## Chế độ Lên Plan (Read-Only trước khi Code)",
+                    "- CHỈ đọc và khảo sát codebase để thiết kế kế hoạch kỹ thuật. **TUYỆT ĐỐI KHÔNG sửa, tạo mới hoặc xoá bất kỳ file mã nguồn nào trong git repository, và không chạy lệnh thay đổi code/migration.**",
+                    "- Ghi bản kế hoạch chi tiết chuẩn Markdown (chia mục `## ...`, nêu rõ các file liên quan kèm dòng tham chiếu, luồng dữ liệu, và danh sách kiểm thử xác minh) vào `$HIVEDECK_ARTIFACTS_DIR/plan.md`.",
+                    "- Nếu yêu cầu có liên quan đến giao diện UI/UX hoặc màn hình, hãy tạo thêm mockup HTML/CSS tương tác tự chạy được vào `$HIVEDECK_ARTIFACTS_DIR/mockup.html` để người dùng xem trực tiếp trên Browser tab.",
+                    "- Tóm tắt ngắn gọn các ý chính trong Chat và DỪNG LẠI chờ người dùng duyệt trên Right Workbench trước khi bắt đầu code.",
+                    "<!-- vk:plan-mode:end -->",
+                ]
+                .join("\n");
+                workspace_prompt = format!("{block}\n\n{workspace_prompt}");
+            }
+        }
 
         let create_and_start_payload = CreateAndStartWorkspaceRequest {
             name: Some(name.clone()),
@@ -206,7 +283,7 @@ impl McpServer {
                 model_id: None,
                 agent_id: None,
                 reasoning_id: None,
-                permission_policy: None,
+                permission_policy,
             },
             prompt: workspace_prompt,
             attachment_ids: None,

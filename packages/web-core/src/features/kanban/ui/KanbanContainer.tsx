@@ -73,6 +73,7 @@ import { KanbanCardContent } from '@vibe/ui/components/KanbanCardContent';
 import { PriorityIcon } from '@vibe/ui/components/PriorityIcon';
 import { KanbanWorkspaceDispatch } from '@vibe/ui/components/KanbanWorkspaceDispatch';
 import { handleApiResponse } from '@/shared/lib/api';
+import { getPlanWorkflowMeta } from '@/shared/lib/planWorkflow';
 import { ConfirmDialog } from '@vibe/ui/components/ConfirmDialog';
 import { workspaceSummaryKeys } from '@/shared/hooks/workspaceSummaryKeys';
 import { useQueryClient } from '@tanstack/react-query';
@@ -1855,6 +1856,15 @@ export function KanbanContainer() {
                                 inReviewGitWorkspace.localWorkspaceId
                               )
                             : undefined;
+                        const planWorkflow = getPlanWorkflowMeta(
+                          issue.extension_metadata
+                        );
+                        const cardPlanWorkflowStatus =
+                          planWorkflow?.enabled &&
+                          !isDoneStatus(status) &&
+                          !isCancelledStatusName(status.name)
+                            ? planWorkflow.status
+                            : null;
 
                         return (
                           <KanbanCard
@@ -1868,10 +1878,14 @@ export function KanbanContainer() {
                             name={issue.title}
                             className={cn(
                               'group',
+                              cardPlanWorkflowStatus === 'awaiting_approval' &&
+                                'border-l-2 border-l-amber-400',
                               issueWorkspaces.some((w) => w.isRunning) &&
+                                cardPlanWorkflowStatus !== 'awaiting_approval' &&
                                 'border-l-2 border-l-sky-500',
                               !issueWorkspaces.some((w) => w.isRunning) &&
                                 status.id === reviewStatusId &&
+                                cardPlanWorkflowStatus !== 'awaiting_approval' &&
                                 'border-l-2 border-l-amber-500',
                               isCancelledStatusName(status.name) &&
                                 'border-l-2 border-l-rose-500/70 opacity-75 hover:opacity-100',
@@ -1888,6 +1902,7 @@ export function KanbanContainer() {
                               displayId={issue.simple_id}
                               title={issue.title}
                               statusName={status.name}
+                              planWorkflowStatus={cardPlanWorkflowStatus}
                               cancelReason={
                                 (
                                   issue.extension_metadata as {

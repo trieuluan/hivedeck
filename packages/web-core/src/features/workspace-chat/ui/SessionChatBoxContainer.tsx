@@ -4,9 +4,11 @@ import { useDropzone } from 'react-dropzone';
 import {
   type AskUserQuestionItem,
   BaseAgentCapability,
+  type ExecutorConfig,
   type Session,
   type BaseCodingAgent,
   ExecutionProcessStatus,
+  PermissionPolicy,
 } from 'shared/types';
 import { AgentIcon } from '@/shared/components/AgentIcon';
 import { useHostId } from '@/shared/providers/HostIdProvider';
@@ -25,6 +27,16 @@ import { useActions } from '@/shared/hooks/useActions';
 import { useTodos } from '../model/hooks/useTodos';
 import { getLatestConfigFromProcesses } from '@/shared/lib/executor';
 import { WorkspaceMcpSelector } from './WorkspaceMcpSelector';
+import { UniversalPlanToggle } from './UniversalPlanToggle';
+import { usePlanWorkbenchSync } from '@/pages/workspaces/usePlanWorkbenchSync';
+import {
+  buildPlanApprovalFollowUpPrompt,
+  buildPlanModeInstructionBlock,
+  executorSupportsNativePlanPolicy,
+} from '@/shared/lib/universalPlanPrompt';
+import { getPlanWorkflowMeta } from '@/shared/lib/planWorkflow';
+import { useUniversalPlanStore } from '@/shared/stores/useUniversalPlanStore';
+import { kanbanApi } from '@/shared/lib/api';
 import { useExecutorConfig } from '@/shared/hooks/useExecutorConfig';
 import { useSessionMessageEditor } from '../model/hooks/useSessionMessageEditor';
 import { useSessionQueueInteraction } from '../model/hooks/useSessionQueueInteraction';
@@ -82,6 +94,7 @@ import { RenameSessionDialog } from '@vibe/ui/components/RenameSessionDialog';
 import type { TurnNavigationItem } from '@vibe/ui/components/TurnNavigationPopup';
 import { isAutoTickMessage } from '../model/autoTick';
 import { useWorkspaces } from '@/shared/hooks/useWorkspaces';
+import { useWorkspacesContext } from '@/shared/hooks/useWorkspacesContext';
 
 /** Compute execution status from boolean flags */
 function computeExecutionStatus(params: {
@@ -692,6 +705,25 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     };
   }, [uploadFiles, workspaceId]);
 
+  // Allow Logs/Flutter companion cards to insert markdown error snippets into Chat
+  useEffect(() => {
+    const onInsertChatMarkdown = (ev: Event) => {
+      const detail = (
+        ev as CustomEvent<{ workspaceId?: string; markdown?: string }>
+      ).detail;
+      if (!detail?.markdown) return;
+      if (detail.workspaceId && detail.workspaceId !== workspaceId) return;
+      handleInsertMarkdown(detail.markdown);
+    };
+    window.addEventListener('hivedeck:insert-chat-markdown', onInsertChatMarkdown);
+    return () => {
+      window.removeEventListener(
+        'hivedeck:insert-chat-markdown',
+        onInsertChatMarkdown
+      );
+    };
+  }, [handleInsertMarkdown, workspaceId]);
+
   // Unified executor + variant + model selector options resolution
   const {
     executorConfig,
@@ -764,8 +796,38 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     executorConfig,
   });
 
+  // Keep Right Workbench in sync with generated `plan.md` / `plan_presentation`
+  usePlanWorkbenchSync({
+    workspaceId: !isCaptain ? workspaceId : undefined,
+    sessionId,
+    entries,
+    isAttemptRunning,
+    pendingApproval,
+  });
+
+  const { workspaces: remoteWorkspaces } = useWorkspacesContext();
+  const linkedIssueId = useMemo(() => {
+    if (!workspaceId) return null;
+    return (
+      remoteWorkspaces.find((w) => w.local_workspace_id === workspaceId)
+        ?.issue_id ?? null
+    );
+  }, [remoteWorkspaces, workspaceId]);
+
   const handleSend = useCallback(async () => {
+    const isUniversalPlanOn =
+      !isCaptain &&
+      Boolean(workspaceId) &&
+      (useUniversalPlanStore.getState().planModeByWorkspace[workspaceId!] ||
+        (executorSupportsNativePlanPolicy(effectiveExecutor) &&
+          executorConfig?.permission_policy === PermissionPolicy.PLAN));
+    const planContextBlock =
+      isUniversalPlanOn && !executorSupportsNativePlanPolicy(effectiveExecutor)
+        ? buildPlanModeInstructionBlock()
+        : null;
+
     const { prompt, isSlashCommand } = buildAgentPrompt(localMessage, [
+      planContextBlock,
       reviewMarkdown,
     ]);
 
@@ -787,6 +849,10 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
       });
     }
   }, [
+    isCaptain,
+    workspaceId,
+    effectiveExecutor,
+    executorConfig?.permission_policy,
     onScrollToBottom,
     send,
     localMessage,
@@ -1159,6 +1225,143 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     onScrollToBottom,
   ]);
 
+  // Approve and immediately execute the reviewed plan from Right Workbench / Chat
+  useEffect(() => {
+    if (!workspaceId || isCaptain) return;
+
+    const onApproveAndExecute = (ev: Event) => {
+      const detail = (
+        ev as CustomEvent<{
+          workspaceId?: string;
+          planKey?: string;
+          planPath?: string;
+          hasMockup?: boolean;
+          isInlinePlan?: boolean;
+          approvalId?: string;
+          executionProcessId?: string;
+        }>
+      ).detail;
+      if (!detail || detail.workspaceId !== workspaceId) return;
+
+      const store = useUniversalPlanStore.getState();
+      if (detail.planKey) {
+        store.markPlanApproved(workspaceId, detail.planKey);
+      }
+      store.setPlanMode(workspaceId, false);
+
+      const nextExecutorConfig: ExecutorConfig | null = executorConfig
+        ? {
+            ...executorConfig,
+            permission_policy:
+              executorConfig.permission_policy === PermissionPolicy.PLAN
+                ? PermissionPolicy.AUTO
+                : executorConfig.permission_policy,
+          }
+        : null;
+
+      if (executorConfig?.permission_policy === PermissionPolicy.PLAN) {
+        setExecutorOverrides({ permission_policy: PermissionPolicy.AUTO });
+      }
+
+      void (async () => {
+        if (linkedIssueId) {
+          try {
+            const issue = await kanbanApi.getIssue(linkedIssueId);
+            const existingWf = getPlanWorkflowMeta(issue.extension_metadata);
+            if (existingWf?.enabled) {
+              await kanbanApi.updateIssue(linkedIssueId, {
+                extension_metadata: {
+                  plan_workflow: {
+                    enabled: true,
+                    status: 'approved',
+                    plan_path: detail.planPath ?? existingWf.plan_path ?? 'plan.md',
+                    approved_at: new Date().toISOString(),
+                  },
+                },
+              });
+              void queryClient.invalidateQueries({
+                queryKey: ['issue', linkedIssueId],
+              });
+            }
+          } catch {
+            // Non-blocking best-effort metadata sync
+          }
+        }
+
+        const liveApprovalId = detail.approvalId ?? pendingApproval?.approvalId;
+        const liveExecId =
+          detail.executionProcessId ?? pendingApproval?.executionProcessId;
+        if (liveApprovalId && liveExecId) {
+          try {
+            await approveAsync({
+              approvalId: liveApprovalId,
+              executionProcessId: liveExecId,
+            });
+            void queryClient.invalidateQueries({
+              queryKey: workspaceSummaryKeys.all,
+            });
+            onScrollToBottom();
+            return;
+          } catch {
+            // Fall through if approval already expired
+          }
+        }
+
+        const followUpPrompt = buildPlanApprovalFollowUpPrompt({
+          planPath: detail.planPath,
+          hasMockup: detail.hasMockup,
+          isInlinePlan: detail.isInlinePlan,
+        });
+
+        if (headedLive?.idle && headedLiveProcess) {
+          await executionProcessesApi.sendInput(
+            headedLiveProcess.id,
+            followUpPrompt
+          );
+          onScrollToBottom('auto');
+          return;
+        }
+
+        if (!isAttemptRunning && sessionId && nextExecutorConfig) {
+          await sessionsApi.followUp(sessionId, {
+            prompt: followUpPrompt,
+            executor_config: nextExecutorConfig,
+            retry_process_id: null,
+            force_when_dirty: null,
+            perform_git_reset: null,
+          });
+          onScrollToBottom('auto');
+        }
+      })();
+    };
+
+    window.addEventListener(
+      'hivedeck:approve-and-execute-plan',
+      onApproveAndExecute
+    );
+    return () => {
+      window.removeEventListener(
+        'hivedeck:approve-and-execute-plan',
+        onApproveAndExecute
+      );
+    };
+  }, [
+    approveAsync,
+    executorConfig,
+    headedLive?.idle,
+    headedLiveProcess,
+    isAttemptRunning,
+    isCaptain,
+    linkedIssueId,
+    onScrollToBottom,
+    pendingApproval?.approvalId,
+    pendingApproval?.executionProcessId,
+    queryClient,
+    sessionId,
+    setExecutorOverrides,
+    workspaceId,
+  ]);
+
   // Handle request changes (deny with feedback)
   const handleRequestChanges = useCallback(async () => {
     if (!pendingApproval || !localMessage.trim()) return;
@@ -1430,10 +1633,19 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
         fallbackModel={fallbackModel}
         workspaceMcpControl={
           !isCaptain && workspaceId ? (
-            <WorkspaceMcpSelector
-              workspaceId={workspaceId}
-              isRunning={isAttemptRunning}
-            />
+            <div className="flex items-center gap-1.5">
+              <UniversalPlanToggle
+                workspaceId={workspaceId}
+                executor={effectiveExecutor}
+                executorConfig={executorConfig}
+                onOverrideChange={setExecutorOverrides}
+                disabled={isAttemptRunning}
+              />
+              <WorkspaceMcpSelector
+                workspaceId={workspaceId}
+                isRunning={isAttemptRunning}
+              />
+            </div>
           ) : undefined
         }
         isCompacting={isCompacting}

@@ -34,12 +34,15 @@ import {
 import { useLogStream } from '@/shared/hooks/useLogStream';
 import { useUiPreferencesStore } from '@/shared/stores/useUiPreferencesStore';
 import { useBrowserTabsStore } from '@/shared/stores/useBrowserTabsStore';
+import { useWorkbenchInspectorStore } from '@/shared/stores/useWorkbenchInspectorStore';
+import { useUniversalPlanStore } from '@/shared/stores/useUniversalPlanStore';
 import { useWorkspaceContext } from '@/shared/hooks/useWorkspaceContext';
 import { useUserSystem } from '@/shared/hooks/useUserSystem';
 import { useHostId } from '@/shared/providers/HostIdProvider';
 import { ScriptFixerDialog } from '@/shared/dialogs/scripts/ScriptFixerDialog';
 import { usePreviewNavigation } from '@/shared/hooks/usePreviewNavigation';
 import { PreviewDevToolsBridge } from '@/shared/lib/previewDevToolsBridge';
+import { cn } from '@/shared/lib/utils';
 import type { PreviewDevToolsMessage } from '@/shared/types/previewDevTools';
 
 const PREVIEW_IFRAME_SANDBOX =
@@ -209,6 +212,7 @@ export function PreviewBrowserContainer({
     () => tabsList.find((t) => t.id === activeBrowserTabId) ?? tabsList[0],
     [activeBrowserTabId, tabsList]
   );
+  const effectiveScreenSize = activeTab?.preferredScreenSize ?? screenSize;
 
   const cdp = useCdpBrowser({
     workspaceId: targetWorkspaceId,
@@ -334,7 +338,7 @@ export function PreviewBrowserContainer({
 
   const mobileScale = useMemo(() => {
     if (
-      screenSize !== 'mobile' ||
+      effectiveScreenSize !== 'mobile' ||
       containerSize.width <= 0 ||
       containerSize.height <= 0
     ) {
@@ -345,11 +349,11 @@ export function PreviewBrowserContainer({
     const scaleX = availableWidth / (MOBILE_WIDTH + PHONE_FRAME_PADDING);
     const scaleY = availableHeight / (MOBILE_HEIGHT + PHONE_FRAME_PADDING);
     return Math.min(scaleX, scaleY, 1);
-  }, [containerSize.height, containerSize.width, screenSize]);
+  }, [containerSize.height, containerSize.width, effectiveScreenSize]);
 
   const responsiveScale = useMemo(() => {
     if (
-      screenSize !== 'responsive' ||
+      effectiveScreenSize !== 'responsive' ||
       containerSize.width <= 0 ||
       containerSize.height <= 0
     ) {
@@ -363,9 +367,9 @@ export function PreviewBrowserContainer({
   }, [
     containerSize.height,
     containerSize.width,
+    effectiveScreenSize,
     localDimensions.height,
     localDimensions.width,
-    screenSize,
   ]);
 
   const responsiveScaleRef = useRef(responsiveScale);
@@ -374,7 +378,7 @@ export function PreviewBrowserContainer({
   }, [responsiveScale]);
 
   const desktopViewport = useMemo<BrowserDesktopViewport | null>(() => {
-    if (screenSize === 'responsive' && responsiveScale < 0.999) {
+    if (effectiveScreenSize === 'responsive' && responsiveScale < 0.999) {
       return {
         width: Math.max(1, Math.round(localDimensions.width)),
         height: Math.max(1, Math.round(localDimensions.height)),
@@ -382,7 +386,7 @@ export function PreviewBrowserContainer({
       };
     }
     if (
-      screenSize !== 'desktop' ||
+      effectiveScreenSize !== 'desktop' ||
       containerSize.width <= 0 ||
       containerSize.height <= 0 ||
       containerSize.width >= DESKTOP_MIN_WIDTH
@@ -398,10 +402,10 @@ export function PreviewBrowserContainer({
   }, [
     containerSize.height,
     containerSize.width,
+    effectiveScreenSize,
     localDimensions.height,
     localDimensions.width,
     responsiveScale,
-    screenSize,
   ]);
 
   useEffect(() => {
@@ -576,9 +580,14 @@ export function PreviewBrowserContainer({
 
   const handleScreenSizeChange = useCallback(
     (size: ScreenSize) => {
+      if (activeTab?.preferredScreenSize) {
+        updateTab(targetWorkspaceId, activeTab.id, {
+          preferredScreenSize: undefined,
+        });
+      }
       setScreenSize(size);
     },
-    [setScreenSize]
+    [activeTab, setScreenSize, targetWorkspaceId, updateTab]
   );
 
   const handleResponsiveDimensionsChange = useCallback(
@@ -758,51 +767,120 @@ export function PreviewBrowserContainer({
     </div>
   );
 
+  const inspectorTabs = useWorkbenchInspectorStore((s) =>
+    targetWorkspaceId ? s.tabsByWorkspace[targetWorkspaceId] : undefined
+  );
+  const planTab = useMemo(
+    () =>
+      inspectorTabs?.find(
+        (t) => t.id === `plan:${targetWorkspaceId}` || t.isPlanDoc
+      ) ?? null,
+    [inspectorTabs, targetWorkspaceId]
+  );
+  const isViewingArtifactMockup = Boolean(
+    targetWorkspaceId &&
+      displayedPreviewUrl &&
+      displayedPreviewUrl.includes(`/api/artifact-preview/${targetWorkspaceId}/`) &&
+      planTab
+  );
+  const planKey = planTab
+    ? `artifact:${planTab.issueId ?? targetWorkspaceId}:${planTab.path}`
+    : '';
+  const isPlanApproved = useUniversalPlanStore((s) =>
+    targetWorkspaceId && planKey
+      ? s.isPlanApproved(targetWorkspaceId, planKey)
+      : false
+  );
+
   return (
-    <PreviewBrowser
-      url={displayedPreviewUrl || undefined}
-      autoDetectedUrl={urlInfo?.url}
-      urlInputValue={urlInputValue}
-      urlInputRef={urlInputRef}
-      onUrlInputChange={setUrlInputValue}
-      onUrlSubmit={handleUrlSubmit}
-      onUrlEscape={handleUrlEscape}
-      onOpenInNewTab={handleOpenInNewTab}
-      onRefresh={handleRefresh}
-      onStart={start}
-      onStop={stop}
-      isStarting={isStarting}
-      isStopping={isStopping}
-      isServerRunning={runningDevServers.length > 0}
-      screenSize={screenSize}
-      localDimensions={localDimensions}
-      onScreenSizeChange={handleScreenSizeChange}
-      onResponsiveDimensionsChange={handleResponsiveDimensionsChange}
-      onResizeStart={handleResizeStart}
-      containerRef={containerRef}
-      repos={repos}
-      handleEditDevScript={handleEditDevScript}
-      handleFixDevScript={
-        targetWorkspaceId && repos.length > 0 ? handleFixDevScript : undefined
-      }
-      hasFailedDevServer={hasFailedDevServer}
-      mobileScale={mobileScale}
-      desktopScale={desktopViewport?.scale ?? 1}
-      responsiveScale={responsiveScale}
-      isResizing={isResizing}
-      className={className}
-      navigation={navigationState}
-      onNavigateBack={handleNavigateBack}
-      onNavigateForward={handleNavigateForward}
-      isPageLoading={Boolean(activeTab?.isLoading)}
-      onQuickOpenUrl={navigateToUrl}
-      browserSlot={browserSlot}
-      inspectorSlot={inspectorSlot}
-      isInspectorOpen={isInspectorOpen}
-      onToggleInspector={() => setIsInspectorOpen((v) => !v)}
-      errorCount={totalErrors}
-      onCaptureScreenshot={handleCaptureScreenshotToChat}
-      screenshotSavedLabel={cdp.lastSavedScreenshot?.name ?? null}
-    />
+    <div className="flex h-full min-h-0 flex-col">
+      {isViewingArtifactMockup && planTab && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-gradient-to-r from-sky-500/15 via-secondary/60 to-secondary/40 px-3 py-1.5 text-xs shrink-0">
+          <span className="font-medium text-sky-300">
+            🎨 Đang xem Mockup đính kèm của bản Plan ({planTab.title})
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                useWorkbenchInspectorStore
+                  .getState()
+                  .setActiveInspectorTab(targetWorkspaceId, planTab.id)
+              }
+              className="rounded border border-border bg-primary px-2 py-0.5 text-[11px] font-medium text-normal hover:text-high transition-colors"
+            >
+              ↩ Quay lại đọc Plan
+            </button>
+            {!isPlanApproved && (
+              <button
+                type="button"
+                onClick={() => {
+                  window.dispatchEvent(
+                    new CustomEvent('hivedeck:approve-and-execute-plan', {
+                      detail: {
+                        workspaceId: targetWorkspaceId,
+                        planKey,
+                        planPath: planTab.path,
+                        hasMockup: true,
+                        approvalId: planTab.planApprovalId,
+                        executionProcessId: planTab.planExecutionProcessId,
+                      },
+                    })
+                  );
+                }}
+                className="rounded border border-emerald-500/50 bg-emerald-500/20 px-2 py-0.5 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/30 transition-colors"
+              >
+                ✅ Duyệt cả Plan &amp; Thực thi
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      <PreviewBrowser
+        url={displayedPreviewUrl || undefined}
+        autoDetectedUrl={urlInfo?.url}
+        urlInputValue={urlInputValue}
+        urlInputRef={urlInputRef}
+        onUrlInputChange={setUrlInputValue}
+        onUrlSubmit={handleUrlSubmit}
+        onUrlEscape={handleUrlEscape}
+        onOpenInNewTab={handleOpenInNewTab}
+        onRefresh={handleRefresh}
+        onStart={start}
+        onStop={stop}
+        isStarting={isStarting}
+        isStopping={isStopping}
+        isServerRunning={runningDevServers.length > 0}
+        screenSize={effectiveScreenSize}
+        localDimensions={localDimensions}
+        onScreenSizeChange={handleScreenSizeChange}
+        onResponsiveDimensionsChange={handleResponsiveDimensionsChange}
+        onResizeStart={handleResizeStart}
+        containerRef={containerRef}
+        repos={repos}
+        handleEditDevScript={handleEditDevScript}
+        handleFixDevScript={
+          targetWorkspaceId && repos.length > 0 ? handleFixDevScript : undefined
+        }
+        hasFailedDevServer={hasFailedDevServer}
+        mobileScale={mobileScale}
+        desktopScale={desktopViewport?.scale ?? 1}
+        responsiveScale={responsiveScale}
+        isResizing={isResizing}
+        className={cn('flex-1 min-h-0', className)}
+        navigation={navigationState}
+        onNavigateBack={handleNavigateBack}
+        onNavigateForward={handleNavigateForward}
+        isPageLoading={Boolean(activeTab?.isLoading)}
+        onQuickOpenUrl={navigateToUrl}
+        browserSlot={browserSlot}
+        inspectorSlot={inspectorSlot}
+        isInspectorOpen={isInspectorOpen}
+        onToggleInspector={() => setIsInspectorOpen((v) => !v)}
+        errorCount={totalErrors}
+        onCaptureScreenshot={handleCaptureScreenshotToChat}
+        screenshotSavedLabel={cdp.lastSavedScreenshot?.name ?? null}
+      />
+    </div>
   );
 }

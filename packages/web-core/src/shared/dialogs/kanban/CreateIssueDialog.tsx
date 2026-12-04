@@ -8,7 +8,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import NiceModal, { useModal } from '@ebay/nice-modal-react';
-import { SpinnerIcon } from '@phosphor-icons/react';
+import { ClipboardTextIcon, SpinnerIcon } from '@phosphor-icons/react';
 import type { IssuePriority, JsonValue } from 'shared/remote-types';
 import {
   Dialog,
@@ -102,6 +102,7 @@ const CreateIssueDialogImpl = NiceModal.create<CreateIssueDialogProps>(
     const [description, setDescription] = useState('');
     const [statusId, setStatusId] = useState<string>(defaultStatusId);
     const [priority, setPriority] = useState<string>(NONE_PRIORITY_VALUE);
+    const [planFirst, setPlanFirst] = useState(false);
     const [savedIssueId, setSavedIssueId] = useState<string | null>(null);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -114,18 +115,23 @@ const CreateIssueDialogImpl = NiceModal.create<CreateIssueDialogProps>(
 
     const buildExtensionMetadata = useCallback((): JsonValue => {
       const selection = pipelineSelectionRef.current;
-      if (!selection) {
-        return {};
-      }
-      return {
-        pipeline: {
+      const meta: Record<string, JsonValue> = {};
+      if (selection) {
+        meta.pipeline = {
           pipelineIds: selection.pipelineIds,
           enabledIds: selection.enabledIds,
           executor: selection.executor,
           customText: selection.customText,
-        },
-      };
-    }, []);
+        };
+      }
+      if (planFirst) {
+        meta.plan_workflow = {
+          enabled: true,
+          status: 'planning',
+        };
+      }
+      return meta;
+    }, [planFirst]);
 
     const buildUpdatePatch = useCallback(() => {
       return {
@@ -192,6 +198,7 @@ const CreateIssueDialogImpl = NiceModal.create<CreateIssueDialogProps>(
       setDescription('');
       setStatusId(defaultStatusId);
       setPriority(NONE_PRIORITY_VALUE);
+      setPlanFirst(false);
       setSavedIssueId(null);
       pipelineSelectionRef.current = null;
       dirtyRef.current = false;
@@ -401,6 +408,30 @@ const CreateIssueDialogImpl = NiceModal.create<CreateIssueDialogProps>(
                 </Select>
               </div>
             </div>
+
+            <label className="flex items-start justify-between gap-3 rounded-md border border-border bg-secondary/40 px-3 py-2.5 cursor-pointer hover:border-amber-500/40 transition-colors">
+              <div className="flex items-start gap-2 min-w-0">
+                <ClipboardTextIcon className="size-4 text-amber-300 shrink-0 mt-0.5" weight="bold" />
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-high">
+                    📋 Lên Plan trước khi Code (Plan-First)
+                  </div>
+                  <p className="text-[11px] text-low leading-snug mt-0.5">
+                    Agent khảo sát codebase và xuất <code>plan.md</code> lên Right Workbench chờ duyệt trước khi viết code trên cùng thẻ này.
+                  </p>
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={planFirst}
+                disabled={isSubmitting}
+                onChange={(e) => {
+                  setPlanFirst(e.target.checked);
+                  markDirty();
+                }}
+                className="mt-0.5 h-4 w-4 accent-amber-500 cursor-pointer shrink-0"
+              />
+            </label>
 
             {showAdvanced && (
               <PipelineSection

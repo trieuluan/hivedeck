@@ -116,6 +116,7 @@ enum TerminalCommand {
 enum TerminalMessage {
     Output { data: String },
     Error { message: String },
+    Exit,
 }
 
 /// Why an attach request was rejected. Each variant maps to a user-facing
@@ -355,10 +356,12 @@ async fn handle_terminal_ws(
         }
     }
 
+    let mut pty_exited = false;
     loop {
         tokio::select! {
             maybe_output = output_rx.recv() => {
                 let Some(data) = maybe_output else {
+                    pty_exited = true;
                     break;
                 };
 
@@ -409,7 +412,23 @@ async fn handle_terminal_ws(
     // the end instead of reconnect-looping against a gone `vk-<id>`.
     if is_attach {
         close_with_error(&mut socket, "tmux session ended").await;
+    } else if pty_exited {
+        close_with_exit(&mut socket).await;
     }
+}
+
+/// Send an exit notification then close with code 1000 (`wasClean`) so the
+/// client auto-closes the tab cleanly and does not enter a reconnect loop.
+async fn close_with_exit(socket: &mut MaybeSignedWebSocket) {
+    if let Ok(json) = serde_json::to_string(&TerminalMessage::Exit) {
+        let _ = socket.send(Message::Text(json.into())).await;
+    }
+    let _ = socket
+        .send(Message::Close(Some(CloseFrame {
+            code: 1000,
+            reason: Utf8Bytes::from_static("shell exited"),
+        })))
+        .await;
 }
 
 async fn send_error(socket: &mut MaybeSignedWebSocket, message: &str) -> anyhow::Result<()> {
@@ -550,5 +569,11 @@ mod agent_cli_tests {
         let a: AgentCli = serde_json::from_str("\"opencode\"").unwrap();
         assert_eq!(a, AgentCli::Opencode);
         assert!(serde_json::from_str::<AgentCli>("\"rm -rf\"").is_err());
+    }
+
+    #[test]
+    fn exit_message_serializes_cleanly() {
+        let json = serde_json::to_string(&super::TerminalMessage::Exit).unwrap();
+        assert_eq!(json, "{\"type\":\"exit\"}");
     }
 }

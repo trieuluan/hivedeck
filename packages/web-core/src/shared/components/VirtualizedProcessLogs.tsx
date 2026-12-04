@@ -28,6 +28,8 @@ export interface VirtualizedProcessLogsProps {
   searchQuery: string;
   matchIndices: number[];
   currentMatchIndex: number;
+  onClickDartRef?: (rawRef: string) => void;
+  canLinkDartRef?: (rawRef: string) => boolean;
 }
 
 type LogEntryWithKey = LogEntry & { key: string; originalIndex: number };
@@ -36,6 +38,8 @@ interface SearchContext {
   searchQuery: string;
   matchIndices: number[];
   currentMatchIndex: number;
+  onClickDartRef?: (rawRef: string) => void;
+  canLinkDartRef?: (rawRef: string) => boolean;
 }
 
 const computeItemKey: VirtuosoMessageListProps<
@@ -57,6 +61,8 @@ const ItemContent: VirtuosoMessageListProps<
       channel={data.type === 'STDERR' ? 'stderr' : 'stdout'}
       className="text-sm px-4 py-1"
       linkifyUrls
+      onClickDartRef={context.onClickDartRef}
+      canLinkDartRef={context.canLinkDartRef}
       searchQuery={isMatch ? context.searchQuery : undefined}
       isCurrentMatch={isCurrentMatch}
     />
@@ -69,6 +75,8 @@ export function VirtualizedProcessLogs({
   searchQuery,
   matchIndices,
   currentMatchIndex,
+  onClickDartRef,
+  canLinkDartRef,
 }: VirtualizedProcessLogsProps) {
   const { t } = useTranslation('tasks');
   const [channelData, setChannelData] =
@@ -153,6 +161,8 @@ export function VirtualizedProcessLogs({
     searchQuery,
     matchIndices,
     currentMatchIndex,
+    onClickDartRef,
+    canLinkDartRef,
   };
 
   return (

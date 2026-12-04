@@ -1,9 +1,16 @@
 import { create } from 'zustand';
 import type { BrowserTabDescriptor } from '@vibe/ui/components/ElectronBrowserView';
 
+export type BrowserTabPreferredScreenSize =
+  | 'desktop'
+  | 'fluid'
+  | 'mobile'
+  | 'responsive';
+
 export interface BrowserTabItem extends BrowserTabDescriptor {
   awaitingSignIn?: boolean;
   userTookOver?: boolean;
+  preferredScreenSize?: BrowserTabPreferredScreenSize;
 }
 
 interface BrowserTabsState {
@@ -13,7 +20,12 @@ interface BrowserTabsState {
   createTab: (
     workspaceId: string,
     url?: string,
-    opts?: { activate?: boolean; agentControlled?: boolean; title?: string }
+    opts?: {
+      activate?: boolean;
+      agentControlled?: boolean;
+      title?: string;
+      preferredScreenSize?: BrowserTabPreferredScreenSize;
+    }
   ) => string;
   openFromAgent: (
     workspaceId: string,
@@ -101,6 +113,7 @@ export const useBrowserTabsStore = create<BrowserTabsState>((set, get) => ({
       canGoBack: false,
       canGoForward: false,
       agentControlled: opts?.agentControlled ?? false,
+      preferredScreenSize: opts?.preferredScreenSize,
     };
     set((s) => {
       const current = s.tabsByWorkspace[workspaceId] ?? [];

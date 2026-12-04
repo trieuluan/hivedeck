@@ -5,6 +5,7 @@ import {
   CheckIcon,
   CodeIcon,
   FileTextIcon,
+  FolderOpenIcon,
   GitBranchIcon,
   GitDiffIcon,
   GlobeIcon,
@@ -48,17 +49,19 @@ export interface AuxiliaryGitPillState {
   shortSha?: string | null;
   uncommittedCount?: number;
   status: 'merged' | 'approved' | 'needs_approval' | 'dirty' | 'clean';
+  isDirectFolder?: boolean;
   approving?: boolean;
   approveLabel?: string;
   approveTitle?: string;
   approvedLabel?: string;
   onApprove?: () => void;
-  onOpenGitTab: () => void;
+  onOpenGitTab?: () => void;
 }
 
 export interface AuxiliaryPaneHeaderProps {
   openTabs: AuxiliaryPaneTabId[];
   activeMode: AuxiliaryPaneTabId;
+  hiddenTabIds?: AuxiliaryPaneTabId[];
   onSelectMode: (mode: AuxiliaryPaneTabId) => void;
   onOpenTab: (mode: AuxiliaryPaneTabId) => void;
   onCloseTab: (mode: AuxiliaryPaneTabId) => void;
@@ -137,6 +140,7 @@ const TAB_BY_ID: Record<Exclude<AuxiliaryPaneTabId, 'inspector'>, TabDef> = {
 export function AuxiliaryPaneHeader({
   openTabs,
   activeMode,
+  hiddenTabIds,
   onSelectMode,
   onOpenTab,
   onCloseTab,
@@ -185,7 +189,10 @@ export function AuxiliaryPaneHeader({
     };
   }, [menuOpen]);
 
-  const visibleTabs = openTabs.length > 0 ? openTabs : [activeMode];
+  const hiddenSet = new Set(hiddenTabIds ?? []);
+  const rawVisibleTabs = openTabs.length > 0 ? openTabs : [activeMode];
+  const visibleTabs = rawVisibleTabs.filter((id) => !hiddenSet.has(id));
+  const menuTabs = TABS.filter((tab) => !hiddenSet.has(tab.id));
   const hasMultiBrowserTabs = Boolean(browserTabs && browserTabs.length > 0);
 
   const handleLauncherSubmit = () => {
@@ -530,7 +537,7 @@ export function AuxiliaryPaneHeader({
                   </button>
                 )}
 
-                {TABS.map((tab) => {
+                {menuTabs.map((tab) => {
                   const Icon = tab.icon;
                   const isOpen = openTabs.includes(tab.id);
                   return (
@@ -577,18 +584,39 @@ export function AuxiliaryPaneHeader({
       {/* Right side: Quick Git Pill + Maximize + Close */}
       <div data-no-drag className="flex items-center gap-1 shrink-0 ml-auto">
         {gitPill && (
-          <div className="flex items-center gap-1 rounded-sm border border-border bg-primary/70 px-1.5 py-0.5 text-[11px] max-w-[210px]">
+          <div className="flex items-center gap-1 rounded-sm border border-border bg-primary/70 px-1.5 py-0.5 text-[11px] max-w-[230px]">
             <button
               type="button"
               onClick={gitPill.onOpenGitTab}
-              title={`Branch: ${gitPill.branchName}${gitPill.shortSha ? ` (${gitPill.shortSha})` : ''}`}
-              className="flex items-center gap-1 text-normal hover:text-high transition-colors min-w-0"
+              disabled={!gitPill.onOpenGitTab}
+              title={
+                gitPill.isDirectFolder
+                  ? `Chế độ Folder trực tiếp: ${gitPill.branchName}`
+                  : `Branch: ${gitPill.branchName}${gitPill.shortSha ? ` (${gitPill.shortSha})` : ''}`
+              }
+              className={cn(
+                'flex items-center gap-1 text-normal transition-colors min-w-0',
+                gitPill.onOpenGitTab ? 'hover:text-high' : 'cursor-default'
+              )}
             >
-              <GitBranchIcon className="size-3 shrink-0 text-low" />
-              <span className="truncate font-ibm-plex-mono max-w-[78px]">
+              {gitPill.isDirectFolder ? (
+                <FolderOpenIcon
+                  className="size-3 shrink-0 text-sky-400"
+                  weight="bold"
+                />
+              ) : (
+                <GitBranchIcon className="size-3 shrink-0 text-low" />
+              )}
+              <span
+                className={cn(
+                  'truncate font-ibm-plex-mono max-w-[96px]',
+                  gitPill.isDirectFolder && 'text-sky-300'
+                )}
+              >
                 {gitPill.branchName}
               </span>
-              {gitPill.uncommittedCount !== undefined &&
+              {!gitPill.isDirectFolder &&
+                gitPill.uncommittedCount !== undefined &&
                 gitPill.uncommittedCount > 0 && (
                   <span className="text-warning font-ibm-plex-mono shrink-0">
                     +{gitPill.uncommittedCount}

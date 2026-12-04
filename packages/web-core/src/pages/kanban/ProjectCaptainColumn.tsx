@@ -6,6 +6,7 @@ import {
   CaretDownIcon,
   CaretUpIcon,
   DotsSixVerticalIcon,
+  FolderOpenIcon,
   GitBranchIcon,
   LighthouseIcon,
   PushPinIcon,
@@ -13,6 +14,7 @@ import {
 import { BaseCodingAgent } from 'shared/types';
 import { cn } from '@/shared/lib/utils';
 import { projectsApi, workspacesApi } from '@/shared/lib/api';
+import { isDirectRepo } from '@/shared/lib/directFolder';
 import {
   SpawnOrchestratorDialog,
   orchestratorStatusKey,
@@ -539,6 +541,24 @@ export function ProjectCaptainColumn({
             className="rounded-sm border border-border px-2 py-0.5 hover:bg-primary"
           >
             {t('captain.linkRepo')}
+          </button>
+        </div>
+      )}
+
+      {repos && repos.length > 0 && isDirectRepo(repos[0]) && (
+        <div className="flex items-center gap-2 border-b border-border bg-sky-500/10 px-base py-half text-xs text-sky-200">
+          <FolderOpenIcon className="size-icon-sm shrink-0 text-sky-400" weight="bold" />
+          <span className="flex-1 truncate">
+            Folder trực tiếp: <strong>{repos[0].display_name || repos[0].name}</strong> · Chạy tuần tự 1 Card/lần
+          </span>
+          <button
+            type="button"
+            onClick={() =>
+              void ProjectReposDialog.show({ projectId, projectName })
+            }
+            className="shrink-0 rounded-sm border border-sky-400/35 px-2 py-0.5 text-[11px] text-sky-200 hover:bg-sky-500/20"
+          >
+            Đổi
           </button>
         </div>
       )}

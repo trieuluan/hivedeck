@@ -53,7 +53,14 @@ pub struct Repo {
     pub updated_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, Deserialize, TS)]
+pub const DIRECT_FOLDER_TARGET_BRANCH: &str = "__direct__";
+
+/// Return true if a target branch string represents Direct Folder (in-place / no-git) mode.
+pub fn is_direct_branch(branch: &str) -> bool {
+    branch.trim() == DIRECT_FOLDER_TARGET_BRANCH
+}
+
+#[derive(Debug, Clone, Default, Deserialize, TS)]
 pub struct UpdateRepo {
     #[serde(
         default,
@@ -129,6 +136,14 @@ pub struct UpdateRepo {
 }
 
 impl Repo {
+    /// Return true if this repository is configured or detected as a Direct Folder (no git worktree).
+    pub fn is_direct_folder(&self) -> bool {
+        self.default_target_branch
+            .as_deref()
+            .is_some_and(is_direct_branch)
+            || !self.path.join(".git").exists()
+    }
+
     /// Get repos that still have the migration sentinel as their name.
     /// Used by the startup backfill to fix repo names.
     pub async fn list_needing_name_fix(pool: &SqlitePool) -> Result<Vec<Self>, sqlx::Error> {
@@ -503,5 +518,48 @@ impl Repo {
         .fetch_one(pool)
         .await
         .map_err(RepoError::from)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::Utc;
+    use std::path::PathBuf;
+    use uuid::Uuid;
+
+    use super::{DIRECT_FOLDER_TARGET_BRANCH, Repo, is_direct_branch};
+
+    fn dummy_repo(path: PathBuf, default_target_branch: Option<&str>) -> Repo {
+        Repo {
+            id: Uuid::new_v4(),
+            path,
+            name: "folder".to_string(),
+            display_name: "folder".to_string(),
+            setup_script: None,
+            cleanup_script: None,
+            archive_script: None,
+            copy_files: None,
+            parallel_setup_script: false,
+            dev_server_script: None,
+            default_target_branch: default_target_branch.map(str::to_string),
+            default_working_dir: None,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        }
+    }
+
+    #[test]
+    fn recognizes_direct_branch_sentinel() {
+        assert!(is_direct_branch(DIRECT_FOLDER_TARGET_BRANCH));
+        assert!(is_direct_branch(" __direct__ "));
+        assert!(!is_direct_branch("main"));
+        assert!(!is_direct_branch(""));
+    }
+
+    #[test]
+    fn repo_is_direct_when_sentinel_set_or_missing_git_dir() {
+        let nonexistent = std::env::temp_dir().join(format!("hd-no-git-{}", Uuid::new_v4()));
+        assert!(dummy_repo(nonexistent.clone(), Some("main")).is_direct_folder());
+        assert!(dummy_repo(PathBuf::from("/"), Some(DIRECT_FOLDER_TARGET_BRANCH)).is_direct_folder());
     }
 }

@@ -1,9 +1,11 @@
 import { memo, useCallback, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
+  ArrowsInSimpleIcon,
   ColumnsIcon,
   RowsIcon,
   SidebarSimpleIcon,
+  XIcon,
 } from '@phosphor-icons/react';
 import {
   AuxiliaryPaneHeader,
@@ -43,8 +45,12 @@ import { WorkspaceNotesContainer } from './WorkspaceNotesContainer';
 import { WorkbenchInspectorContainer } from './WorkbenchInspectorContainer';
 import { HeadedSessionIds } from '@/pages/kanban/HeadedSessionIds';
 import { PreviewControlsContainer } from './PreviewControlsContainer';
+import { FlutterCompanionBar } from './FlutterCompanionBar';
 import { TerminalPanelContainer } from '@/shared/components/TerminalPanelContainer';
 import { useDesktopShell } from '@/shared/components/ui-new/containers/DesktopShellContext';
+import { useLogsPanel } from '@/shared/hooks/useLogsPanel';
+import { useTerminal } from '@/shared/hooks/useTerminal';
+import { isDirectWorkspaceRepos } from '@/shared/lib/directFolder';
 
 export interface AuxiliaryPaneContainerProps {
   workspace: Workspace;
@@ -84,6 +90,8 @@ export const AuxiliaryPaneContainer = memo(function AuxiliaryPaneContainer({
   );
   const [showProcessDrawer, setShowProcessDrawer] = useState(true);
   const [showTerminalDrawer, setShowTerminalDrawer] = useState(false);
+  const { isTerminalExpanded, collapseTerminal } = useLogsPanel();
+  const { clearWorkspaceTabs } = useTerminal();
 
   const linkedIssueId = useMemo(() => {
     const match = remoteWorkspaces.find(
@@ -148,6 +156,32 @@ export const AuxiliaryPaneContainer = memo(function AuxiliaryPaneContainer({
     isMerged,
   });
 
+  const isDirectWorkspace = useMemo(
+    () => isDirectWorkspaceRepos(repos),
+    [repos]
+  );
+
+  const hiddenTabIds = useMemo<AuxiliaryPaneTabId[] | undefined>(
+    () => (isDirectWorkspace ? ['changes', 'git'] : undefined),
+    [isDirectWorkspace]
+  );
+
+  const effectiveActiveMode: RightMainPanelMode = useMemo(() => {
+    if (
+      isDirectWorkspace &&
+      (activeMode === RIGHT_MAIN_PANEL_MODES.CHANGES ||
+        activeMode === RIGHT_MAIN_PANEL_MODES.GIT)
+    ) {
+      const nonGitTab = openTabs.find(
+        (t) =>
+          t !== RIGHT_MAIN_PANEL_MODES.CHANGES &&
+          t !== RIGHT_MAIN_PANEL_MODES.GIT
+      );
+      return nonGitTab ?? RIGHT_MAIN_PANEL_MODES.INSPECTOR;
+    }
+    return activeMode;
+  }, [activeMode, isDirectWorkspace, openTabs]);
+
   const gitPill = useMemo<AuxiliaryGitPillState>(() => {
     const uncommittedCount = branchStatus?.reduce(
       (sum, r) => sum + (r.uncommitted_count ?? 0),
@@ -159,27 +193,41 @@ export const AuxiliaryPaneContainer = memo(function AuxiliaryPaneContainer({
     else if (approval.needsApproval) status = 'needs_approval';
     else if (uncommittedCount && uncommittedCount > 0) status = 'dirty';
 
-    const isNoCodeMode = approval.mode === 'no_code';
+    const isNoCodeMode = approval.mode === 'no_code' || isDirectWorkspace;
+    const directFolderLabel = repos[0]
+      ? `${repos[0].display_name || repos[0].name} · Trực tiếp`
+      : 'Folder trực tiếp';
     return {
-      branchName: workspace.branch,
-      shortSha: headOid ? headOid.slice(0, 7) : null,
-      uncommittedCount,
+      branchName: isDirectWorkspace ? directFolderLabel : workspace.branch,
+      isDirectFolder: isDirectWorkspace,
+      shortSha: isDirectWorkspace
+        ? null
+        : headOid
+          ? headOid.slice(0, 7)
+          : null,
+      uncommittedCount: isDirectWorkspace ? undefined : uncommittedCount,
       status,
       approving: approval.approving,
       approveLabel: isNoCodeMode ? 'Duyệt & Hoàn thành' : 'Approve',
       approveTitle: isNoCodeMode
-        ? 'Duyệt nghiệm thu (không có thay đổi code) và chuyển thẻ sang Done'
+        ? isDirectWorkspace
+          ? 'Hoàn thành nhiệm vụ trên Folder trực tiếp và chuyển thẻ sang Done'
+          : 'Duyệt nghiệm thu (không có thay đổi code) và chuyển thẻ sang Done'
         : 'Approve current HEAD revision',
       onApprove:
         status === 'needs_approval' ? () => void approval.approve() : undefined,
-      onOpenGitTab: () => openAuxiliaryTab(RIGHT_MAIN_PANEL_MODES.GIT),
+      onOpenGitTab: isDirectWorkspace
+        ? undefined
+        : () => openAuxiliaryTab(RIGHT_MAIN_PANEL_MODES.GIT),
     };
   }, [
     approval,
     branchStatus,
     headOid,
+    isDirectWorkspace,
     isMerged,
     openAuxiliaryTab,
+    repos,
     workspace.branch,
   ]);
 
@@ -224,12 +272,12 @@ export const AuxiliaryPaneContainer = memo(function AuxiliaryPaneContainer({
     useUiPreferencesStore.getState().setTerminalVisible(false);
   }, [isLeftMainPanelVisible, setLeftMainPanelVisible, setRightMainPanelMode]);
 
-  const isPreview = activeMode === RIGHT_MAIN_PANEL_MODES.PREVIEW;
-  const isChanges = activeMode === RIGHT_MAIN_PANEL_MODES.CHANGES;
-  const isArtifacts = activeMode === RIGHT_MAIN_PANEL_MODES.ARTIFACTS;
-  const isLogs = activeMode === RIGHT_MAIN_PANEL_MODES.LOGS;
-  const isGit = activeMode === RIGHT_MAIN_PANEL_MODES.GIT;
-  const isInspector = activeMode === RIGHT_MAIN_PANEL_MODES.INSPECTOR;
+  const isPreview = effectiveActiveMode === RIGHT_MAIN_PANEL_MODES.PREVIEW;
+  const isChanges = effectiveActiveMode === RIGHT_MAIN_PANEL_MODES.CHANGES;
+  const isArtifacts = effectiveActiveMode === RIGHT_MAIN_PANEL_MODES.ARTIFACTS;
+  const isLogs = effectiveActiveMode === RIGHT_MAIN_PANEL_MODES.LOGS;
+  const isGit = effectiveActiveMode === RIGHT_MAIN_PANEL_MODES.GIT;
+  const isInspector = effectiveActiveMode === RIGHT_MAIN_PANEL_MODES.INSPECTOR;
   const isPreviewTabOpen = openTabs.includes(RIGHT_MAIN_PANEL_MODES.PREVIEW);
 
   const rawInspectorTabs = useWorkbenchInspectorStore(
@@ -348,7 +396,8 @@ export const AuxiliaryPaneContainer = memo(function AuxiliaryPaneContainer({
     >
       <AuxiliaryPaneHeader
         openTabs={openTabs as AuxiliaryPaneTabId[]}
-        activeMode={activeMode as AuxiliaryPaneTabId}
+        activeMode={effectiveActiveMode as AuxiliaryPaneTabId}
+        hiddenTabIds={hiddenTabIds}
         onSelectMode={handleSelectMode}
         onOpenTab={handleOpenTab}
         onCloseTab={handleCloseTab}
@@ -489,28 +538,40 @@ export const AuxiliaryPaneContainer = memo(function AuxiliaryPaneContainer({
                 type="button"
                 onClick={() => setShowProcessDrawer((v) => !v)}
                 className={cn(
-                  'px-2 py-0.5 rounded-sm transition-[transform,background-color,color,border-color] duration-150 ease-out active:scale-95 motion-reduce:transition-none',
+                  'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-sm transition-[transform,background-color,color,border-color] duration-150 ease-out active:scale-95 motion-reduce:transition-none',
                   showProcessDrawer
                     ? 'bg-primary text-high border border-border'
                     : 'text-low hover:text-normal'
                 )}
               >
-                Processes
+                <SidebarSimpleIcon className="size-3.5" />
+                <span>
+                  {showProcessDrawer ? 'Ẩn tiến trình' : 'Hiện tiến trình'}
+                </span>
               </button>
               <button
                 type="button"
-                onClick={() => setShowTerminalDrawer((v) => !v)}
+                onClick={() => {
+                  if (isTerminalExpanded) {
+                    collapseTerminal();
+                    setShowTerminalDrawer(true);
+                  } else {
+                    setShowTerminalDrawer((v) => !v);
+                  }
+                }}
                 className={cn(
                   'px-2 py-0.5 rounded-sm transition-[transform,background-color,color,border-color] duration-150 ease-out active:scale-95 motion-reduce:transition-none',
-                  showTerminalDrawer
+                  showTerminalDrawer && !isTerminalExpanded
                     ? 'bg-primary text-high border border-border'
                     : 'text-low hover:text-normal'
                 )}
               >
-                Terminal
+                Khung Terminal phụ
               </button>
             </div>
           </div>
+
+          <FlutterCompanionBar workspaceId={workspace.id} />
 
           <div className="flex flex-1 min-h-0 overflow-hidden">
             <div
@@ -528,9 +589,41 @@ export const AuxiliaryPaneContainer = memo(function AuxiliaryPaneContainer({
             </div>
             <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
               <LogsContentContainer className="flex-1 min-h-0" />
-              {showTerminalDrawer && (
-                <div className="h-[240px] shrink-0 border-t border-border overflow-hidden animate-in fade-in-0 slide-in-from-bottom-2 duration-150 ease-out motion-reduce:animate-none">
-                  <TerminalPanelContainer />
+              {showTerminalDrawer && !isTerminalExpanded && (
+                <div className="h-[240px] shrink-0 border-t border-border flex flex-col overflow-hidden bg-secondary animate-in fade-in-0 slide-in-from-bottom-2 duration-150 ease-out motion-reduce:animate-none">
+                  <div className="h-7 px-3 flex items-center justify-between border-b border-border bg-secondary/80 shrink-0 text-[11px]">
+                    <span className="font-medium text-normal">
+                      Khung Terminal phụ
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setShowTerminalDrawer(false)}
+                        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-low hover:bg-primary hover:text-normal transition-colors"
+                        title="Thu gọn khung Terminal phụ (giữ phiên chạy ngầm)"
+                      >
+                        <ArrowsInSimpleIcon className="size-3" weight="bold" />
+                        <span>Thu gọn</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clearWorkspaceTabs(workspace.id);
+                          setShowTerminalDrawer(false);
+                        }}
+                        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-rose-300/90 hover:bg-rose-500/15 hover:text-rose-200 transition-colors"
+                        title="Đóng và dừng tất cả phiên Terminal"
+                      >
+                        <XIcon className="size-3" weight="bold" />
+                        <span>Đóng &amp; Dừng</span>
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex-1 min-h-0">
+                    <TerminalPanelContainer
+                      onAllTabsClosed={() => setShowTerminalDrawer(false)}
+                    />
+                  </div>
                 </div>
               )}
             </div>

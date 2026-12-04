@@ -12,7 +12,10 @@ use deployment::Deployment;
 use git::{GitBranch, GitRemote};
 use git_host::{GitHostError, GitHostProvider, GitHostService, ProviderKind, PullRequestDetail};
 use serde::{Deserialize, Serialize};
-use services::services::file_search::SearchQuery;
+use services::services::{
+    file_search::SearchQuery,
+    repo::{InspectFolderResult, RegisterRepoMode},
+};
 use ts_rs::TS;
 use utils::response::ApiResponse;
 use uuid::Uuid;
@@ -31,20 +34,43 @@ pub struct OpenEditorResponse {
 }
 
 #[derive(Debug, Deserialize, TS)]
+pub struct InspectFolderRequest {
+    pub path: String,
+}
+
+#[derive(Debug, Deserialize, TS)]
 pub struct RegisterRepoRequest {
     pub path: String,
     pub display_name: Option<String>,
+    #[serde(default)]
+    pub mode: Option<RegisterRepoMode>,
+    #[serde(default)]
+    pub default_target_branch: Option<String>,
 }
 
 #[derive(Debug, Deserialize, TS)]
 pub struct InitRepoRequest {
     pub parent_path: String,
     pub folder_name: String,
+    #[serde(default)]
+    pub init_git: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, TS)]
 pub struct BatchRepoRequest {
     pub ids: Vec<Uuid>,
+}
+
+pub async fn inspect_folder(
+    State(deployment): State<DeploymentImpl>,
+    ResponseJson(payload): ResponseJson<InspectFolderRequest>,
+) -> Result<ResponseJson<ApiResponse<InspectFolderResult>>, ApiError> {
+    let result = deployment
+        .repo()
+        .inspect_folder(&deployment.db().pool, deployment.git(), &payload.path)
+        .await?;
+
+    Ok(ResponseJson(ApiResponse::success(result)))
 }
 
 pub async fn register_repo(
@@ -53,10 +79,13 @@ pub async fn register_repo(
 ) -> Result<ResponseJson<ApiResponse<Repo>>, ApiError> {
     let repo = deployment
         .repo()
-        .register(
+        .register_with_options(
             &deployment.db().pool,
+            deployment.git(),
             &payload.path,
             payload.display_name.as_deref(),
+            payload.mode,
+            payload.default_target_branch.as_deref(),
         )
         .await?;
 
@@ -69,11 +98,12 @@ pub async fn init_repo(
 ) -> Result<ResponseJson<ApiResponse<Repo>>, ApiError> {
     let repo = deployment
         .repo()
-        .init_repo(
+        .init_repo_with_options(
             &deployment.db().pool,
             deployment.git(),
             &payload.parent_path,
             &payload.folder_name,
+            payload.init_git.unwrap_or(true),
         )
         .await?;
 
@@ -88,6 +118,10 @@ pub async fn get_repo_branches(
         .repo()
         .get_by_id(&deployment.db().pool, repo_id)
         .await?;
+
+    if !repo.path.join(".git").exists() {
+        return Ok(ResponseJson(ApiResponse::success(Vec::new())));
+    }
 
     let branches = deployment.git().get_all_branches(&repo.path)?;
     Ok(ResponseJson(ApiResponse::success(branches)))
@@ -358,6 +392,7 @@ pub fn router() -> Router<DeploymentImpl> {
     Router::new()
         .route("/repos", get(get_repos).post(register_repo))
         .route("/repos/recent", get(get_recent_repos))
+        .route("/repos/inspect", post(inspect_folder))
         .route("/repos/init", post(init_repo))
         .route("/repos/batch", post(get_repos_batch))
         .route(

@@ -36,6 +36,11 @@ import {
   useWorkspaceFileIndex,
 } from '@/shared/hooks/useWorkspaceFileIndex';
 import { openInWorkbench } from '@/shared/stores/useWorkbenchInspectorStore';
+import {
+  extractPlanModeBlock,
+  stripPlanModeBlock,
+} from '@/shared/lib/universalPlanPrompt';
+import { useUniversalPlanStore } from '@/shared/stores/useUniversalPlanStore';
 import { cn } from '@/shared/lib/utils';
 import {
   ScriptFixerDialog,
@@ -851,12 +856,14 @@ function PlanEntry({
   status: ToolStatus;
 }) {
   const { t } = useTranslation('common');
-  // Expand plans by default when pending approval
-  const pendingApproval = status.status === 'pending_approval';
-  const [expanded, toggle] = usePersistedExpanded(
-    `plan:${expansionKey}`,
-    pendingApproval
+  const [expanded, toggle] = usePersistedExpanded(`plan:${expansionKey}`, false);
+  const planKey = `artifact:${workspaceId ?? ''}:plan.md`;
+  const isApprovedLocally = useUniversalPlanStore((s) =>
+    workspaceId ? s.isPlanApproved(workspaceId, planKey) : false
   );
+  const pendingApproval = status.status === 'pending_approval';
+  const isApproved =
+    status.status === 'success' || (!pendingApproval && isApprovedLocally);
 
   // Extract title from plan content (first line or default)
   const title = useMemo(() => {
@@ -865,6 +872,103 @@ function PlanEntry({
     const cleanTitle = firstLine.replace(/^#+\s*/, '').trim();
     return cleanTitle || t('conversation.plan');
   }, [plan, t]);
+
+  const sectionCount = useMemo(
+    () => (plan.match(/^#{2,3}\s+/gm) ?? []).length,
+    [plan]
+  );
+
+  if (workspaceId) {
+    return (
+      <div
+        className={cn(
+          'my-2 rounded-md border bg-secondary/40 px-3 py-2.5 text-xs',
+          isApproved ? 'border-emerald-500/40' : 'border-amber-500/40'
+        )}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 font-semibold text-high">
+              <span className="truncate">📋 {title}</span>
+              <span
+                className={cn(
+                  'shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold',
+                  isApproved
+                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                    : 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                )}
+              >
+                {isApproved ? 'Đã duyệt' : 'Chờ duyệt'}
+              </span>
+            </div>
+            <div className="mt-1 font-ibm-plex-mono text-[11px] text-low">
+              {sectionCount > 0 ? `${sectionCount} mục` : 'Bản kế hoạch'} ·{' '}
+              {plan.split('\n').length} dòng
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                openInWorkbench(workspaceId, {
+                  type: 'plan',
+                  title: 'plan.md',
+                  path: 'plan.md',
+                  sessionId,
+                  inlineContent: plan,
+                  planApprovalId: pendingApproval ? status.approval_id : undefined,
+                })
+              }
+              className="rounded border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25 transition-colors"
+            >
+              Xem trên Workbench →
+            </button>
+            {!isApproved && (
+              <button
+                type="button"
+                onClick={() =>
+                  window.dispatchEvent(
+                    new CustomEvent('hivedeck:approve-and-execute-plan', {
+                      detail: {
+                        workspaceId,
+                        planKey,
+                        planPath: 'plan.md',
+                        isInlinePlan: true,
+                        approvalId: pendingApproval
+                          ? status.approval_id
+                          : undefined,
+                      },
+                    })
+                  )
+                }
+                className="rounded border border-emerald-500/45 bg-emerald-500/20 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/30 transition-colors"
+              >
+                ✅ Duyệt &amp; Code
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => toggle()}
+              className="rounded border border-border bg-primary px-2 py-1 text-[11px] text-low hover:text-normal transition-colors"
+            >
+              {expanded ? 'Thu gọn' : 'Xem nhanh'}
+            </button>
+          </div>
+        </div>
+        {expanded && (
+          <div className="mt-2 border-t border-border pt-2">
+            <AppChatMarkdown
+              content={plan}
+              workspaceId={workspaceId}
+              sessionId={sessionId}
+              className={undefined}
+              maxWidth={undefined}
+            />
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <ChatApprovalCard
@@ -1063,12 +1167,20 @@ function UserMessageEntry({
       isGreyed={isGreyed}
       timestamp={timestamp}
       renderMarkdown={({ content, workspaceId }) => {
-        // A card's pipeline block rides along in the prompt for the agent;
-        // show it as a collapsed chip so the user's own request stays readable.
-        const block = extractPipelineBlock(content);
-        const body = block ? stripPipelineBlock(content) : content;
+        // A card's pipeline block and universal plan-mode block ride along in the
+        // prompt for the agent; show them as compact chips so the user's own
+        // request stays clean and readable.
+        const hasPlanBlock = extractPlanModeBlock(content) !== null;
+        const withoutPlan = hasPlanBlock ? stripPlanModeBlock(content) : content;
+        const block = extractPipelineBlock(withoutPlan);
+        const body = block ? stripPipelineBlock(withoutPlan) : withoutPlan;
         return (
           <>
+            {hasPlanBlock && (
+              <div className="mb-1.5 inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-medium text-amber-200">
+                <span>📋 Chế độ Lên Plan · Chỉ đọc &amp; xuất plan.md</span>
+              </div>
+            )}
             {body.trim() && (
               <AppChatMarkdown
                 content={body}

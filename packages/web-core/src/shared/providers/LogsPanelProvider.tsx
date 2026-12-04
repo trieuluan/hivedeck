@@ -33,8 +33,14 @@ export function LogsPanelProvider({ children }: LogsPanelProviderProps) {
   const [logSearchQuery, setLogSearchQuery] = useState('');
   const [logMatchIndices, setLogMatchIndices] = useState<number[]>([]);
   const [logCurrentMatchIdx, setLogCurrentMatchIdx] = useState(0);
+  const [suppressedByWorkspace, setSuppressedByWorkspace] = useState<
+    Record<string, boolean>
+  >({});
 
   const isTerminalExpanded = logsPanelContent?.type === 'terminal';
+  const isTerminalAutoOpenSuppressed = workspaceId
+    ? Boolean(suppressedByWorkspace[workspaceId])
+    : false;
 
   const logContentId =
     logsPanelContent?.type === 'process'
@@ -107,15 +113,25 @@ export function LogsPanelProvider({ children }: LogsPanelProviderProps) {
   );
 
   const expandTerminal = useCallback(() => {
+    if (workspaceId) {
+      setSuppressedByWorkspace((prev) =>
+        prev[workspaceId] ? { ...prev, [workspaceId]: false } : prev
+      );
+    }
     if (rightMainPanelModeRef.current !== RIGHT_MAIN_PANEL_MODES.LOGS) {
       setRightMainPanelMode(RIGHT_MAIN_PANEL_MODES.LOGS);
     }
     setLogsPanelContent({ type: 'terminal' });
-  }, [setRightMainPanelMode]);
+  }, [setRightMainPanelMode, workspaceId]);
 
   const collapseTerminal = useCallback(() => {
+    if (workspaceId) {
+      setSuppressedByWorkspace((prev) =>
+        prev[workspaceId] ? prev : { ...prev, [workspaceId]: true }
+      );
+    }
     setLogsPanelContent(null);
-  }, []);
+  }, [workspaceId]);
 
   const actionsValue = useMemo(
     () => ({
@@ -147,6 +163,7 @@ export function LogsPanelProvider({ children }: LogsPanelProviderProps) {
       expandTerminal,
       collapseTerminal,
       isTerminalExpanded,
+      isTerminalAutoOpenSuppressed,
     }),
     [
       logsPanelContent,
@@ -160,6 +177,7 @@ export function LogsPanelProvider({ children }: LogsPanelProviderProps) {
       expandTerminal,
       collapseTerminal,
       isTerminalExpanded,
+      isTerminalAutoOpenSuppressed,
     ]
   );
 

@@ -1,12 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowsOutSimpleIcon,
   CheckIcon,
   CopyIcon,
   DownloadSimpleIcon,
+  GlobeIcon,
   MagnifyingGlassMinusIcon,
   MagnifyingGlassPlusIcon,
+  PaperclipIcon,
+  PencilSimpleIcon,
   SpinnerIcon,
 } from '@phosphor-icons/react';
 import {
@@ -18,17 +21,21 @@ import {
   fileUrl,
   formatJsonContent,
   size as formatBytes,
+  type Artifact,
 } from '@/pages/kanban/IssueArtifacts';
 import { ArtifactPreviewDialog } from '@/shared/dialogs/wysiwyg/ArtifactPreviewDialog';
 import { ImagePreviewDialog } from '@/shared/dialogs/wysiwyg/ImagePreviewDialog';
-import { MarkdownPreview } from '@/shared/components/MarkdownPreview';
+import {
+  MarkdownPreview,
+  type MarkdownResolvedCodeFile,
+} from '@/shared/components/MarkdownPreview';
 import { useTheme } from '@/shared/hooks/useTheme';
 import { getActualTheme } from '@/shared/lib/theme';
 import { getFileIcon } from '@/shared/lib/fileTypeIcon';
 import { writeClipboardViaBridge } from '@/shared/lib/clipboard';
 import { makeLocalApiRequest } from '@/shared/lib/localApiTransport';
 import { cn } from '@/shared/lib/utils';
-import { useDiffs } from '@/shared/stores/useWorkspaceDiffStore';
+import { useDiffs, useWorkspaceDiffStore } from '@/shared/stores/useWorkspaceDiffStore';
 import { useDiffViewMode } from '@/shared/stores/useDiffViewStore';
 import {
   RIGHT_MAIN_PANEL_MODES,
@@ -36,9 +43,19 @@ import {
 } from '@/shared/stores/useUiPreferencesStore';
 import {
   isImageFileOrMime,
+  openInWorkbench,
   useWorkbenchInspectorStore,
   type WorkbenchInspectorTab,
 } from '@/shared/stores/useWorkbenchInspectorStore';
+import {
+  parseInlineCodeFileCandidate,
+  resolveInlineCodeFileTarget,
+  useWorkspaceFileIndex,
+} from '@/shared/hooks/useWorkspaceFileIndex';
+import { useUniversalPlanStore } from '@/shared/stores/useUniversalPlanStore';
+import { getPlanWorkflowMeta, isPlanArtifactPath } from '@/shared/lib/planWorkflow';
+import { kanbanApi } from '@/shared/lib/api';
+import { useWorkspacesContext } from '@/shared/hooks/useWorkspacesContext';
 
 interface WorkspaceFileContentResponse {
   path: string;
@@ -79,8 +96,10 @@ function findMatchingDiffForPath(diffs: Diff[], rawPath: string): Diff | null {
 }
 
 function InlineImageViewer({
+  workspaceId,
   tab,
 }: {
+  workspaceId: string;
   tab: WorkbenchInspectorTab;
 }) {
   const [zoomMode, setZoomMode] = useState<'fit' | 'actual'>('fit');
@@ -89,6 +108,8 @@ function InlineImageViewer({
     null
   );
   const [loadError, setLoadError] = useState(false);
+  const [attaching, setAttaching] = useState(false);
+  const [attachedOk, setAttachedOk] = useState(false);
 
   const src =
     tab.imageUrl ??
@@ -99,7 +120,32 @@ function InlineImageViewer({
     setZoomScale(1);
     setDimensions(null);
     setLoadError(false);
+    setAttachedOk(false);
   }, [src, tab.id]);
+
+  const handleAttachToChat = async () => {
+    if (!src || attaching) return;
+    setAttaching(true);
+    try {
+      const response = await fetch(src, { cache: 'no-store' });
+      if (!response.ok) return;
+      const blob = await response.blob();
+      const filename =
+        tab.title || `screenshot-${Date.now().toString(36)}.png`;
+      const file = new File([blob], filename, {
+        type: blob.type || tab.mime || 'image/png',
+      });
+      window.dispatchEvent(
+        new CustomEvent('hivedeck:attach-chat-files', {
+          detail: { workspaceId, files: [file] },
+        })
+      );
+      setAttachedOk(true);
+      window.setTimeout(() => setAttachedOk(false), 1800);
+    } finally {
+      setAttaching(false);
+    }
+  };
 
   const handleOpenFullscreen = () => {
     if (tab.kind === 'artifact' && tab.issueId && tab.path) {
@@ -204,6 +250,25 @@ function InlineImageViewer({
           </div>
 
           {src && (
+            <button
+              type="button"
+              disabled={attaching}
+              onClick={() => void handleAttachToChat()}
+              title="Đính ảnh này vào ô nhập Chat cho Agent"
+              className="inline-flex h-7 items-center gap-1 rounded-sm border border-sky-500/35 bg-sky-500/10 px-2 text-xs font-medium text-sky-300 transition-colors hover:bg-sky-500/20 disabled:opacity-50"
+            >
+              {attaching ? (
+                <SpinnerIcon className="size-3.5 animate-spin" />
+              ) : attachedOk ? (
+                <CheckIcon className="size-3.5 text-emerald-400" weight="bold" />
+              ) : (
+                <PaperclipIcon className="size-3.5" />
+              )}
+              <span>{attachedOk ? 'Đã đính kèm' : 'Đính vào Chat'}</span>
+            </button>
+          )}
+
+          {src && (
             <a
               href={src}
               download={tab.title}
@@ -276,14 +341,51 @@ function InlineArtifactDocViewer({
   const { theme } = useTheme();
   const actualTheme = getActualTheme(theme);
   const updateTab = useWorkbenchInspectorStore((s) => s.updateInspectorTab);
+  const { workspaces: remoteWorkspaces } = useWorkspacesContext();
+  const workspaceFileLookup = useWorkspaceFileIndex(workspaceId);
   const [copied, setCopied] = useState(false);
 
-  const issueId = tab.issueId ?? workspaceId;
-  const docSubMode = tab.docSubMode ?? 'rendered';
-  const isMarkdown = /\.md(?:own)?$/i.test(tab.path);
-  const isJsonLike = /\.(json|jsonl|ndjson)$/i.test(tab.path);
+  const linkedIssueId = useMemo(() => {
+    const match = remoteWorkspaces.find(
+      (w) => w.local_workspace_id === workspaceId
+    );
+    return match?.issue_id ?? null;
+  }, [remoteWorkspaces, workspaceId]);
 
-  const { data: content, isLoading, error } = useQuery<string>({
+  const issueId = tab.issueId ?? linkedIssueId ?? workspaceId;
+  const docSubMode = tab.docSubMode ?? 'rendered';
+  const isMarkdown = /\.md(?:own)?$/i.test(tab.path) || Boolean(tab.isPlanDoc);
+  const isJsonLike = /\.(json|jsonl|ndjson)$/i.test(tab.path);
+  const isPlanTab = Boolean(tab.isPlanDoc || isPlanArtifactPath(tab.path));
+
+  const { data: artifactFiles = [] } = useQuery<Artifact[]>({
+    queryKey: ['artifacts', issueId],
+    queryFn: async () => {
+      const response = await fetch(`/api/issues/${issueId}/artifacts`);
+      if (!response.ok) return [];
+      const body = await response.json();
+      return body?.success && Array.isArray(body.data) ? body.data : [];
+    },
+    enabled: isPlanTab && Boolean(issueId),
+    refetchInterval: 5000,
+  });
+
+  const { data: linkedIssue } = useQuery({
+    queryKey: ['issue', linkedIssueId],
+    queryFn: () => kanbanApi.getIssue(linkedIssueId!),
+    enabled: isPlanTab && Boolean(linkedIssueId),
+  });
+
+  const htmlMockup = useMemo(
+    () => artifactFiles.find((f) => /\.html?$/i.test(f.name)) ?? null,
+    [artifactFiles]
+  );
+
+  const hasDiskFile =
+    !tab.inlineContent ||
+    artifactFiles.some((f) => f.path === tab.path);
+
+  const { data: fetchedContent, isLoading, error } = useQuery<string>({
     queryKey: ['workbench-artifact-text', issueId, tab.path],
     queryFn: async () => {
       const response = await fetch(fileUrl(issueId, tab.path), {
@@ -292,8 +394,18 @@ function InlineArtifactDocViewer({
       if (!response.ok) throw new Error('Không thể tải nội dung artifact');
       return response.text();
     },
-    enabled: Boolean(issueId && tab.path),
+    enabled: Boolean(issueId && tab.path && hasDiskFile),
   });
+
+  const content = fetchedContent ?? tab.inlineContent ?? null;
+
+  const planKey = `artifact:${issueId}:${tab.path}`;
+  const isPlanApprovedLocally = useUniversalPlanStore((s) =>
+    s.isPlanApproved(workspaceId, planKey)
+  );
+  const planWorkflow = getPlanWorkflowMeta(linkedIssue?.extension_metadata);
+  const isPlanApproved =
+    planWorkflow?.status === 'approved' || isPlanApprovedLocally;
 
   const displayedText = useMemo(() => {
     if (content == null) return '';
@@ -310,8 +422,163 @@ function InlineArtifactDocViewer({
     window.setTimeout(() => setCopied(false), 1200);
   };
 
+  const handleCommentSection = useCallback(
+    (heading: string) => {
+      window.dispatchEvent(
+        new CustomEvent('hivedeck:insert-chat-markdown', {
+          detail: {
+            workspaceId,
+            markdown: `> Góp ý mục "${heading}":\n`,
+          },
+        })
+      );
+    },
+    [workspaceId]
+  );
+
+  const handleRequestRevision = useCallback(() => {
+    window.dispatchEvent(
+      new CustomEvent('hivedeck:insert-chat-markdown', {
+        detail: {
+          workspaceId,
+          markdown: 'Hãy chỉnh lại Plan ở điểm sau:\n- ',
+        },
+      })
+    );
+  }, [workspaceId]);
+
+  const handleApproveAndExecute = useCallback(() => {
+    window.dispatchEvent(
+      new CustomEvent('hivedeck:approve-and-execute-plan', {
+        detail: {
+          workspaceId,
+          planKey,
+          planPath: tab.path,
+          hasMockup: Boolean(htmlMockup),
+          isInlinePlan: Boolean(tab.inlineContent && !fetchedContent),
+          approvalId: tab.planApprovalId,
+          executionProcessId: tab.planExecutionProcessId,
+        },
+      })
+    );
+  }, [
+    fetchedContent,
+    htmlMockup,
+    planKey,
+    tab.inlineContent,
+    tab.path,
+    tab.planApprovalId,
+    tab.planExecutionProcessId,
+    workspaceId,
+  ]);
+
+  const resolveCodeFile = useCallback(
+    (rawText: string): MarkdownResolvedCodeFile | null => {
+      const diffPaths = useWorkspaceDiffStore.getState().diffPaths;
+      const target = resolveInlineCodeFileTarget(rawText, {
+        findMatchingDiffPath: (p) => (diffPaths.has(p) ? p : null),
+        lookup: workspaceFileLookup,
+      });
+      if (!target) return null;
+      const parsed = parseInlineCodeFileCandidate(target);
+      return {
+        path: parsed?.path ?? target,
+        lineStart: parsed?.lineStart,
+      };
+    },
+    [workspaceFileLookup]
+  );
+
+  const handleOpenCodeFile = useCallback(
+    (target: MarkdownResolvedCodeFile) => {
+      openInWorkbench(workspaceId, {
+        type: 'file',
+        path: target.path,
+        lineStart: target.lineStart,
+        sessionId: tab.sessionId,
+      });
+    },
+    [tab.sessionId, workspaceId]
+  );
+
   return (
     <div className="flex h-full flex-col overflow-hidden bg-primary">
+      {isPlanTab && (
+        <div
+          className={cn(
+            'flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2 text-xs shrink-0',
+            isPlanApproved
+              ? 'bg-gradient-to-r from-emerald-500/15 via-secondary/60 to-secondary/40'
+              : 'bg-gradient-to-r from-amber-500/15 via-secondary/60 to-secondary/40'
+          )}
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={cn(
+                'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold',
+                isPlanApproved
+                  ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-300'
+                  : 'border-amber-500/45 bg-amber-500/15 text-amber-300'
+              )}
+            >
+              {isPlanApproved
+                ? '🟢 Đã duyệt · Đang triển khai'
+                : '🟡 Chờ duyệt Plan'}
+            </span>
+            {htmlMockup && (
+              <div className="inline-flex items-center rounded border border-border bg-primary p-0.5">
+                <span className="rounded-sm bg-secondary px-2 py-0.5 text-[11px] font-medium text-high">
+                  📄 Bản Plan
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    openInWorkbench(workspaceId, {
+                      type: 'artifact',
+                      issueId,
+                      path: htmlMockup.path,
+                      name: htmlMockup.name,
+                    })
+                  }
+                  className="inline-flex items-center gap-1 rounded-sm px-2 py-0.5 text-[11px] font-medium text-sky-300 hover:bg-sky-500/15 transition-colors"
+                >
+                  <GlobeIcon className="size-3" />
+                  <span>Xem Live Mockup</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleRequestRevision}
+              className="inline-flex h-7 items-center gap-1 rounded border border-border bg-primary px-2.5 text-[11px] font-medium text-normal hover:text-high transition-colors"
+            >
+              <PencilSimpleIcon className="size-3.5" />
+              <span>Yêu cầu chỉnh lại</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleApproveAndExecute}
+              className={cn(
+                'inline-flex h-7 items-center gap-1 rounded border px-2.5 text-[11px] font-semibold transition-colors',
+                isPlanApproved
+                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                  : 'border-emerald-500/50 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
+              )}
+            >
+              <CheckIcon className="size-3.5" weight="bold" />
+              <span>
+                {isPlanApproved
+                  ? 'Chạy lại theo Plan'
+                  : '✅ Duyệt & Thực thi ngay'}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border bg-secondary/30 px-3 text-xs">
         <span
           className="truncate font-ibm-plex-mono text-normal"
@@ -401,18 +668,24 @@ function InlineArtifactDocViewer({
       </div>
 
       <div className="flex-1 min-h-0 overflow-auto p-4">
-        {isLoading ? (
+        {isLoading && content == null ? (
           <div className="flex items-center gap-2 text-xs text-low">
             <SpinnerIcon className="size-4 animate-spin" />
             <span>Đang tải tài liệu…</span>
           </div>
-        ) : error ? (
+        ) : error && content == null ? (
           <div className="text-xs text-error">
             Không thể đọc nội dung artifact này.
           </div>
         ) : isMarkdown && docSubMode === 'rendered' ? (
           <div className="mx-auto max-w-3xl select-text">
-            <MarkdownPreview content={displayedText} theme={actualTheme} />
+            <MarkdownPreview
+              content={displayedText}
+              theme={actualTheme}
+              onCommentSection={isPlanTab ? handleCommentSection : undefined}
+              resolveCodeFile={isPlanTab ? resolveCodeFile : undefined}
+              onOpenCodeFile={isPlanTab ? handleOpenCodeFile : undefined}
+            />
           </div>
         ) : (
           <pre className="whitespace-pre-wrap break-words font-ibm-plex-mono text-xs leading-relaxed text-normal select-text">
@@ -733,7 +1006,11 @@ export function WorkbenchInspectorContainer({
   return (
     <div className={cn('h-full min-h-0 flex flex-col', className)}>
       {showAsImage ? (
-        <InlineImageViewer key={activeTab.id} tab={activeTab} />
+        <InlineImageViewer
+          key={activeTab.id}
+          workspaceId={workspaceId}
+          tab={activeTab}
+        />
       ) : activeTab.kind === 'artifact' ? (
         <InlineArtifactDocViewer
           key={activeTab.id}

@@ -1,0 +1,49 @@
+import { describe, expect, it } from 'vitest';
+import { getPlanWorkflowMeta, isPlanArtifactPath } from './planWorkflow';
+
+describe('planWorkflow', () => {
+  it('returns null when extensionMetadata has no enabled plan_workflow', () => {
+    expect(getPlanWorkflowMeta(null)).toBeNull();
+    expect(getPlanWorkflowMeta({})).toBeNull();
+    expect(getPlanWorkflowMeta({ plan_workflow: { enabled: false } })).toBeNull();
+  });
+
+  it('normalizes valid plan_workflow metadata and defaults invalid status to planning', () => {
+    expect(
+      getPlanWorkflowMeta({
+        plan_workflow: {
+          enabled: true,
+          status: 'awaiting_approval',
+          plan_path: 'plan.md',
+        },
+      })
+    ).toEqual({
+      enabled: true,
+      status: 'awaiting_approval',
+      plan_path: 'plan.md',
+      approved_at: undefined,
+    });
+
+    expect(
+      getPlanWorkflowMeta({
+        plan_workflow: {
+          enabled: true,
+          status: 'unknown_state',
+        },
+      })
+    ).toEqual({
+      enabled: true,
+      status: 'planning',
+      plan_path: undefined,
+      approved_at: undefined,
+    });
+  });
+
+  it('recognizes plan.md and *-plan.md artifact paths', () => {
+    expect(isPlanArtifactPath('plan.md')).toBe(true);
+    expect(isPlanArtifactPath('nested/feature-plan.md')).toBe(true);
+    expect(isPlanArtifactPath('plan.md?v=123')).toBe(true);
+    expect(isPlanArtifactPath('mockup.html')).toBe(false);
+    expect(isPlanArtifactPath('README.md')).toBe(false);
+  });
+});

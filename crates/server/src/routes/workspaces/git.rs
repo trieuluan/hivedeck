@@ -1193,6 +1193,37 @@ pub async fn get_workspace_branch_status(
         let repo_merges = merges_by_repo.get(&repo.id).cloned().unwrap_or_default();
         let worktree_path = workspace_dir.join(&repo.name);
 
+        let is_symlink = tokio::fs::symlink_metadata(&worktree_path)
+            .await
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(false);
+        if db::models::repo::is_direct_branch(&target_branch)
+            || !repo.path.join(".git").exists()
+            || is_symlink
+        {
+            results.push(RepoBranchStatus {
+                repo_id: repo.id,
+                repo_name: repo.name,
+                status: BranchStatus {
+                    commits_ahead: None,
+                    commits_behind: None,
+                    has_uncommitted_changes: Some(false),
+                    head_oid: None,
+                    uncommitted_count: Some(0),
+                    untracked_count: Some(0),
+                    remote_commits_ahead: None,
+                    remote_commits_behind: None,
+                    merges: repo_merges,
+                    target_branch_name: target_branch,
+                    is_rebase_in_progress: false,
+                    conflict_op: None,
+                    conflicted_files: Vec::new(),
+                    is_target_remote: false,
+                },
+            });
+            continue;
+        }
+
         let head_oid = deployment
             .git()
             .get_head_info(&worktree_path)

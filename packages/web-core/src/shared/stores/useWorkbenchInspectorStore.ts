@@ -5,6 +5,7 @@ import {
 } from '@/shared/stores/useUiPreferencesStore';
 import { useBrowserTabsStore } from '@/shared/stores/useBrowserTabsStore';
 import { useWorkspaceDiffStore } from '@/shared/stores/useWorkspaceDiffStore';
+import { isPlanArtifactPath } from '@/shared/lib/planWorkflow';
 
 export type WorkbenchInspectorKind = 'artifact' | 'file' | 'image';
 
@@ -22,6 +23,10 @@ export interface WorkbenchInspectorTab {
   lineEnd?: number;
   codeSubMode?: 'diff' | 'code';
   docSubMode?: 'rendered' | 'raw';
+  inlineContent?: string;
+  isPlanDoc?: boolean;
+  planApprovalId?: string;
+  planExecutionProcessId?: string;
 }
 
 export type WorkbenchOpenAction =
@@ -52,6 +57,16 @@ export type WorkbenchOpenAction =
       path?: string;
       mime?: string;
       sizeBytes?: number;
+    }
+  | {
+      type: 'plan';
+      title?: string;
+      path?: string;
+      issueId?: string;
+      sessionId?: string;
+      inlineContent?: string;
+      planApprovalId?: string;
+      planExecutionProcessId?: string;
     };
 
 const EMPTY_TABS: WorkbenchInspectorTab[] = [];
@@ -255,7 +270,9 @@ export function openInWorkbench(
     const title = action.lineStart
       ? `${filename}:${action.lineStart}`
       : filename;
+    const isPlan = isPlanArtifactPath(action.path);
     useWorkbenchInspectorStore.getState().openInspectorTab(workspaceId, {
+      id: isPlan ? `plan:${workspaceId}` : undefined,
       kind: 'artifact',
       title,
       path: action.path,
@@ -264,6 +281,26 @@ export function openInWorkbench(
       sizeBytes: action.sizeBytes,
       lineStart: action.lineStart,
       lineEnd: action.lineEnd,
+      docSubMode: 'rendered',
+      isPlanDoc: isPlan,
+      inlineContent: undefined,
+    });
+    notifyKanbanDrawerExpand(workspaceId);
+    return;
+  }
+
+  if (action.type === 'plan') {
+    useWorkbenchInspectorStore.getState().openInspectorTab(workspaceId, {
+      id: `plan:${workspaceId}`,
+      kind: 'artifact',
+      title: action.title ?? 'plan.md',
+      path: action.path ?? 'plan.md',
+      issueId: action.issueId,
+      sessionId: action.sessionId,
+      inlineContent: action.inlineContent,
+      isPlanDoc: true,
+      planApprovalId: action.planApprovalId,
+      planExecutionProcessId: action.planExecutionProcessId,
       docSubMode: 'rendered',
     });
     notifyKanbanDrawerExpand(workspaceId);

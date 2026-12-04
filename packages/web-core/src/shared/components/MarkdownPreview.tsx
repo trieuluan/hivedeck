@@ -1,4 +1,4 @@
-import { useMemo, type ComponentPropsWithoutRef } from 'react';
+import { isValidElement, useMemo, type ComponentPropsWithoutRef, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
@@ -7,10 +7,32 @@ import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import { cn } from '@/shared/lib/utils';
 import { MermaidDiagram } from './MermaidDiagram';
 
+export interface MarkdownResolvedCodeFile {
+  path: string;
+  lineStart?: number;
+}
+
 interface MarkdownPreviewProps {
   content: string;
   theme: 'light' | 'dark';
   className?: string;
+  onCommentSection?: (headingText: string) => void;
+  resolveCodeFile?: (rawText: string) => MarkdownResolvedCodeFile | null;
+  onOpenCodeFile?: (target: MarkdownResolvedCodeFile) => void;
+}
+
+function extractHeadingText(node: ReactNode): string {
+  if (node == null || typeof node === 'boolean') return '';
+  if (typeof node === 'string' || typeof node === 'number') {
+    return String(node);
+  }
+  if (Array.isArray(node)) {
+    return node.map(extractHeadingText).join('');
+  }
+  if (isValidElement<{ children?: ReactNode }>(node)) {
+    return extractHeadingText(node.props.children);
+  }
+  return '';
 }
 
 const remarkPlugins = [remarkGfm];
@@ -25,6 +47,9 @@ export function MarkdownPreview({
   content,
   theme,
   className,
+  onCommentSection,
+  resolveCodeFile,
+  onOpenCodeFile,
 }: MarkdownPreviewProps) {
   const components = useMemo(
     () => ({
@@ -36,19 +61,57 @@ export function MarkdownPreview({
           {children}
         </h1>
       ),
-      h2: ({ children, ...props }: ComponentPropsWithoutRef<'h2'>) => (
-        <h2
-          className="text-lg font-semibold text-high mb-3 mt-5 pb-1.5 border-b border-border first:mt-0"
-          {...props}
-        >
-          {children}
-        </h2>
-      ),
-      h3: ({ children, ...props }: ComponentPropsWithoutRef<'h3'>) => (
-        <h3 className="text-base font-semibold text-high mb-2 mt-4" {...props}>
-          {children}
-        </h3>
-      ),
+      h2: ({ children, ...props }: ComponentPropsWithoutRef<'h2'>) => {
+        const headingText = extractHeadingText(children).trim();
+        if (onCommentSection && headingText) {
+          return (
+            <div className="group flex items-center justify-between gap-2 mb-3 mt-5 pb-1.5 border-b border-border first:mt-0">
+              <h2 className="text-lg font-semibold text-high m-0" {...props}>
+                {children}
+              </h2>
+              <button
+                type="button"
+                onClick={() => onCommentSection(headingText)}
+                className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity rounded border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-200 hover:bg-amber-500/20 shrink-0"
+              >
+                💬 Góp ý mục này
+              </button>
+            </div>
+          );
+        }
+        return (
+          <h2
+            className="text-lg font-semibold text-high mb-3 mt-5 pb-1.5 border-b border-border first:mt-0"
+            {...props}
+          >
+            {children}
+          </h2>
+        );
+      },
+      h3: ({ children, ...props }: ComponentPropsWithoutRef<'h3'>) => {
+        const headingText = extractHeadingText(children).trim();
+        if (onCommentSection && headingText) {
+          return (
+            <div className="group flex items-center justify-between gap-2 mb-2 mt-4">
+              <h3 className="text-base font-semibold text-high m-0" {...props}>
+                {children}
+              </h3>
+              <button
+                type="button"
+                onClick={() => onCommentSection(headingText)}
+                className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity rounded border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 text-[11px] font-medium text-amber-200 hover:bg-amber-500/20 shrink-0"
+              >
+                💬 Góp ý
+              </button>
+            </div>
+          );
+        }
+        return (
+          <h3 className="text-base font-semibold text-high mb-2 mt-4" {...props}>
+            {children}
+          </h3>
+        );
+      },
       h4: ({ children, ...props }: ComponentPropsWithoutRef<'h4'>) => (
         <h4 className="text-sm font-semibold text-high mb-2 mt-3" {...props}>
           {children}
@@ -180,6 +243,23 @@ export function MarkdownPreview({
           return <MermaidDiagram chart={codeString} theme={theme} />;
         }
 
+        // Clickable workspace file chips inside inline code spans
+        if (!codeClassName && resolveCodeFile && onOpenCodeFile) {
+          const resolved = resolveCodeFile(codeString);
+          if (resolved) {
+            return (
+              <button
+                type="button"
+                onClick={() => onOpenCodeFile(resolved)}
+                title={`Mở ${resolved.path} trên Right Workbench`}
+                className="inline-flex items-center gap-1 rounded border border-sky-500/35 bg-sky-500/10 px-1.5 py-0.5 font-ibm-plex-mono text-xs text-sky-300 transition-colors hover:bg-sky-500/20 hover:text-sky-200 align-baseline"
+              >
+                {children}
+              </button>
+            );
+          }
+        }
+
         // All code elements: fenced blocks get styling from the <pre> wrapper,
         // inline code gets styling via the wrapper div's CSS selector.
         return (
@@ -207,7 +287,7 @@ export function MarkdownPreview({
         return <input type={type} checked={checked} {...props} />;
       },
     }),
-    [theme]
+    [theme, onCommentSection, resolveCodeFile, onOpenCodeFile]
   );
 
   return (

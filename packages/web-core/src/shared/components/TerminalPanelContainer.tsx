@@ -15,7 +15,13 @@ const AGENT_TAB_OPTIONS: { id: AgentCli; label: string }[] = [
   { id: 'gemini', label: 'Gemini CLI' },
 ];
 
-export function TerminalPanelContainer() {
+interface TerminalPanelContainerProps {
+  onAllTabsClosed?: () => void;
+}
+
+export function TerminalPanelContainer({
+  onAllTabsClosed,
+}: TerminalPanelContainerProps = {}) {
   const { t } = useTranslation('common');
   const { workspace } = useWorkspaceContext();
   const {
@@ -32,7 +38,16 @@ export function TerminalPanelContainer() {
   const tabs = workspaceId ? getTabsForWorkspace(workspaceId) : [];
   const activeTab = workspaceId ? getActiveTab(workspaceId) : null;
 
-  const creatingRef = useRef(false);
+  const autoCreatedWorkspaceRef = useRef<string | null>(null);
+  const prevTabsStateRef = useRef<{
+    workspaceId: string | undefined;
+    count: number;
+  }>({
+    workspaceId,
+    count: tabs.length,
+  });
+  const onAllTabsClosedRef = useRef(onAllTabsClosed);
+  onAllTabsClosedRef.current = onAllTabsClosed;
   const prevWorkspaceIdRef = useRef<string | null>(null);
 
   // Clean up terminals when workspace changes
@@ -46,21 +61,32 @@ export function TerminalPanelContainer() {
     prevWorkspaceIdRef.current = workspaceId ?? null;
   }, [workspaceId, clearWorkspaceTabs]);
 
-  // Auto-create first tab when workspace is selected and terminal mode is active
+  // Auto-create first tab only once per mount/workspace so closing the last tab
+  // stays closed instead of respawning an infinite loop.
   useEffect(() => {
     if (
       workspaceId &&
       containerRef &&
       tabs.length === 0 &&
-      !creatingRef.current
+      autoCreatedWorkspaceRef.current !== workspaceId
     ) {
-      creatingRef.current = true;
+      autoCreatedWorkspaceRef.current = workspaceId;
       createTab(workspaceId, containerRef);
     }
-    if (tabs.length > 0) {
-      creatingRef.current = false;
-    }
   }, [workspaceId, containerRef, tabs.length, createTab]);
+
+  // Notify container when the user closes (or exits) the last terminal tab
+  useEffect(() => {
+    const prev = prevTabsStateRef.current;
+    if (
+      prev.workspaceId === workspaceId &&
+      prev.count > 0 &&
+      tabs.length === 0
+    ) {
+      onAllTabsClosedRef.current?.();
+    }
+    prevTabsStateRef.current = { workspaceId, count: tabs.length };
+  }, [workspaceId, tabs.length]);
 
   return (
     <TerminalPanel

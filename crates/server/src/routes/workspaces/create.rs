@@ -116,7 +116,7 @@ pub async fn create_and_start_workspace(
         name,
         repos,
         linked_issue,
-        executor_config,
+        mut executor_config,
         prompt,
         attachment_ids,
         kind,
@@ -124,7 +124,7 @@ pub async fn create_and_start_workspace(
         skills,
     } = payload;
 
-    let workspace_prompt = normalize_prompt(&prompt).ok_or_else(|| {
+    let mut workspace_prompt = normalize_prompt(&prompt).ok_or_else(|| {
         ApiError::BadRequest(
             "A workspace prompt is required. Provide a non-empty `prompt`.".to_string(),
         )
@@ -263,6 +263,14 @@ pub async fn create_and_start_workspace(
         );
     }
 
+    if let Some(issue) = &linked_local_issue {
+        apply_plan_first_to_kickoff(
+            &mut executor_config,
+            &mut workspace_prompt,
+            &issue.extension_metadata,
+        );
+    }
+
     let execution_process = deployment
         .container()
         .start_workspace(&workspace, executor_config.clone(), workspace_prompt)
@@ -274,6 +282,51 @@ pub async fn create_and_start_workspace(
             execution_process,
         },
     )))
+}
+
+/// Applies single-card Plan-First workflow behavior when `extension_metadata.plan_workflow`
+/// is enabled and not yet approved.
+pub(crate) fn apply_plan_first_to_kickoff(
+    executor_config: &mut ExecutorConfig,
+    prompt: &mut String,
+    extension_metadata: &serde_json::Value,
+) {
+    let Some(plan_workflow) = extension_metadata.get("plan_workflow") else {
+        return;
+    };
+    if plan_workflow.get("enabled").and_then(|v| v.as_bool()) != Some(true) {
+        return;
+    }
+    if plan_workflow.get("status").and_then(|v| v.as_str()) == Some("approved") {
+        return;
+    }
+
+    if matches!(
+        executor_config.executor,
+        BaseCodingAgent::ClaudeCode | BaseCodingAgent::ClaudeCodeHeaded | BaseCodingAgent::Codex
+    ) {
+        executor_config.permission_policy =
+            Some(executors::model_selector::PermissionPolicy::Plan);
+        return;
+    }
+
+    if !prompt.contains("<!-- vk:plan-mode:start -->") {
+        let block = [
+            "<!-- vk:plan-mode:start -->",
+            "## Chế độ Lên Plan (Read-Only trước khi Code)",
+            "- CHỈ đọc và khảo sát codebase để thiết kế kế hoạch kỹ thuật. **TUYỆT ĐỐI KHÔNG sửa, tạo mới hoặc xoá bất kỳ file mã nguồn nào trong git repository, và không chạy lệnh thay đổi code/migration.**",
+            "- Ghi bản kế hoạch chi tiết chuẩn Markdown (chia mục `## ...`, nêu rõ các file liên quan kèm dòng tham chiếu, luồng dữ liệu, và danh sách kiểm thử xác minh) vào `$HIVEDECK_ARTIFACTS_DIR/plan.md`.",
+            "- Nếu yêu cầu có liên quan đến giao diện UI/UX hoặc màn hình, hãy tạo thêm mockup HTML/CSS tương tác tự chạy được vào `$HIVEDECK_ARTIFACTS_DIR/mockup.html` để người dùng xem trực tiếp trên Browser tab.",
+            "- Tóm tắt ngắn gọn các ý chính trong Chat và DỪNG LẠI chờ người dùng duyệt trên Right Workbench trước khi bắt đầu code.",
+            "<!-- vk:plan-mode:end -->",
+        ]
+        .join("\n");
+        if prompt.trim().is_empty() {
+            *prompt = block;
+        } else {
+            *prompt = format!("{block}\n\n{prompt}");
+        }
+    }
 }
 
 /// Build the executor config for the orchestrator: a headed Claude Code
@@ -434,16 +487,67 @@ async fn project_scope_line(pool: &sqlx::SqlitePool, project_id: Uuid) -> Result
     let project = db::models::project::Project::find_by_id(pool, project_id)
         .await?
         .ok_or_else(|| ApiError::BadRequest("Project not found.".to_string()))?;
-    let repos = db::models::project_repo::ProjectRepo::list_repo_paths(pool, project_id).await?;
-    let repos = if repos.is_empty() {
+    let repo_ids = db::models::project_repo::ProjectRepo::list_repo_ids(pool, project_id).await?;
+    let repos = db::models::repo::Repo::find_by_ids(pool, &repo_ids).await?;
+    let scratch_defaults =
+        match Scratch::find_by_id(pool, project_id, &ScratchType::ProjectRepoDefaults).await {
+            Ok(Some(Scratch {
+                payload: ScratchPayload::ProjectRepoDefaults(defaults),
+                ..
+            })) => defaults.repos,
+            _ => Vec::new(),
+        };
+    let default_branches: std::collections::HashMap<Uuid, String> = scratch_defaults
+        .into_iter()
+        .map(|d| (d.repo_id, d.target_branch))
+        .collect();
+
+    let mut has_direct_repo = false;
+    let repos_desc = if repos.is_empty() {
         "no repository linked yet".to_string()
     } else {
-        repos.join(", ")
+        repos
+            .iter()
+            .map(|r| {
+                let target_branch = default_branches
+                    .get(&r.id)
+                    .map(|b| b.as_str())
+                    .or(r.default_target_branch.as_deref());
+                let is_direct = r.is_direct_folder()
+                    || target_branch.is_some_and(db::models::repo::is_direct_branch);
+                if is_direct {
+                    has_direct_repo = true;
+                    format!(
+                        "{} (id={}, DIRECT FOLDER MODE target_branch=\"{}\")",
+                        r.path.display(),
+                        r.id,
+                        db::models::repo::DIRECT_FOLDER_TARGET_BRANCH
+                    )
+                } else if let Some(branch) = target_branch.filter(|b| !b.trim().is_empty()) {
+                    format!(
+                        "{} (id={}, target_branch=\"{}\")",
+                        r.path.display(),
+                        r.id,
+                        branch
+                    )
+                } else {
+                    format!("{} (id={})", r.path.display(), r.id)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
     };
+
+    let direct_rule = if has_direct_repo {
+        " DIRECT FOLDER RULE: Work runs directly in-place without git worktrees — when calling `start_workspace` use target_branch=\"__direct__\" and run AT MOST ONE active card at a time sequentially (wait until it finishes before starting another card) to prevent overlapping file edits."
+    } else {
+        ""
+    };
+
     Ok(format!(
         "You are the captain of project \"{}\" (project_id {}; repos: {}). \
-         Work only on this project's board and repos; ignore other projects.",
-        project.name, project_id, repos
+         Work only on this project's board and repos; ignore other projects.{}",
+        project.name, project_id, repos_desc, direct_rule
     ))
 }
 
@@ -880,9 +984,10 @@ mod tests {
 #[cfg(test)]
 mod captain_executor_tests {
     use super::{
-        CaptainExecutorStatus, build_captain_executors, orchestrator_executor_config,
-        resolve_captain_executor,
+        CaptainExecutorStatus, apply_plan_first_to_kickoff, build_captain_executors,
+        orchestrator_executor_config, resolve_captain_executor,
     };
+    use executors::profile::ExecutorConfig;
     use crate::error::ApiError;
     use db::models::requests::SpawnOrchestratorRequest;
     use executors::{executors::BaseCodingAgent, model_selector::PermissionPolicy};
@@ -1010,5 +1115,55 @@ mod captain_executor_tests {
         assert!(gemini.capabilities.supports_captain);
         assert!(gemini.capabilities.runs_in_background);
         assert!(gemini.capabilities.wakes_on_board_change);
+    }
+
+    #[test]
+    fn apply_plan_first_to_kickoff_respects_executor_and_status() {
+        let pending_meta = serde_json::json!({
+            "plan_workflow": { "enabled": true, "status": "planning" }
+        });
+
+        let mut claude_cfg = ExecutorConfig {
+            executor: BaseCodingAgent::ClaudeCode,
+            variant: None,
+            model_id: None,
+            agent_id: None,
+            reasoning_id: None,
+            permission_policy: Some(PermissionPolicy::Auto),
+        };
+        let mut claude_prompt = "Implement feature X".to_string();
+        apply_plan_first_to_kickoff(&mut claude_cfg, &mut claude_prompt, &pending_meta);
+        assert_eq!(claude_cfg.permission_policy, Some(PermissionPolicy::Plan));
+        assert_eq!(claude_prompt, "Implement feature X");
+
+        let mut agy_cfg = ExecutorConfig {
+            executor: BaseCodingAgent::Antigravity,
+            variant: None,
+            model_id: None,
+            agent_id: None,
+            reasoning_id: None,
+            permission_policy: Some(PermissionPolicy::Auto),
+        };
+        let mut agy_prompt = "Redesign checkout".to_string();
+        apply_plan_first_to_kickoff(&mut agy_cfg, &mut agy_prompt, &pending_meta);
+        assert!(agy_prompt.starts_with("<!-- vk:plan-mode:start -->"));
+        assert!(agy_prompt.contains("$HIVEDECK_ARTIFACTS_DIR/plan.md"));
+        assert!(agy_prompt.ends_with("Redesign checkout"));
+
+        let approved_meta = serde_json::json!({
+            "plan_workflow": { "enabled": true, "status": "approved" }
+        });
+        let mut approved_cfg = ExecutorConfig {
+            executor: BaseCodingAgent::ClaudeCode,
+            variant: None,
+            model_id: None,
+            agent_id: None,
+            reasoning_id: None,
+            permission_policy: Some(PermissionPolicy::Auto),
+        };
+        let mut approved_prompt = "Proceed".to_string();
+        apply_plan_first_to_kickoff(&mut approved_cfg, &mut approved_prompt, &approved_meta);
+        assert_eq!(approved_cfg.permission_policy, Some(PermissionPolicy::Auto));
+        assert_eq!(approved_prompt, "Proceed");
     }
 }

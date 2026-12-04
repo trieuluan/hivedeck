@@ -20,6 +20,7 @@ export interface LogsPanelContextValue {
   expandTerminal: () => void;
   collapseTerminal: () => void;
   isTerminalExpanded: boolean;
+  isTerminalAutoOpenSuppressed: boolean;
 }
 
 export interface LogsPanelActionsContextValue {
@@ -47,6 +48,7 @@ const defaultValue: LogsPanelContextValue = {
   expandTerminal: () => {},
   collapseTerminal: () => {},
   isTerminalExpanded: false,
+  isTerminalAutoOpenSuppressed: false,
 };
 
 const defaultActionsValue: LogsPanelActionsContextValue = {
