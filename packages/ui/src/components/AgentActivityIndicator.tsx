@@ -33,9 +33,11 @@ export function isStale(
 /** Elapsed run time + time since last entry; warns when the agent is silent. */
 export function AgentActivityIndicator({
   activity,
+  compact = false,
   className,
 }: {
   activity: AgentActivity;
+  compact?: boolean;
   className?: string;
 }) {
   const { t } = useTranslation('tasks');
@@ -53,6 +55,37 @@ export function AgentActivityIndicator({
     Math.floor((now - activity.lastActivityAt) / 60000)
   );
   const stale = isStale(activity, now);
+  const lastActivityLabel =
+    minutesAgo < 1
+      ? t('conversation.activity.lastActivityNow')
+      : t('conversation.activity.lastActivity', { count: minutesAgo });
+  const detailLabel = `${t('conversation.activity.elapsed', { elapsed })} · ${lastActivityLabel}`;
+
+  if (compact) {
+    return (
+      <span
+        title={detailLabel}
+        className={cn(
+          'inline-flex min-w-0 items-center gap-1.5 text-xs',
+          stale ? 'text-warning' : 'text-low',
+          className
+        )}
+      >
+        <span aria-hidden="true" className="opacity-50">
+          ·
+        </span>
+        <span className="font-ibm-plex-mono tabular-nums">{elapsed}</span>
+        {stale && (
+          <span role="status" className="flex shrink-0 items-center gap-1">
+            <WarningIcon aria-hidden="true" className="size-icon-xs" />
+            <span className="truncate">
+              {t('conversation.activity.unresponsive')}
+            </span>
+          </span>
+        )}
+      </span>
+    );
+  }
 
   return (
     <span
@@ -62,13 +95,7 @@ export function AgentActivityIndicator({
         className
       )}
     >
-      <span className="truncate">
-        {t('conversation.activity.elapsed', { elapsed })}
-        {' · '}
-        {minutesAgo < 1
-          ? t('conversation.activity.lastActivityNow')
-          : t('conversation.activity.lastActivity', { count: minutesAgo })}
-      </span>
+      <span className="truncate">{detailLabel}</span>
       {stale && (
         <span role="status" className="flex shrink-0 items-center gap-1">
           <WarningIcon aria-hidden="true" className="size-icon-xs" />

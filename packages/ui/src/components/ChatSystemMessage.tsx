@@ -63,10 +63,16 @@ export function ChatSystemMessage({
     /^đang chờ \d+ tác vụ nền/i.test(content.trim());
 
   if (isBackgroundWait) {
+    const waitMatch = /^waiting for (\d+) background task/i.exec(
+      content.trim()
+    );
+    const label = waitMatch
+      ? `Đang chờ ${waitMatch[1]} tác vụ nền…`
+      : content;
     return (
       <div
         className={cn(
-          "inline-flex max-w-full items-center gap-2 rounded-md border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-300",
+          "flex min-w-0 max-w-full items-center gap-1.5 text-[13px] text-low",
           className,
         )}
         onClick={onToggle}
@@ -74,9 +80,9 @@ export function ChatSystemMessage({
       >
         <span
           aria-hidden="true"
-          className="size-2 shrink-0 rounded-full bg-amber-400"
+          className="size-1.5 shrink-0 rounded-full bg-brand"
         />
-        <span className="truncate">{content}</span>
+        <span className="truncate">{label}</span>
       </div>
     );
   }

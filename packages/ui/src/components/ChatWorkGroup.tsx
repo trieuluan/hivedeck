@@ -41,8 +41,8 @@ export function ChatWorkGroup({
           aria-hidden="true"
           weight="bold"
           className={cn(
-            'size-2.5 shrink-0 opacity-0 transition-[transform,opacity] duration-150 group-hover/work:opacity-100 group-focus-visible/work:opacity-100 motion-reduce:transition-none',
-            expanded && 'rotate-90 opacity-100'
+            'size-2.5 shrink-0 opacity-45 transition-[transform,opacity] duration-150 group-hover/work:opacity-90 group-focus-visible/work:opacity-90 motion-reduce:transition-none',
+            expanded && 'rotate-90 opacity-90'
           )}
         />
       </button>

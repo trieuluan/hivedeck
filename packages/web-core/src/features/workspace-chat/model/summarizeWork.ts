@@ -32,6 +32,10 @@ function kindOfAction(action: string): Exclude<WorkKind, 'thinking'> {
     case 'search':
       return 'search';
     case 'command_run':
+    case 'command_run_read':
+    case 'command_run_search':
+    case 'command_run_edit':
+    case 'command_run_fetch':
       return 'command';
     case 'file_edit':
       return 'edit';

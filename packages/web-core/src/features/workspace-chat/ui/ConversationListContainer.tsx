@@ -52,6 +52,10 @@ import { getRunningToolLabel } from '../model/runningTool';
 import { useSetTokenUsageInfo } from '../model/contexts/EntriesContext';
 import type { WorkspaceWithSession } from '@/shared/types/attempt';
 import type { RepoWithTargetBranch } from 'shared/types';
+import {
+  AgentActivityIndicator,
+  type AgentActivity,
+} from '@vibe/ui/components/AgentActivityIndicator';
 import { ChatScriptPlaceholder } from '@vibe/ui/components/ChatScriptPlaceholder';
 import { ScriptFixerDialog } from '@/shared/dialogs/scripts/ScriptFixerDialog';
 
@@ -228,6 +232,13 @@ export const ConversationList = forwardRef<
   const [hasSetupScriptRun, setHasSetupScriptRun] = useState(false);
   const [hasCleanupScriptRun, setHasCleanupScriptRun] = useState(false);
   const [hasRunningProcess, setHasRunningProcess] = useState(false);
+  const [runningActivityBase, setRunningActivityBase] = useState<{
+    startedAt: number;
+    lastEntryAt: number | null;
+  } | null>(null);
+  const [observedActivityAt, setObservedActivityAt] = useState<number | null>(
+    null
+  );
   const [backgroundWaitMessage, setBackgroundWaitMessage] = useState<
     string | null
   >(null);
@@ -313,6 +324,8 @@ export const ConversationList = forwardRef<
     setHasSetupScriptRun(false);
     setHasCleanupScriptRun(false);
     setHasRunningProcess(false);
+    setRunningActivityBase(null);
+    setObservedActivityAt(null);
     setBackgroundWaitMessage(null);
     setFilteredEntries([]);
     setDataVersion(0);
@@ -423,6 +436,10 @@ export const ConversationList = forwardRef<
     setHasSetupScriptRun(derivedEntries.hasSetupScriptRun);
     setHasCleanupScriptRun(derivedEntries.hasCleanupScriptRun);
     setHasRunningProcess(derivedEntries.hasRunningProcess);
+    setRunningActivityBase(derivedEntries.runningActivity);
+    if (derivedEntries.hasRunningProcess && pending.addType !== 'historic') {
+      setObservedActivityAt(Date.now());
+    }
     setTokenUsageInfo(derivedEntries.latestTokenUsageInfo);
 
     const derivedTimeline = deriveConversationTimeline(
@@ -727,6 +744,30 @@ export const ConversationList = forwardRef<
     );
     return () => window.clearTimeout(timer);
   }, [hasRunningProcess, toolRunning, dataVersion]);
+
+  const runningActivity = useMemo<AgentActivity | null>(() => {
+    if (!hasRunningProcess || !runningActivityBase) return null;
+    let lastActivityAt =
+      runningActivityBase.lastEntryAt ?? runningActivityBase.startedAt;
+    if (observedActivityAt !== null && observedActivityAt > lastActivityAt) {
+      lastActivityAt = observedActivityAt;
+    }
+    return {
+      startedAt: runningActivityBase.startedAt,
+      lastActivityAt: Math.max(lastActivityAt, runningActivityBase.startedAt),
+    };
+  }, [hasRunningProcess, runningActivityBase, observedActivityAt]);
+
+  const backgroundWaitCount = useMemo(() => {
+    if (!backgroundWaitMessage) return null;
+    const trimmed = backgroundWaitMessage.trim();
+    const match =
+      /^waiting for (\d+) background task/i.exec(trimmed) ??
+      /^đang chờ (\d+) tác vụ nền/i.exec(trimmed);
+    if (!match) return null;
+    const parsed = Number.parseInt(match[1], 10);
+    return Number.isFinite(parsed) ? parsed : null;
+  }, [backgroundWaitMessage]);
 
   // Determine if there are entries to show placeholders
   const hasEntries = conversationRows.length > 0;
@@ -1069,38 +1110,76 @@ export const ConversationList = forwardRef<
 
           {(hasEntries || hasRunningProcess) && (
             <div
-              className="flex h-10 items-center gap-1.5 px-double text-sm text-low"
+              className="flex h-10 items-center gap-1.5 px-double text-[13px] text-low"
               role="status"
             >
               {hasRunningProcess &&
-                (toolRunning || backgroundWaitMessage ? (
-                  <div className="inline-flex max-w-full items-center gap-2 rounded-md border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-300">
-                    <span
-                      aria-hidden="true"
-                      className="size-1.5 shrink-0 rounded-full bg-amber-400 motion-safe:animate-pulse"
-                    />
-                    <span className="truncate">
-                      {toolRunning
-                        ? runningToolLabel
-                          ? `${t('tasks:conversation.runningCommand')} ${runningToolLabel}`
-                          : t('tasks:conversation.runningCommand')
-                        : backgroundWaitMessage}
-                    </span>
-                  </div>
-                ) : (
-                  <>
+                (toolRunning ? (
+                  <div className="flex min-w-0 max-w-full items-center gap-1.5">
                     <span
                       aria-hidden="true"
                       className="size-1.5 shrink-0 rounded-full bg-brand motion-safe:animate-pulse"
                     />
-                    <span>
+                    <span className="shrink-0">
+                      {runningToolLabel
+                        ? t('tasks:conversation.runningCommandInline')
+                        : t('tasks:conversation.runningCommand')}
+                    </span>
+                    {runningToolLabel && (
+                      <code className="max-w-[240px] truncate rounded border border-white/[0.08] bg-white/[0.06] px-1.5 py-0.5 font-ibm-plex-mono text-xs text-normal sm:max-w-[360px]">
+                        {runningToolLabel}
+                      </code>
+                    )}
+                    {runningActivity && (
+                      <AgentActivityIndicator
+                        activity={runningActivity}
+                        compact
+                        className="shrink-0"
+                      />
+                    )}
+                  </div>
+                ) : backgroundWaitMessage ? (
+                  <div className="flex min-w-0 max-w-full items-center gap-1.5">
+                    <span
+                      aria-hidden="true"
+                      className="size-1.5 shrink-0 rounded-full bg-brand motion-safe:animate-pulse"
+                    />
+                    <span className="truncate">
+                      {backgroundWaitCount !== null
+                        ? t('tasks:conversation.waitingBackgroundTasks', {
+                            count: backgroundWaitCount,
+                          })
+                        : backgroundWaitMessage}
+                    </span>
+                    {runningActivity && (
+                      <AgentActivityIndicator
+                        activity={runningActivity}
+                        compact
+                        className="shrink-0"
+                      />
+                    )}
+                  </div>
+                ) : (
+                  <div className="flex min-w-0 max-w-full items-center gap-1.5">
+                    <span
+                      aria-hidden="true"
+                      className="size-1.5 shrink-0 rounded-full bg-brand motion-safe:animate-pulse"
+                    />
+                    <span className="truncate">
                       {isWaitingForModel
                         ? t('tasks:conversation.waitingForModel')
                         : attempt.kind === 'orchestrator'
                           ? t('tasks:captain.listening')
                           : t('tasks:conversation.agentWorking')}
                     </span>
-                  </>
+                    {runningActivity && (
+                      <AgentActivityIndicator
+                        activity={runningActivity}
+                        compact
+                        className="shrink-0"
+                      />
+                    )}
+                  </div>
                 ))}
             </div>
           )}

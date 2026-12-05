@@ -231,7 +231,10 @@
       "unresponsive": "Unresponsive: no new activity"
     },
     "waitingForModel": "Waiting for the model to respond…",
-    "runningCommand": "Running a command…"
+    "runningCommand": "Running a command…",
+    "runningCommandInline": "Running command",
+    "waitingBackgroundTasks_one": "Waiting for {{count}} background task…",
+    "waitingBackgroundTasks_other": "Waiting for {{count}} background tasks…"
   },
   "attempt": {
     "actions": {

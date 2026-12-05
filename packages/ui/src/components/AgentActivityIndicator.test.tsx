@@ -46,4 +46,27 @@ describe('AgentActivityIndicator', () => {
     );
     expect(screen.getByRole('status').textContent).toContain('unresponsive');
   });
+
+  it('renders compact elapsed timer with detail tooltip and stale warning', () => {
+    const now = Date.now();
+    const { container, rerender } = render(
+      <AgentActivityIndicator
+        activity={{ startedAt: now - 65_000, lastActivityAt: now - 1000 }}
+        compact
+      />
+    );
+    const wrapper = container.firstElementChild as HTMLElement;
+    expect(wrapper.textContent).toContain('1:05');
+    expect(wrapper.getAttribute('title')).toContain('elapsed');
+    expect(wrapper.getAttribute('title')).toContain('lastActivityNow');
+    expect(screen.queryByRole('status')).toBeNull();
+
+    rerender(
+      <AgentActivityIndicator
+        activity={{ startedAt: now - 3_600_000, lastActivityAt: now - 660_000 }}
+        compact
+      />
+    );
+    expect(screen.getByRole('status').textContent).toContain('unresponsive');
+  });
 });

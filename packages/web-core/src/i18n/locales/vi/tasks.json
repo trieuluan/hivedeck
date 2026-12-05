@@ -230,7 +230,10 @@
       "unresponsive": "Không phản hồi: không có hoạt động mới"
     },
     "waitingForModel": "Đang chờ model phản hồi…",
-    "runningCommand": "Đang chạy lệnh…"
+    "runningCommand": "Đang chạy lệnh…",
+    "runningCommandInline": "Đang chạy lệnh",
+    "waitingBackgroundTasks_one": "Đang chờ {{count}} tác vụ nền…",
+    "waitingBackgroundTasks_other": "Đang chờ {{count}} tác vụ nền…"
   },
   "attempt": {
     "actions": {

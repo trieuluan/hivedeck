@@ -18,6 +18,10 @@ export interface DerivedConversationEntriesResult {
   readonly hasSetupScriptRun: boolean;
   readonly hasCleanupScriptRun: boolean;
   readonly latestTokenUsageInfo: TokenUsageInfo | null;
+  readonly runningActivity: {
+    startedAt: number;
+    lastEntryAt: number | null;
+  } | null;
 }
 
 interface DeriveConversationEntriesParams {
@@ -146,6 +150,55 @@ function isAgentTurn(turn: ConversationTurn): turn is ConversationAgentTurn {
   );
 }
 
+function extractRunningAgentActivity(
+  process: ConversationAgentTurn['process']
+): { startedAt: number; lastEntryAt: number | null } | null {
+  const procStart = Date.parse(
+    process.liveExecutionProcess?.started_at ?? process.executionProcess.created_at
+  );
+  const rawEntries = process.rawEntries;
+
+  let lastTurnCompleteIdx = -1;
+  let maxEntryTs: number | null = null;
+  let firstCurrentTurnEntryTs: number | null = null;
+
+  for (let i = rawEntries.length - 1; i >= 0; i -= 1) {
+    const entry = rawEntries[i];
+    if (entry.type !== 'NORMALIZED_ENTRY') continue;
+    if (entry.content.entry_type.type === 'turn_complete') {
+      lastTurnCompleteIdx = i;
+      break;
+    }
+  }
+
+  for (let i = 0; i < rawEntries.length; i += 1) {
+    const entry = rawEntries[i];
+    if (entry.type !== 'NORMALIZED_ENTRY' || !entry.content.timestamp) continue;
+    const ts = Date.parse(entry.content.timestamp);
+    if (Number.isNaN(ts)) continue;
+    maxEntryTs = maxEntryTs === null ? ts : Math.max(maxEntryTs, ts);
+    if (i > lastTurnCompleteIdx && firstCurrentTurnEntryTs === null) {
+      firstCurrentTurnEntryTs = ts;
+    }
+  }
+
+  const startedAt =
+    lastTurnCompleteIdx >= 0
+      ? (firstCurrentTurnEntryTs ?? (!Number.isNaN(procStart) ? procStart : null))
+      : !Number.isNaN(procStart)
+        ? procStart
+        : firstCurrentTurnEntryTs;
+
+  if (startedAt === null) {
+    return null;
+  }
+
+  return {
+    startedAt,
+    lastEntryAt: maxEntryTs,
+  };
+}
+
 // This stage serializes already-derived turn meaning into visible conversation entries.
 
 export function deriveConversationEntries({
@@ -162,6 +215,10 @@ export function deriveConversationEntries({
   let latestTokenUsageInfo: TokenUsageInfo | null = null;
   let hasSetupScriptRun = false;
   let hasCleanupScriptRun = false;
+  let runningActivity: {
+    startedAt: number;
+    lastEntryAt: number | null;
+  } | null = null;
 
   const entries = conversationTurns.turns.flatMap((turn, index) => {
     const turnEntries: PatchTypeWithKey[] = [];
@@ -177,6 +234,7 @@ export function deriveConversationEntries({
 
       if (turn.kind === 'agent_running') {
         hasRunningProcess = true;
+        runningActivity = extractRunningAgentActivity(turn.process);
       }
 
       if (
@@ -200,8 +258,21 @@ export function deriveConversationEntries({
       hasCleanupScriptRun = true;
     }
 
-    if (turn.processes.some((process) => process.process.isRunning)) {
+    const runningScript = turn.processes.find((process) => process.process.isRunning);
+    if (runningScript) {
       hasRunningProcess = true;
+      if (runningActivity === null) {
+        const scriptStart = Date.parse(
+          runningScript.process.liveExecutionProcess?.started_at ??
+            runningScript.process.executionProcess.created_at
+        );
+        if (!Number.isNaN(scriptStart)) {
+          runningActivity = {
+            startedAt: scriptStart,
+            lastEntryAt: null,
+          };
+        }
+      }
     }
 
     if (
@@ -232,5 +303,6 @@ export function deriveConversationEntries({
     hasSetupScriptRun,
     hasCleanupScriptRun,
     latestTokenUsageInfo,
+    runningActivity: hasRunningProcess ? runningActivity : null,
   };
 }

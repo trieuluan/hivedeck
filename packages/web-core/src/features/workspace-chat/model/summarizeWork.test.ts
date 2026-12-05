@@ -44,4 +44,39 @@ describe('summarizeWork', () => {
     ]);
     expect(counts).toEqual({ thinking: 1, read: 3, command: 1, edit: 2 });
   });
+
+  it('counts aggregated command_run variants as command instead of tool', () => {
+    const counts = summarizeWork([
+      {
+        type: 'AGGREGATED_GROUP',
+        aggregationType: 'command_run_read',
+        entries: [{}, {}],
+        patchKey: 'cr1',
+        executionProcessId: 'p',
+      } as unknown as Item,
+      {
+        type: 'AGGREGATED_GROUP',
+        aggregationType: 'command_run_search',
+        entries: [{}],
+        patchKey: 'cr2',
+        executionProcessId: 'p',
+      } as unknown as Item,
+      {
+        type: 'AGGREGATED_GROUP',
+        aggregationType: 'command_run_edit',
+        entries: [{}],
+        patchKey: 'cr3',
+        executionProcessId: 'p',
+      } as unknown as Item,
+      {
+        type: 'AGGREGATED_GROUP',
+        aggregationType: 'command_run_fetch',
+        entries: [{}],
+        patchKey: 'cr4',
+        executionProcessId: 'p',
+      } as unknown as Item,
+      tool({ action: 'custom_mcp_tool' }),
+    ]);
+    expect(counts).toEqual({ command: 5, tool: 1 });
+  });
 });
