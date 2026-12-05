@@ -19,6 +19,7 @@ import { useLexicalNodeSelection } from '@lexical/react/useLexicalNodeSelection'
 import {
   ArrowsOutSimpleIcon,
   FileCodeIcon,
+  PlugsIcon,
   PuzzlePieceIcon,
   SparkleIcon,
   TagIcon,
@@ -115,12 +116,18 @@ function MentionPillComponent({
   const isClickableFile = !isEditable && data.kind === 'file' && !!openMentionFile;
   const canExpandTag =
     isEditable && data.kind === 'tag' && Boolean(tagInfo?.content);
+  const isAlwaysMention =
+    (data.kind === 'plugin' && pluginInfo?.isOnDemand === false) ||
+    (data.kind === 'skill' && skillInfo?.isOnDemand === false);
 
   const pillClasses = cn(
     'group/pill relative inline-flex items-center gap-1.5 rounded-md border px-1.5 py-0.5 text-xs leading-4 align-baseline select-none transition-colors',
-    data.kind === 'plugin' &&
-      'border-[#f97316]/35 bg-[#f97316]/12 text-[#fdba74] hover:border-[#f97316]/60 hover:bg-[#f97316]/18',
-    data.kind === 'skill' &&
+    isAlwaysMention
+      ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-200 hover:border-emerald-500/60 hover:bg-emerald-500/18'
+      : data.kind === 'plugin' &&
+          'border-[#f97316]/35 bg-[#f97316]/12 text-[#fdba74] hover:border-[#f97316]/60 hover:bg-[#f97316]/18',
+    !isAlwaysMention &&
+      data.kind === 'skill' &&
       'border-[#38bdf8]/35 bg-[#38bdf8]/12 text-[#7dd3fc] hover:border-[#38bdf8]/60 hover:bg-[#38bdf8]/18',
     data.kind === 'tag' &&
       'border-[#a78bfa]/35 bg-[#a78bfa]/12 text-[#ddd6fe] hover:border-[#a78bfa]/60 hover:bg-[#a78bfa]/18',
@@ -189,7 +196,8 @@ function MentionPillComponent({
   let tooltipTitle = '';
   let tooltipSubtitle = '';
   if (data.kind === 'plugin') {
-    tooltipTitle = `Plugin · @${data.value}`;
+    const isMcpPlugin = (pluginInfo?.mcp_count ?? 1) > 0;
+    tooltipTitle = isMcpPlugin ? `MCP · @${data.value}` : `Plugin · @${data.value}`;
     const counts: string[] = [];
     if (pluginInfo?.skills_count) counts.push(`${pluginInfo.skills_count} skills`);
     if (pluginInfo?.mcp_count) counts.push(`${pluginInfo.mcp_count} MCP`);
@@ -198,6 +206,11 @@ function MentionPillComponent({
         counts.length > 0
           ? `${counts.join(' · ')} — Tự động đính vào mô tả thẻ & gắn cho Crew`
           : 'Tự động đính vào mô tả thẻ & gắn cho Crew';
+    } else if (isAlwaysMention) {
+      tooltipSubtitle =
+        counts.length > 0
+          ? `${counts.join(' · ')} — Đã tự động bật sẵn (Always) · gắn để chỉ điểm cho model`
+          : 'Đã tự động bật sẵn (Always) — gắn để chỉ điểm cho model trong câu lệnh';
     } else {
       tooltipSubtitle =
         counts.length > 0
@@ -206,13 +219,21 @@ function MentionPillComponent({
     }
   } else if (data.kind === 'skill') {
     tooltipTitle = `Skill · ${data.value}`;
+    const packName =
+      skillInfo?.plugin_name && skillInfo.plugin_name !== data.value
+        ? skillInfo.plugin_name
+        : null;
     if (isCrewHandoff) {
-      tooltipSubtitle = skillInfo?.plugin_name
-        ? `Thuộc plugin ${skillInfo.plugin_name} — Tự động đính vào mô tả thẻ & gắn cho Crew`
+      tooltipSubtitle = packName
+        ? `Thuộc bộ ${packName} — Tự động đính vào mô tả thẻ & gắn cho Crew`
         : 'Tự động đính vào mô tả thẻ & gắn cho Crew';
+    } else if (isAlwaysMention) {
+      tooltipSubtitle = packName
+        ? `Thuộc bộ ${packName} — Đã tự động bật sẵn (Always) · gắn để chỉ điểm cho model`
+        : 'Đã tự động bật sẵn (Always) — gắn để chỉ điểm cho model trong câu lệnh';
     } else {
-      tooltipSubtitle = skillInfo?.plugin_name
-        ? `Thuộc plugin ${skillInfo.plugin_name}${skillInfo.description ? ` — ${skillInfo.description}` : ''}`
+      tooltipSubtitle = packName
+        ? `Thuộc bộ ${packName}${skillInfo?.description ? ` — ${skillInfo.description}` : ''}`
         : skillInfo?.description || 'Tự động kích hoạt skill khi gửi';
     }
   } else if (data.kind === 'tag') {
@@ -260,15 +281,30 @@ function MentionPillComponent({
             data-mention-pill={data.kind}
             className={pillClasses}
           >
-            {data.kind === 'plugin' && (
-              <PuzzlePieceIcon
-                className="size-3.5 shrink-0 text-[#fb923c]"
-                weight="regular"
-              />
-            )}
+            {data.kind === 'plugin' &&
+              ((pluginInfo?.mcp_count ?? 1) > 0 ? (
+                <PlugsIcon
+                  className={cn(
+                    'size-3.5 shrink-0',
+                    isAlwaysMention ? 'text-emerald-400' : 'text-[#fb923c]'
+                  )}
+                  weight="regular"
+                />
+              ) : (
+                <PuzzlePieceIcon
+                  className={cn(
+                    'size-3.5 shrink-0',
+                    isAlwaysMention ? 'text-emerald-400' : 'text-[#fb923c]'
+                  )}
+                  weight="regular"
+                />
+              ))}
             {data.kind === 'skill' && (
               <SparkleIcon
-                className="size-3.5 shrink-0 text-[#38bdf8]"
+                className={cn(
+                  'size-3.5 shrink-0',
+                  isAlwaysMention ? 'text-emerald-400' : 'text-[#38bdf8]'
+                )}
                 weight="regular"
               />
             )}
@@ -302,11 +338,15 @@ function MentionPillComponent({
               </span>
             )}
 
-            {isCrewHandoff && (
+            {isCrewHandoff ? (
               <span className="rounded bg-white/10 px-1 py-px text-[10px] font-normal text-high/85 shrink-0">
                 → Crew
               </span>
-            )}
+            ) : isAlwaysMention ? (
+              <span className="text-[10px] font-normal text-emerald-300/80 shrink-0">
+                (Luôn bật)
+              </span>
+            ) : null}
 
             {canExpandTag && (
               <button

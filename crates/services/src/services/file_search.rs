@@ -97,11 +97,39 @@ const SKIP_SEARCH_DIRS: &[&str] = &[
     "__pycache__",
     ".dart_tool",
     "Pods",
+    // Local caches / attachment stores, never useful as `@` file mentions.
+    ".codemap",
+    ".vibe-attachments",
 ];
 
+/// True when `rel` (repo-relative, `/` or `\` separated) lives under a Claude
+/// Code agent worktree (`.claude/worktrees/...`). Those are full copies of the
+/// repo and would otherwise flood `@` results with duplicates.
+pub fn is_agent_worktree_path(rel: &str) -> bool {
+    let mut prev_is_claude = false;
+    for part in rel.split(['/', '\\']) {
+        if prev_is_claude && part == "worktrees" {
+            return true;
+        }
+        prev_is_claude = part == ".claude";
+    }
+    false
+}
+
 fn is_skipped_dir(entry: &ignore::DirEntry) -> bool {
-    entry.file_type().is_some_and(|ft| ft.is_dir())
-        && SKIP_SEARCH_DIRS.contains(&entry.file_name().to_string_lossy().as_ref())
+    if !entry.file_type().is_some_and(|ft| ft.is_dir()) {
+        return false;
+    }
+    let name = entry.file_name().to_string_lossy();
+    if SKIP_SEARCH_DIRS.contains(&name.as_ref()) {
+        return true;
+    }
+    name == "worktrees"
+        && entry
+            .path()
+            .parent()
+            .and_then(|p| p.file_name())
+            .is_some_and(|n| n == ".claude")
 }
 
 fn empty_query_file_priority(path: &str) -> (u8, usize, String) {
@@ -612,5 +640,22 @@ impl FileSearchCache {
 impl Default for FileSearchCache {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod agent_worktree_tests {
+    use super::is_agent_worktree_path;
+
+    #[test]
+    fn detects_claude_agent_worktree_paths() {
+        assert!(is_agent_worktree_path(
+            ".claude/worktrees/agent-a7070077/README.md"
+        ));
+        assert!(is_agent_worktree_path("sub/.claude/worktrees/x/a.rs"));
+        assert!(is_agent_worktree_path(".claude\\worktrees\\x\\a.rs"));
+        assert!(!is_agent_worktree_path(".claude/settings.json"));
+        assert!(!is_agent_worktree_path("src/worktrees/mod.rs"));
+        assert!(!is_agent_worktree_path("README.md"));
     }
 }

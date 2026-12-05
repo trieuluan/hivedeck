@@ -38,6 +38,8 @@ pub struct Document {
 
 const SKIP_WALK_DIRS: &[&str] = &[
     ".git",
+    ".codemap",
+    ".vibe-attachments",
     "node_modules",
     "target",
     "dist",
@@ -87,7 +89,10 @@ fn walk_relative_files(root: &Path, max_depth: Option<usize>, max_files: usize) 
                 continue;
             };
             if ft.is_dir() {
-                if SKIP_WALK_DIRS.contains(&name.as_ref()) {
+                if SKIP_WALK_DIRS.contains(&name.as_ref())
+                    || (name == "worktrees"
+                        && dir.file_name().is_some_and(|n| n == ".claude"))
+                {
                     continue;
                 }
                 if max_depth.is_none_or(|limit| depth + 1 < limit) {
@@ -661,6 +666,9 @@ pub async fn get_workspace_file_index(
         };
 
         for rel in rel_paths {
+            if services::services::file_search::is_agent_worktree_path(&rel) {
+                continue;
+            }
             let normalized = if multi_repo {
                 format!("{}/{}", repo.name, rel.trim_start_matches('/'))
             } else {

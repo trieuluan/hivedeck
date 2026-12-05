@@ -13,6 +13,7 @@ export interface ElectronWebviewElement extends HTMLElement {
   getURL: () => string;
   getTitle: () => string;
   getWebContentsId: () => number;
+  executeJavaScript?: (code: string, userGesture?: boolean) => Promise<unknown>;
 }
 
 type ElectronWebviewIntrinsicProps = DetailedHTMLProps<

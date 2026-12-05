@@ -74,6 +74,35 @@ interface ElectronBrowserViewProps {
   className?: string;
 }
 
+const ARTIFACT_SAFE_SCROLL_SCRIPT = `(() => {
+  const apply = () => {
+    const nodes = [document.documentElement, document.body, ...document.querySelectorAll('body div, body main, body section')];
+    for (const el of nodes) {
+      if (!(el instanceof HTMLElement)) continue;
+      const cs = window.getComputedStyle(el);
+      const disp = cs.display;
+      if (disp !== 'flex' && disp !== 'inline-flex' && disp !== 'grid' && disp !== 'inline-grid') continue;
+      const isCol = disp.includes('flex') && cs.flexDirection.startsWith('column');
+      if (isCol && cs.alignItems === 'center') {
+        el.style.alignItems = 'safe center';
+      } else if (!isCol && cs.justifyContent === 'center' && el.scrollWidth > document.documentElement.clientWidth) {
+        el.style.justifyContent = 'safe center';
+      }
+    }
+  };
+  apply();
+  if (!window.__hivedeckSafeScrollInstalled && document.body) {
+    window.__hivedeckSafeScrollInstalled = true;
+    new MutationObserver(apply).observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['class', 'style'],
+    });
+    window.addEventListener('resize', apply);
+  }
+})();`;
+
 function normalizeNavUrl(raw: string, workspaceId?: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return 'about:blank';
@@ -443,9 +472,24 @@ function WebviewTabSurface({
       }
     };
 
+    const applyArtifactSafeScroll = () => {
+      try {
+        const currentUrl = wv.getURL() || tab.url || '';
+        if (
+          currentUrl.includes('/api/artifact-preview/') &&
+          typeof wv.executeJavaScript === 'function'
+        ) {
+          void wv.executeJavaScript(ARTIFACT_SAFE_SCROLL_SCRIPT).catch(() => {});
+        }
+      } catch {
+        // ignore if webview not ready
+      }
+    };
+
     const handleDomReady = () => {
       syncNavMeta();
       onTabUpdateRef.current(tab.id, { isLoading: false });
+      applyArtifactSafeScroll();
       try {
         const wcId = wv.getWebContentsId();
         registeredWcId = wcId;
@@ -470,6 +514,7 @@ function WebviewTabSurface({
     const handleStopLoading = () => {
       onTabUpdateRef.current(tab.id, { isLoading: false });
       syncNavMeta();
+      applyArtifactSafeScroll();
     };
 
     const handleNavigate = (event: Event & { url?: string }) => {

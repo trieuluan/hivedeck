@@ -487,6 +487,45 @@ describe('PreviewBrowser and ElectronBrowserView virtual desktop 1280px mode', (
     expect(onScreenSizeChange).toHaveBeenCalledWith('fluid');
   });
 
+  it('shows real container dimensions when Fluid (100%) is active', () => {
+    render(
+      <PreviewBrowser
+        url="https://example.com"
+        urlInputValue="https://example.com"
+        urlInputRef={createRef<HTMLInputElement>()}
+        onUrlInputChange={vi.fn()}
+        onUrlSubmit={vi.fn()}
+        onOpenInNewTab={vi.fn()}
+        onRefresh={vi.fn()}
+        onStart={vi.fn()}
+        onStop={vi.fn()}
+        isStarting={false}
+        isStopping={false}
+        isServerRunning={false}
+        screenSize="fluid"
+        localDimensions={{ width: 800, height: 600 }}
+        onScreenSizeChange={vi.fn()}
+        onResizeStart={() => vi.fn()}
+        containerRef={createRef<HTMLDivElement>()}
+        repos={[]}
+        handleEditDevScript={vi.fn()}
+        mobileScale={1}
+        containerSize={{ width: 680, height: 740 }}
+        navigation={null}
+        onNavigateBack={vi.fn()}
+        onNavigateForward={vi.fn()}
+        browserSlot={<div>Slot</div>}
+      />
+    );
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Viewport & Dev Server' })
+    );
+    expect(
+      screen.getByText('Khung thật: 680×740px (100% · cuộn ngang nếu tràn)')
+    ).toBeTruthy();
+  });
+
   it('keeps popover open when selecting Custom and supports Width/Height inputs, presets, swap, and scaled frame', () => {
     const onScreenSizeChange = vi.fn();
     const onResponsiveDimensionsChange = vi.fn();

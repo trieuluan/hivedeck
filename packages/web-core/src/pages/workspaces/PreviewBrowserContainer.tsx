@@ -866,6 +866,7 @@ export function PreviewBrowserContainer({
         mobileScale={mobileScale}
         desktopScale={desktopViewport?.scale ?? 1}
         responsiveScale={responsiveScale}
+        containerSize={containerSize}
         isResizing={isResizing}
         className={cn('flex-1 min-h-0', className)}
         navigation={navigationState}

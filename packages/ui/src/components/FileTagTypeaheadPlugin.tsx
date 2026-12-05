@@ -28,8 +28,8 @@ import {
   CheckIcon,
   FileTextIcon,
   GearIcon,
+  PlugsIcon,
   PlusIcon,
-  PuzzlePieceIcon,
   SparkleIcon,
   TagIcon,
   XIcon,
@@ -159,6 +159,12 @@ function getSearchItemShortLabel(item: PinnableSearchItem): string {
   }
 }
 
+function isAlwaysMentionItem(item: SearchResultItemLike): boolean {
+  if (item.type === 'plugin') return item.plugin.isOnDemand === false;
+  if (item.type === 'skill') return item.skill.isOnDemand === false;
+  return false;
+}
+
 function parseMentionQuery(rawQuery: string): {
   prefixTab: MentionTab | null;
   cleanQuery: string;
@@ -176,6 +182,13 @@ function parseMentionQuery(rawQuery: string): {
       prefixTab: 'files',
       cleanQuery: rawQuery.slice(2),
       rawPrefix: 'f:',
+    };
+  }
+  if (rawQuery.startsWith('m:')) {
+    return {
+      prefixTab: 'plugins',
+      cleanQuery: rawQuery.slice(2),
+      rawPrefix: 'm:',
     };
   }
   if (rawQuery.startsWith('p:')) {
@@ -569,6 +582,7 @@ export function FileTagTypeaheadPlugin({
 
         const normalizedQuery = cleanQuery.trim().toLowerCase();
         const pluginResults: SearchResultItemLike[] = (plugins ?? [])
+          .filter((p) => p.mcp_count > 0)
           .filter((p) => {
             if (!normalizedQuery) return true;
             return (
@@ -580,6 +594,10 @@ export function FileTagTypeaheadPlugin({
               )
             );
           })
+          .sort(
+            (a, b) =>
+              Number(a.isOnDemand === false) - Number(b.isOnDemand === false)
+          )
           .slice(0, 20)
           .map((plugin) => ({ type: 'plugin' as const, plugin }));
 
@@ -592,6 +610,10 @@ export function FileTagTypeaheadPlugin({
               (s.description ?? '').toLowerCase().includes(normalizedQuery)
             );
           })
+          .sort(
+            (a, b) =>
+              Number(a.isOnDemand === false) - Number(b.isOnDemand === false)
+          )
           .slice(0, 25)
           .map((skill) => ({ type: 'skill' as const, skill }));
 
@@ -862,6 +884,7 @@ export function FileTagTypeaheadPlugin({
 
   const togglePinItem = useCallback(
     (item: PinnableSearchItem, resetQueryIfTyping = true) => {
+      if (isAlwaysMentionItem(item)) return;
       const key = getSearchItemKey(item);
       setPinnedItems((prev) => {
         const exists = prev.some((entry) => entry.key === key);
@@ -1192,7 +1215,7 @@ export function FileTagTypeaheadPlugin({
         }> = [
           { key: 'all', label: 'Tất cả', count: tabCounts.all },
           { key: 'files', label: 'Files', count: tabCounts.files },
-          { key: 'plugins', label: 'Plugins', count: tabCounts.plugins },
+          { key: 'plugins', label: 'MCP', count: tabCounts.plugins },
           { key: 'skills', label: 'Skills', count: tabCounts.skills },
           { key: 'tags', label: 'Tags', count: tabCounts.tags },
         ];
@@ -1221,6 +1244,16 @@ export function FileTagTypeaheadPlugin({
         };
 
         const renderCheckbox = (item: PinnableSearchItem) => {
+          if (isAlwaysMentionItem(item)) {
+            return (
+              <span
+                title="Đã tự động bật sẵn (Always) — không cần tích chọn"
+                className="size-3.5 rounded-[3px] border border-emerald-500/35 bg-emerald-500/15 text-emerald-400 flex items-center justify-center shrink-0"
+              >
+                <CheckIcon className="size-2.5" weight="bold" />
+              </span>
+            );
+          }
           const itemKey = getSearchItemKey(item);
           const isChecked = pinnedKeySet.has(itemKey);
           return (
@@ -1260,9 +1293,9 @@ export function FileTagTypeaheadPlugin({
                   </kbd>
                   <span>Chỉ tìm Files (hoặc @f:)</span>
                   <kbd className="rounded bg-white/[0.06] px-1.5 py-0.5 font-ibm-plex-mono text-high">
-                    @p:
+                    @m:
                   </kbd>
-                  <span>Chỉ tìm Plugins / MCP</span>
+                  <span>Chỉ tìm MCP (hoặc @p:)</span>
                   <kbd className="rounded bg-white/[0.06] px-1.5 py-0.5 font-ibm-plex-mono text-high">
                     @s:
                   </kbd>
@@ -1311,7 +1344,7 @@ export function FileTagTypeaheadPlugin({
               <div className="flex flex-col gap-2 min-w-0">
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-1.5 min-w-0">
-                    <PuzzlePieceIcon
+                    <PlugsIcon
                       className="size-4 shrink-0 text-[#fb923c]"
                       weight="bold"
                     />
@@ -1338,11 +1371,15 @@ export function FileTagTypeaheadPlugin({
                       {plugin.skills_count} skills
                     </span>
                   )}
-                  {plugin.isOnDemand && (
+                  {plugin.isOnDemand === false ? (
+                    <span className="rounded bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 text-emerald-300">
+                      Luôn bật (Always)
+                    </span>
+                  ) : plugin.isOnDemand ? (
                     <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-300">
                       On-demand
                     </span>
-                  )}
+                  ) : null}
                 </div>
 
                 {plugin.mcp_names && plugin.mcp_names.length > 0 && (
@@ -1381,10 +1418,17 @@ export function FileTagTypeaheadPlugin({
                   </div>
                 )}
 
+                {plugin.isOnDemand === false && (
+                  <p className="rounded border border-emerald-500/25 bg-emerald-500/[0.08] px-2 py-1.5 text-[11px] text-emerald-200/90 leading-relaxed">
+                    ✓ Đã tự động bật sẵn ở mọi phiên. Bạn không cần chọn để kích hoạt — chỉ bấm chèn khi muốn nhắc đích danh model dùng công cụ này trong câu lệnh.
+                  </p>
+                )}
+
                 {plugin.forCrewOnly && (
                   <p className="rounded border border-sky-500/20 bg-sky-500/[0.07] px-2 py-1.5 text-[11px] text-sky-200/90 leading-relaxed">
-                    Dành cho Crew: Captain sẽ giữ token để tự động gắn MCP &
-                    skills này khi tạo thẻ Kanban cho Crew.
+                    {plugin.skills_count > 0
+                      ? 'Dành cho Crew: Captain sẽ giữ token để tự động gắn MCP & skills này khi tạo thẻ Kanban cho Crew.'
+                      : 'Dành cho Crew: Captain sẽ giữ token để tự động gắn MCP này khi tạo thẻ Kanban cho Crew.'}
                   </p>
                 )}
               </div>
@@ -1405,29 +1449,41 @@ export function FileTagTypeaheadPlugin({
                       {skill.name}
                     </span>
                   </div>
-                  <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-low shrink-0">
-                    {skill.plugin_name}
-                  </span>
+                  {skill.plugin_name && skill.plugin_name !== skill.name && (
+                    <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-low shrink-0">
+                      {skill.plugin_name}
+                    </span>
+                  )}
                 </div>
 
-                {(skill.forCrewOnly || skill.isOnDemand) && (
+                {(skill.forCrewOnly || skill.isOnDemand !== undefined) && (
                   <div className="flex flex-wrap gap-1">
                     {skill.forCrewOnly && (
                       <span className="rounded bg-sky-500/15 border border-sky-500/30 px-1.5 py-0.5 text-[10px] font-medium text-sky-300">
                         Cho Crew
                       </span>
                     )}
-                    {skill.isOnDemand && (
+                    {skill.isOnDemand === false ? (
+                      <span className="rounded bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
+                        Luôn bật (Always)
+                      </span>
+                    ) : skill.isOnDemand ? (
                       <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300">
                         On-demand
                       </span>
-                    )}
+                    ) : null}
                   </div>
                 )}
 
                 <div className="rounded border border-white/[0.08] bg-[#1a1b21] p-2 text-[11px] text-normal leading-relaxed max-h-[160px] overflow-y-auto whitespace-pre-wrap">
                   {skill.description || 'Kích hoạt skill này cho agent khi chạy.'}
                 </div>
+
+                {skill.isOnDemand === false && (
+                  <p className="rounded border border-emerald-500/25 bg-emerald-500/[0.08] px-2 py-1.5 text-[11px] text-emerald-200/90 leading-relaxed">
+                    ✓ Đã tự động nạp sẵn ở mọi phiên. Chỉ bấm chèn khi muốn nhắc đích danh model áp dụng skill này trong câu lệnh.
+                  </p>
+                )}
 
                 {skill.forCrewOnly && (
                   <p className="rounded border border-sky-500/20 bg-sky-500/[0.07] px-2 py-1.5 text-[11px] text-sky-200/90 leading-relaxed">
@@ -1664,110 +1720,194 @@ export function FileTagTypeaheadPlugin({
                     </>
                   )}
 
-                  {pluginResults.length > 0 && (
-                    <>
-                      {fileResults.length > 0 && activeTab === 'all' && (
-                        <TypeaheadMenu.Divider />
-                      )}
-                      {activeTab === 'all' && (
-                        <TypeaheadMenu.SectionHeader>
-                          Plugins
-                        </TypeaheadMenu.SectionHeader>
-                      )}
-                      {pluginResults.map((option) => {
-                        if (option.item.type !== 'plugin') return null;
-                        const item = option.item;
-                        const plugin = item.plugin;
-                        const index = filteredOptions.indexOf(option);
-                        const isSelected = index === safeSelectedIndex;
-                        return (
-                          <TypeaheadMenu.Item
-                            key={option.key}
-                            isSelected={isSelected}
-                            index={index}
-                            setHighlightedIndex={setHighlightedIndex}
-                            onClick={() => selectOptionAndCleanUp(option)}
-                            className={cn(
-                              'h-8 py-0 px-2 rounded-none flex items-center justify-between gap-2 border-l-2',
-                              isSelected
-                                ? 'border-l-brand bg-white/[0.08] text-high'
-                                : 'border-l-transparent hover:bg-white/[0.04]'
-                            )}
-                          >
-                            <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                              {renderCheckbox(item)}
-                              <PuzzlePieceIcon
-                                className="size-3.5 shrink-0 text-[#fb923c]"
-                                weight="regular"
-                              />
-                              <span className="text-xs font-medium truncate">
-                                {plugin.display_name || plugin.name}
-                              </span>
-                              <span className="text-[11px] text-low/75 truncate">
-                                @{plugin.name}
-                              </span>
-                            </div>
-                            {renderRoleBadge(plugin.roles, plugin.forCrewOnly)}
-                          </TypeaheadMenu.Item>
-                        );
-                      })}
-                    </>
-                  )}
-
-                  {skillResults.length > 0 && (
-                    <>
-                      {(fileResults.length > 0 || pluginResults.length > 0) &&
-                        activeTab === 'all' && <TypeaheadMenu.Divider />}
-                      {activeTab === 'all' && (
-                        <TypeaheadMenu.SectionHeader>
-                          Skills
-                        </TypeaheadMenu.SectionHeader>
-                      )}
-                      {skillResults.map((option) => {
-                        if (option.item.type !== 'skill') return null;
-                        const item = option.item;
-                        const skill = item.skill;
-                        const index = filteredOptions.indexOf(option);
-                        const isSelected = index === safeSelectedIndex;
-                        return (
-                          <TypeaheadMenu.Item
-                            key={option.key}
-                            isSelected={isSelected}
-                            index={index}
-                            setHighlightedIndex={setHighlightedIndex}
-                            onClick={() => selectOptionAndCleanUp(option)}
-                            className={cn(
-                              'h-8 py-0 px-2 rounded-none flex items-center justify-between gap-2 border-l-2',
-                              isSelected
-                                ? 'border-l-brand bg-white/[0.08] text-high'
-                                : 'border-l-transparent hover:bg-white/[0.04]'
-                            )}
-                          >
-                            <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                              {renderCheckbox(item)}
-                              <SparkleIcon
-                                className="size-3.5 shrink-0 text-[#38bdf8]"
-                                weight="regular"
-                              />
-                              <span className="text-xs font-medium truncate">
-                                {skill.name}
-                              </span>
-                            </div>
+                  {pluginResults.length > 0 && (() => {
+                    const onDemandPlugins = pluginResults.filter(
+                      (o) =>
+                        o.item.type === 'plugin' && o.item.plugin.isOnDemand !== false
+                    );
+                    const alwaysPlugins = pluginResults.filter(
+                      (o) =>
+                        o.item.type === 'plugin' && o.item.plugin.isOnDemand === false
+                    );
+                    const renderPluginRow = (option: FileTagOption) => {
+                      if (option.item.type !== 'plugin') return null;
+                      const item = option.item;
+                      const plugin = item.plugin;
+                      const isAlways = plugin.isOnDemand === false;
+                      const index = filteredOptions.indexOf(option);
+                      const isSelected = index === safeSelectedIndex;
+                      return (
+                        <TypeaheadMenu.Item
+                          key={option.key}
+                          isSelected={isSelected}
+                          index={index}
+                          setHighlightedIndex={setHighlightedIndex}
+                          onClick={() => selectOptionAndCleanUp(option)}
+                          className={cn(
+                            'h-8 py-0 px-2 rounded-none flex items-center justify-between gap-2 border-l-2',
+                            isSelected
+                              ? 'border-l-brand bg-white/[0.08] text-high'
+                              : cn(
+                                  'border-l-transparent hover:bg-white/[0.04]',
+                                  isAlways && 'opacity-75 hover:opacity-100'
+                                )
+                          )}
+                        >
+                          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                            {renderCheckbox(item)}
+                            <PlugsIcon
+                              className="size-3.5 shrink-0 text-[#fb923c]"
+                              weight="regular"
+                            />
+                            <span className="text-xs font-medium truncate">
+                              {plugin.display_name || plugin.name}
+                            </span>
+                            <span className="text-[11px] text-low/75 truncate">
+                              @{plugin.name}
+                            </span>
+                          </div>
+                          {isAlways ? (
                             <div className="flex items-center gap-1 shrink-0">
-                              {skill.forCrewOnly && (
-                                <span className="rounded bg-sky-500/15 border border-sky-500/30 px-1 py-px text-[10px] font-medium text-sky-300">
-                                  Cho Crew
+                              {plugin.forCrewOnly &&
+                                renderRoleBadge(plugin.roles, plugin.forCrewOnly)}
+                              <span className="rounded-full border border-emerald-500/35 bg-emerald-500/12 px-1.5 py-px text-[10px] font-medium text-emerald-300 shrink-0">
+                                Luôn bật
+                              </span>
+                            </div>
+                          ) : (
+                            renderRoleBadge(plugin.roles, plugin.forCrewOnly)
+                          )}
+                        </TypeaheadMenu.Item>
+                      );
+                    };
+
+                    return (
+                      <>
+                        {fileResults.length > 0 && activeTab === 'all' && (
+                          <TypeaheadMenu.Divider />
+                        )}
+                        {activeTab === 'all' && (
+                          <TypeaheadMenu.SectionHeader>
+                            MCP
+                          </TypeaheadMenu.SectionHeader>
+                        )}
+                        {onDemandPlugins.map(renderPluginRow)}
+                        {alwaysPlugins.length > 0 && (
+                          <>
+                            <div
+                              className={cn(
+                                'px-2 py-1 flex items-center justify-between text-[10px] text-low',
+                                onDemandPlugins.length > 0 &&
+                                  'mt-1 pt-1.5 border-t border-white/[0.06]'
+                              )}
+                            >
+                              <span className="font-semibold text-emerald-400/90">
+                                Đã tự động bật sẵn (Always)
+                              </span>
+                              <span className="text-low/75">Click để nhắc tên</span>
+                            </div>
+                            {alwaysPlugins.map(renderPluginRow)}
+                          </>
+                        )}
+                      </>
+                    );
+                  })()}
+
+                  {skillResults.length > 0 && (() => {
+                    const onDemandSkills = skillResults.filter(
+                      (o) =>
+                        o.item.type === 'skill' && o.item.skill.isOnDemand !== false
+                    );
+                    const alwaysSkills = skillResults.filter(
+                      (o) =>
+                        o.item.type === 'skill' && o.item.skill.isOnDemand === false
+                    );
+                    const renderSkillRow = (option: FileTagOption) => {
+                      if (option.item.type !== 'skill') return null;
+                      const item = option.item;
+                      const skill = item.skill;
+                      const isAlways = skill.isOnDemand === false;
+                      const index = filteredOptions.indexOf(option);
+                      const isSelected = index === safeSelectedIndex;
+                      return (
+                        <TypeaheadMenu.Item
+                          key={option.key}
+                          isSelected={isSelected}
+                          index={index}
+                          setHighlightedIndex={setHighlightedIndex}
+                          onClick={() => selectOptionAndCleanUp(option)}
+                          className={cn(
+                            'h-8 py-0 px-2 rounded-none flex items-center justify-between gap-2 border-l-2',
+                            isSelected
+                              ? 'border-l-brand bg-white/[0.08] text-high'
+                              : cn(
+                                  'border-l-transparent hover:bg-white/[0.04]',
+                                  isAlways && 'opacity-75 hover:opacity-100'
+                                )
+                          )}
+                        >
+                          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                            {renderCheckbox(item)}
+                            <SparkleIcon
+                              className="size-3.5 shrink-0 text-[#38bdf8]"
+                              weight="regular"
+                            />
+                            <span className="text-xs font-medium truncate">
+                              {skill.name}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            {skill.forCrewOnly && (
+                              <span className="rounded bg-sky-500/15 border border-sky-500/30 px-1 py-px text-[10px] font-medium text-sky-300">
+                                Cho Crew
+                              </span>
+                            )}
+                            {skill.plugin_name &&
+                              skill.plugin_name !== skill.name && (
+                                <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-low max-w-[90px] truncate">
+                                  {skill.plugin_name}
                                 </span>
                               )}
-                              <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-low max-w-[90px] truncate">
-                                {skill.plugin_name}
+                            {isAlways && (
+                              <span className="rounded-full border border-emerald-500/35 bg-emerald-500/12 px-1.5 py-px text-[10px] font-medium text-emerald-300 shrink-0">
+                                Luôn bật
                               </span>
+                            )}
+                          </div>
+                        </TypeaheadMenu.Item>
+                      );
+                    };
+
+                    return (
+                      <>
+                        {(fileResults.length > 0 || pluginResults.length > 0) &&
+                          activeTab === 'all' && <TypeaheadMenu.Divider />}
+                        {activeTab === 'all' && (
+                          <TypeaheadMenu.SectionHeader>
+                            Skills
+                          </TypeaheadMenu.SectionHeader>
+                        )}
+                        {onDemandSkills.map(renderSkillRow)}
+                        {alwaysSkills.length > 0 && (
+                          <>
+                            <div
+                              className={cn(
+                                'px-2 py-1 flex items-center justify-between text-[10px] text-low',
+                                onDemandSkills.length > 0 &&
+                                  'mt-1 pt-1.5 border-t border-white/[0.06]'
+                              )}
+                            >
+                              <span className="font-semibold text-emerald-400/90">
+                                Đã tự động bật sẵn (Always)
+                              </span>
+                              <span className="text-low/75">Click để nhắc tên</span>
                             </div>
-                          </TypeaheadMenu.Item>
-                        );
-                      })}
-                    </>
-                  )}
+                            {alwaysSkills.map(renderSkillRow)}
+                          </>
+                        )}
+                      </>
+                    );
+                  })()}
 
                   {showTagsSection &&
                     (tagResults.length > 0 || createTagOption) && (

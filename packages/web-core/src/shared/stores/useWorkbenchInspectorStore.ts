@@ -302,9 +302,11 @@ export function openInWorkbench(
       const origin =
         typeof window !== 'undefined' ? window.location.origin : '';
       const previewUrl = `${origin}/api/artifact-preview/${workspaceId}/${cleanRel}`;
-      useBrowserTabsStore
-        .getState()
-        .createTab(workspaceId, previewUrl, { title: filename, activate: true });
+      useBrowserTabsStore.getState().createTab(workspaceId, previewUrl, {
+        title: filename,
+        activate: true,
+        preferredScreenSize: 'desktop',
+      });
       useUiPreferencesStore
         .getState()
         .openAuxiliaryTab(RIGHT_MAIN_PANEL_MODES.PREVIEW, workspaceId);

@@ -97,6 +97,7 @@ interface PreviewBrowserProps {
   mobileScale: number;
   desktopScale?: number;
   responsiveScale?: number;
+  containerSize?: { width: number; height: number };
   isResizing?: boolean;
   className?: string;
   navigation: PreviewNavigationState | null;
@@ -141,6 +142,7 @@ export function PreviewBrowser({
   mobileScale,
   desktopScale = 1,
   responsiveScale = 1,
+  containerSize,
   isResizing = false,
   className,
   navigation,
@@ -495,6 +497,15 @@ export function PreviewBrowser({
                       {desktopScale < 0.995
                         ? `Auto-fit: 1280px (${Math.round(desktopScale * 100)}%)`
                         : 'Tỉ lệ chuẩn: 100% (>= 1280px)'}
+                    </div>
+                  )}
+                  {screenSize === 'fluid' && (
+                    <div className="text-[11px] text-low px-0.5 font-ibm-plex-mono">
+                      {containerSize &&
+                      containerSize.width > 0 &&
+                      containerSize.height > 0
+                        ? `Khung thật: ${containerSize.width}×${containerSize.height}px (100% · cuộn ngang nếu tràn)`
+                        : 'Tỉ lệ thật: 100% theo độ rộng khung hiện tại'}
                     </div>
                   )}
                   {screenSize === 'responsive' && (

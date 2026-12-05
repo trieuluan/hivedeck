@@ -415,7 +415,7 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
       [savedTags]
     );
 
-    const { pluginMentions, skillMentions } = useMemo(() => {
+    const { pluginMentions, mcpMentions, skillMentions } = useMemo(() => {
       const pList: PluginMentionLike[] = [];
       const sList: SkillMentionLike[] = [];
       const matchesRole = (roles: string[]) => {
@@ -473,7 +473,11 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
           skill_names: enabledSkills.map((s) => s.name),
         });
       }
-      return { pluginMentions: pList, skillMentions: sList };
+      return {
+        pluginMentions: pList,
+        mcpMentions: pList.filter((p) => p.mcp_count > 0),
+        skillMentions: sList,
+      };
     }, [installedPlugins, pluginRole]);
     const handleCopy = useCallback(async () => {
       if (!value) return;
@@ -761,7 +765,7 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
                         chooseRepo={chooseRepo}
                         onCreateTag={handleCreateTag}
                         searchTagsAndFiles={searchFileTags}
-                        plugins={pluginMentions}
+                        plugins={mcpMentions}
                         skills={skillMentions}
                       />
                       {executor && (
