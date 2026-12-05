@@ -17,6 +17,7 @@ import {
   $getSelection,
   $isRangeSelection,
   $isTextNode,
+  $nodesOfType,
   COMMAND_PRIORITY_CRITICAL,
   COMMAND_PRIORITY_NORMAL,
   KEY_ENTER_COMMAND,
@@ -38,7 +39,10 @@ import { useTranslation } from 'react-i18next';
 import { cn } from '../lib/cn';
 import { useTypeaheadOpen } from './TypeaheadOpenContext';
 import { TypeaheadMenu } from './TypeaheadMenu';
-import { $createMentionPillNode } from './mention-pill-node';
+import {
+  $createMentionPillNode,
+  MentionPillNode,
+} from './mention-pill-node';
 
 const MAX_ALL_FILE_RESULTS = 15;
 const FILES_TAB_PAGE_SIZE = 40;
@@ -145,6 +149,27 @@ function getSearchItemKey(item: PinnableSearchItem): string {
     case 'file':
       return `file:${item.file.path}`;
   }
+}
+
+function getItemAttachedKey(item: PinnableSearchItem): string {
+  switch (item.type) {
+    case 'plugin':
+      return `plugin:${item.plugin.name}`;
+    case 'skill':
+      return `skill:${item.skill.name}`;
+    case 'tag':
+      return `tag:${item.tag.tag_name}`;
+    case 'file': {
+      const fullPath = (item.file.path ?? item.file.name ?? '')
+        .trim()
+        .replace(/^@+/, '');
+      return `file:${fullPath}`;
+    }
+  }
+}
+
+function isToggleableAttachedItem(item: PinnableSearchItem): boolean {
+  return item.type === 'plugin' || item.type === 'skill';
 }
 
 function getSearchItemShortLabel(item: PinnableSearchItem): string {
@@ -469,6 +494,10 @@ export function FileTagTypeaheadPlugin({
     FILES_TAB_PAGE_SIZE
   );
   const [pinnedItems, setPinnedItems] = useState<PinnedMentionEntry[]>([]);
+  const [attachedCounts, setAttachedCounts] = useState<Map<string, number>>(
+    () => new Map()
+  );
+  const attachedCountsRef = useRef<Map<string, number>>(new Map());
   const [recentRepoCatalog, setRecentRepoCatalog] = useState<RepoLike[] | null>(
     null
   );
@@ -507,8 +536,46 @@ export function FileTagTypeaheadPlugin({
   );
 
   pinnedItemsRef.current = pinnedItems;
+  attachedCountsRef.current = attachedCounts;
   activeTabRef.current = activeTab;
   isMenuOpenRef.current = isTypeaheadOpen;
+
+  const refreshAttachedCounts = useCallback(() => {
+    const counts = new Map<string, number>();
+    editor.getEditorState().read(() => {
+      for (const node of $nodesOfType(MentionPillNode)) {
+        const data = node.getData();
+        const key = `${data.kind}:${data.value}`;
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+    });
+    attachedCountsRef.current = counts;
+    setAttachedCounts(counts);
+  }, [editor]);
+
+  useEffect(() => {
+    if (!isTypeaheadOpen) return;
+    refreshAttachedCounts();
+    return editor.registerUpdateListener(() => {
+      refreshAttachedCounts();
+    });
+  }, [editor, isTypeaheadOpen, refreshAttachedCounts]);
+
+  const removeAttachedPill = useCallback(
+    (item: PinnableSearchItem) => {
+      const targetKey = getItemAttachedKey(item);
+      editor.update(() => {
+        for (const node of $nodesOfType(MentionPillNode)) {
+          const data = node.getData();
+          if (`${data.kind}:${data.value}` === targetKey) {
+            node.remove();
+          }
+        }
+      });
+      refreshAttachedCounts();
+    },
+    [editor, refreshAttachedCounts]
+  );
 
   const effectiveDiffPaths = useMemo(
     () => diffPaths ?? new Set<string>(),
@@ -884,6 +951,14 @@ export function FileTagTypeaheadPlugin({
   const togglePinItem = useCallback(
     (item: PinnableSearchItem, resetQueryIfTyping = true) => {
       if (isAlwaysMentionItem(item)) return;
+      const attachedKey = getItemAttachedKey(item);
+      if (
+        isToggleableAttachedItem(item) &&
+        (attachedCountsRef.current.get(attachedKey) ?? 0) > 0
+      ) {
+        removeAttachedPill(item);
+        return;
+      }
       const key = getSearchItemKey(item);
       setPinnedItems((prev) => {
         const exists = prev.some((entry) => entry.key === key);
@@ -910,7 +985,7 @@ export function FileTagTypeaheadPlugin({
         }
       }
     },
-    [replaceActiveMentionWithText]
+    [removeAttachedPill, replaceActiveMentionWithText]
   );
 
   const commitPinnedItems = useCallback(() => {
@@ -1155,6 +1230,7 @@ export function FileTagTypeaheadPlugin({
         setActiveTab('all');
         setFilesTabVisibleCount(FILES_TAB_PAGE_SIZE);
         setPinnedItems([]);
+        refreshAttachedCounts();
         setIsOpen(true);
       }}
       onClose={() => {
@@ -1175,6 +1251,20 @@ export function FileTagTypeaheadPlugin({
             nodeToReplace
           );
           setPinnedItems([]);
+          closeMenu();
+          return;
+        }
+
+        if (
+          isToggleableAttachedItem(option.item) &&
+          (attachedCountsRef.current.get(getItemAttachedKey(option.item)) ??
+            0) > 0
+        ) {
+          if (nodeToReplace) {
+            editor.update(() => {
+              nodeToReplace.remove();
+            });
+          }
           closeMenu();
           return;
         }
@@ -1284,12 +1374,27 @@ export function FileTagTypeaheadPlugin({
             );
           }
           const itemKey = getSearchItemKey(item);
-          const isChecked = pinnedKeySet.has(itemKey);
+          const isPinned = pinnedKeySet.has(itemKey);
+          const isAttached =
+            isToggleableAttachedItem(item) &&
+            (attachedCounts.get(getItemAttachedKey(item)) ?? 0) > 0;
+          const isChecked = isPinned || isAttached;
           return (
             <button
               type="button"
               tabIndex={-1}
-              aria-label={isChecked ? 'Bỏ chọn' : 'Chọn nhiều'}
+              aria-label={
+                isAttached
+                  ? 'Gỡ khỏi tin nhắn'
+                  : isPinned
+                    ? 'Bỏ chọn'
+                    : 'Chọn nhiều'
+              }
+              title={
+                isAttached
+                  ? 'Đã gắn trong tin nhắn — bấm để gỡ'
+                  : undefined
+              }
               onMouseDown={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
@@ -1301,13 +1406,24 @@ export function FileTagTypeaheadPlugin({
               }}
               className={cn(
                 'size-3.5 rounded-[3px] border flex items-center justify-center shrink-0 transition-colors',
-                isChecked
+                isPinned
                   ? 'bg-brand border-brand text-white'
-                  : 'border-white/20 bg-white/[0.03] hover:border-white/40'
+                  : isAttached
+                    ? 'bg-sky-500/20 border-sky-400/60 text-sky-300 hover:bg-sky-500/30'
+                    : 'border-white/20 bg-white/[0.03] hover:border-white/40'
               )}
             >
               {isChecked && <CheckIcon className="size-2.5" weight="bold" />}
             </button>
+          );
+        };
+
+        const renderAttachedBadge = (count: number) => {
+          if (count <= 0) return null;
+          return (
+            <span className="rounded border border-sky-400/35 bg-sky-500/15 px-1.5 py-px text-[10px] font-medium text-sky-300 shrink-0">
+              {count > 1 ? `Đã gắn ×${count}` : 'Đã gắn'}
+            </span>
           );
         };
 
@@ -1726,6 +1842,8 @@ export function FileTagTypeaheadPlugin({
                         if (option.item.type !== 'file') return null;
                         const item = option.item;
                         const file = item.file;
+                        const attachedCount =
+                          attachedCounts.get(getItemAttachedKey(item)) ?? 0;
                         const index = filteredOptions.indexOf(option);
                         const isSelected = index === safeSelectedIndex;
                         return (
@@ -1739,7 +1857,10 @@ export function FileTagTypeaheadPlugin({
                               'h-8 py-0 px-2 rounded-none flex items-center justify-between gap-2 border-l-2',
                               isSelected
                                 ? 'border-l-brand bg-white/[0.08] text-high'
-                                : 'border-l-transparent hover:bg-white/[0.04]'
+                                : cn(
+                                    'border-l-transparent hover:bg-white/[0.04]',
+                                    attachedCount > 0 && 'bg-sky-500/[0.04]'
+                                  )
                             )}
                           >
                             <div className="flex items-center gap-1.5 min-w-0 flex-1">
@@ -1755,11 +1876,14 @@ export function FileTagTypeaheadPlugin({
                                 {file.path}
                               </span>
                             </div>
-                            {file.isDiff && (
-                              <span className="rounded bg-amber-500/15 px-1 py-px text-[10px] font-medium text-amber-300 shrink-0">
-                                Diff
-                              </span>
-                            )}
+                            <div className="flex items-center gap-1 shrink-0">
+                              {renderAttachedBadge(attachedCount)}
+                              {file.isDiff && (
+                                <span className="rounded bg-amber-500/15 px-1 py-px text-[10px] font-medium text-amber-300 shrink-0">
+                                  Diff
+                                </span>
+                              )}
+                            </div>
                           </TypeaheadMenu.Item>
                         );
                       })}
@@ -1795,6 +1919,8 @@ export function FileTagTypeaheadPlugin({
                       const item = option.item;
                       const plugin = item.plugin;
                       const isAlways = plugin.isOnDemand === false;
+                      const attachedCount =
+                        attachedCounts.get(getItemAttachedKey(item)) ?? 0;
                       const index = filteredOptions.indexOf(option);
                       const isSelected = index === safeSelectedIndex;
                       return (
@@ -1810,6 +1936,7 @@ export function FileTagTypeaheadPlugin({
                               ? 'border-l-brand bg-white/[0.08] text-high'
                               : cn(
                                   'border-l-transparent hover:bg-white/[0.04]',
+                                  attachedCount > 0 && 'bg-sky-500/[0.04]',
                                   isAlways && 'opacity-75 hover:opacity-100'
                                 )
                           )}
@@ -1827,17 +1954,15 @@ export function FileTagTypeaheadPlugin({
                               @{plugin.name}
                             </span>
                           </div>
-                          {isAlways ? (
-                            <div className="flex items-center gap-1 shrink-0">
-                              {plugin.forCrewOnly &&
-                                renderRoleBadge(plugin.roles, plugin.forCrewOnly)}
+                          <div className="flex items-center gap-1 shrink-0">
+                            {!isAlways && renderAttachedBadge(attachedCount)}
+                            {renderRoleBadge(plugin.roles, plugin.forCrewOnly)}
+                            {isAlways && (
                               <span className="rounded-full border border-emerald-500/35 bg-emerald-500/12 px-1.5 py-px text-[10px] font-medium text-emerald-300 shrink-0">
                                 Luôn bật
                               </span>
-                            </div>
-                          ) : (
-                            renderRoleBadge(plugin.roles, plugin.forCrewOnly)
-                          )}
+                            )}
+                          </div>
                         </TypeaheadMenu.Item>
                       );
                     };
@@ -1888,6 +2013,8 @@ export function FileTagTypeaheadPlugin({
                       const item = option.item;
                       const skill = item.skill;
                       const isAlways = skill.isOnDemand === false;
+                      const attachedCount =
+                        attachedCounts.get(getItemAttachedKey(item)) ?? 0;
                       const index = filteredOptions.indexOf(option);
                       const isSelected = index === safeSelectedIndex;
                       return (
@@ -1903,6 +2030,7 @@ export function FileTagTypeaheadPlugin({
                               ? 'border-l-brand bg-white/[0.08] text-high'
                               : cn(
                                   'border-l-transparent hover:bg-white/[0.04]',
+                                  attachedCount > 0 && 'bg-sky-500/[0.04]',
                                   isAlways && 'opacity-75 hover:opacity-100'
                                 )
                           )}
@@ -1918,6 +2046,7 @@ export function FileTagTypeaheadPlugin({
                             </span>
                           </div>
                           <div className="flex items-center gap-1 shrink-0">
+                            {!isAlways && renderAttachedBadge(attachedCount)}
                             {skill.forCrewOnly && (
                               <span className="rounded bg-sky-500/15 border border-sky-500/30 px-1 py-px text-[10px] font-medium text-sky-300">
                                 Cho Crew
