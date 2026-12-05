@@ -293,12 +293,15 @@ function TypeaheadMenuHeader({
 function TypeaheadMenuScrollArea({
   children,
   className,
+  onScroll,
 }: {
   children: ReactNode;
   className?: string;
+  onScroll?: React.UIEventHandler<HTMLDivElement>;
 }) {
   return (
     <div
+      onScroll={onScroll}
       className={cn('py-half overflow-auto flex-1 min-h-0', className)}
       style={{
         maxHeight: 'min(var(--typeahead-menu-max-height, 320px), 320px)',

@@ -40,7 +40,8 @@ import { useTypeaheadOpen } from './TypeaheadOpenContext';
 import { TypeaheadMenu } from './TypeaheadMenu';
 import { $createMentionPillNode } from './mention-pill-node';
 
-const MAX_FILE_RESULTS = 15;
+const MAX_ALL_FILE_RESULTS = 15;
+const FILES_TAB_PAGE_SIZE = 40;
 
 type DiffFileResult = {
   path: string;
@@ -321,7 +322,7 @@ function searchWorkspaceFiles(
   query: string,
   workspaceFiles: string[],
   diffPaths: Set<string>,
-  limit: number
+  limit?: number
 ): DiffFileResult[] {
   const seen = new Set<string>();
   const combined: string[] = [];
@@ -340,26 +341,25 @@ function searchWorkspaceFiles(
 
   const q = query.trim().toLowerCase();
   if (!q) {
-    return combined
-      .sort((a, b) => {
-        const diffDiff = (diffPaths.has(a) ? 0 : 1) - (diffPaths.has(b) ? 0 : 1);
-        if (diffDiff !== 0) return diffDiff;
-        const keyDiff =
-          (isKeyProjectFile(a) ? 0 : 1) - (isKeyProjectFile(b) ? 0 : 1);
-        if (keyDiff !== 0) return keyDiff;
-        const depthDiff = a.split('/').length - b.split('/').length;
-        if (depthDiff !== 0) return depthDiff;
-        return a.localeCompare(b);
-      })
-      .slice(0, limit)
-      .map((path) => ({
-        path,
-        name: path.split('/').pop() || path,
-        is_file: true,
-        match_type: 'FileName' as const,
-        score: BigInt(diffPaths.has(path) ? Number.MAX_SAFE_INTEGER : 100),
-        isDiff: diffPaths.has(path),
-      }));
+    const sorted = combined.sort((a, b) => {
+      const diffDiff = (diffPaths.has(a) ? 0 : 1) - (diffPaths.has(b) ? 0 : 1);
+      if (diffDiff !== 0) return diffDiff;
+      const keyDiff =
+        (isKeyProjectFile(a) ? 0 : 1) - (isKeyProjectFile(b) ? 0 : 1);
+      if (keyDiff !== 0) return keyDiff;
+      const depthDiff = a.split('/').length - b.split('/').length;
+      if (depthDiff !== 0) return depthDiff;
+      return a.localeCompare(b);
+    });
+    const sliced = limit !== undefined ? sorted.slice(0, limit) : sorted;
+    return sliced.map((path) => ({
+      path,
+      name: path.split('/').pop() || path,
+      is_file: true,
+      match_type: 'FileName' as const,
+      score: BigInt(diffPaths.has(path) ? Number.MAX_SAFE_INTEGER : 100),
+      isDiff: diffPaths.has(path),
+    }));
   }
 
   const scored: Array<{
@@ -400,7 +400,8 @@ function searchWorkspaceFiles(
     return a.path.localeCompare(b.path);
   });
 
-  return scored.slice(0, limit).map(({ path, tier, matchType }) => ({
+  const slicedScored = limit !== undefined ? scored.slice(0, limit) : scored;
+  return slicedScored.map(({ path, tier, matchType }) => ({
     path,
     name: path.split('/').pop() || path,
     is_file: true,
@@ -464,6 +465,9 @@ export function FileTagTypeaheadPlugin({
   const [editor] = useLexicalComposerContext();
   const [options, setOptions] = useState<FileTagOption[]>([]);
   const [activeTab, setActiveTab] = useState<MentionTab>('all');
+  const [filesTabVisibleCount, setFilesTabVisibleCount] = useState(
+    FILES_TAB_PAGE_SIZE
+  );
   const [pinnedItems, setPinnedItems] = useState<PinnedMentionEntry[]>([]);
   const [recentRepoCatalog, setRecentRepoCatalog] = useState<RepoLike[] | null>(
     null
@@ -561,8 +565,7 @@ export function FileTagTypeaheadPlugin({
         ? searchWorkspaceFiles(
             cleanQuery,
             workspaceFiles!,
-            effectiveDiffPaths,
-            MAX_FILE_RESULTS
+            effectiveDiffPaths
           )
         : fileSearchEnabled
           ? getMatchingDiffFiles(cleanQuery, effectiveDiffPaths)
@@ -634,10 +637,6 @@ export function FileTagTypeaheadPlugin({
                 },
               }));
 
-        const limitedLocalFiles = localFiles.slice(0, MAX_FILE_RESULTS);
-        const remainingSlots = MAX_FILE_RESULTS - limitedLocalFiles.length;
-        const limitedServerFiles = serverFileResults.slice(0, remainingSlots);
-
         const includeCreateTag = Boolean(onCreateTag) && !normalizedQuery;
         const createTagEntry: SearchResultItemLike[] = includeCreateTag
           ? [{ type: 'create_tag' }]
@@ -645,11 +644,11 @@ export function FileTagTypeaheadPlugin({
 
         // Prioritize Files first (diff files at top), then Plugins, Skills, Tags
         const mergedResults: SearchResultItemLike[] = [
-          ...limitedLocalFiles.map((file) => ({
+          ...localFiles.map((file) => ({
             type: 'file' as const,
             file,
           })),
-          ...limitedServerFiles,
+          ...serverFileResults,
           ...pluginResults,
           ...skillResults,
           ...tagResults,
@@ -932,6 +931,7 @@ export function FileTagTypeaheadPlugin({
       }
 
       lastRawQueryRef.current = query;
+      setFilesTabVisibleCount(FILES_TAB_PAGE_SIZE);
       const { prefixTab } = parseMentionQuery(query);
       if (prefixTab !== null) {
         lastPrefixTabRef.current = prefixTab;
@@ -952,7 +952,7 @@ export function FileTagTypeaheadPlugin({
     const skl = options.filter((o) => o.item.type === 'skill').length;
     const tgs = options.filter((o) => o.item.type === 'tag').length;
     return {
-      all: files + plg + skl + tgs,
+      all: Math.min(files, MAX_ALL_FILE_RESULTS) + plg + skl + tgs,
       files,
       plugins: plg,
       skills: skl,
@@ -989,18 +989,46 @@ export function FileTagTypeaheadPlugin({
   }, [activeTab, visibleTabs]);
 
   const filteredOptions = useMemo(() => {
-    if (activeTab === 'all') return options;
+    if (activeTab === 'all') {
+      let seenFiles = 0;
+      return options.filter((opt) => {
+        if (opt.item.type === 'file') {
+          seenFiles += 1;
+          return seenFiles <= MAX_ALL_FILE_RESULTS;
+        }
+        return true;
+      });
+    }
+    if (activeTab === 'files') {
+      return options
+        .filter((opt) => opt.item.type === 'file')
+        .slice(0, filesTabVisibleCount);
+    }
     return options.filter((opt) => {
-      if (activeTab === 'files') return opt.item.type === 'file';
-      if (activeTab === 'plugins') return opt.item.type === 'plugin';
-      if (activeTab === 'skills') return opt.item.type === 'skill';
-      return opt.item.type === 'tag' || opt.item.type === 'create_tag';
+      if (opt.item.type === 'plugin' && activeTab === 'plugins') return true;
+      if (opt.item.type === 'skill' && activeTab === 'skills') return true;
+      if (
+        activeTab === 'tags' &&
+        (opt.item.type === 'tag' || opt.item.type === 'create_tag')
+      ) {
+        return true;
+      }
+      return false;
     });
-  }, [activeTab, options]);
+  }, [activeTab, filesTabVisibleCount, options]);
 
   filteredOptionsRef.current = filteredOptions;
 
+  const loadMoreFiles = useCallback(() => {
+    setFilesTabVisibleCount((prev) =>
+      prev < tabCounts.files ? prev + FILES_TAB_PAGE_SIZE : prev
+    );
+  }, [tabCounts.files]);
+
   useEffect(() => {
+    if (activeTab !== 'files') {
+      setFilesTabVisibleCount(FILES_TAB_PAGE_SIZE);
+    }
     if (isMenuOpenRef.current) {
       setHighlightedIndexRef.current?.(0);
     }
@@ -1125,6 +1153,7 @@ export function FileTagTypeaheadPlugin({
       onOpen={() => {
         isMenuOpenRef.current = true;
         setActiveTab('all');
+        setFilesTabVisibleCount(FILES_TAB_PAGE_SIZE);
         setPinnedItems([]);
         setIsOpen(true);
       }}
@@ -1650,7 +1679,24 @@ export function FileTagTypeaheadPlugin({
             <div className="flex h-[272px] min-h-[160px] max-h-[calc(var(--typeahead-menu-max-height,360px)-72px)]">
               {/* Left Column: Compact 1-Line List */}
               <div className="w-full sm:w-[58%] flex flex-col min-w-0 sm:border-r sm:border-white/[0.08]">
-                <TypeaheadMenu.ScrollArea className="py-1">
+                <TypeaheadMenu.ScrollArea
+                  className="py-1"
+                  onScroll={(e) => {
+                    if (
+                      activeTab !== 'files' ||
+                      fileResults.length >= tabCounts.files
+                    ) {
+                      return;
+                    }
+                    const el = e.currentTarget;
+                    if (
+                      el.scrollHeight - el.scrollTop - el.clientHeight <
+                      80
+                    ) {
+                      loadMoreFiles();
+                    }
+                  }}
+                >
                   {showFilesSection && (
                     <>
                       {fileResults.length > 0 && activeTab === 'all' && (
@@ -1717,6 +1763,21 @@ export function FileTagTypeaheadPlugin({
                           </TypeaheadMenu.Item>
                         );
                       })}
+                      {activeTab === 'files' &&
+                        fileResults.length < tabCounts.files && (
+                          <button
+                            type="button"
+                            tabIndex={-1}
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                            }}
+                            onClick={loadMoreFiles}
+                            className="w-full px-2.5 py-1.5 text-left text-[11px] text-low hover:text-high hover:bg-white/[0.04] transition-colors"
+                          >
+                            Đang hiện {fileResults.length}/{tabCounts.files} tệp — cuộn hoặc bấm để tải thêm
+                          </button>
+                        )}
                     </>
                   )}
 
