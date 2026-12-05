@@ -181,11 +181,10 @@ impl StandardCodingAgentExecutor for CursorAgent {
         if let Some(reasoning_id) = &executor_config.reasoning_id {
             self.reasoning = Some(reasoning_id.clone());
         }
-        if let Some(permission_policy) = executor_config.permission_policy.clone() {
-            self.force = Some(matches!(
-                permission_policy,
-                crate::model_selector::PermissionPolicy::Auto
-            ));
+        if executor_config.permission_policy.is_some() {
+            // CursorAgent runs one-shot with stdin closed (no approval channel),
+            // so keep --force enabled regardless of carried-over permission_policy.
+            self.force = Some(true);
         }
     }
 

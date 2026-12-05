@@ -175,16 +175,20 @@ export const AskUserQuestionBanner = forwardRef<
       {/* Current question */}
       {currentQuestion && (
         <div className="px-double pb-base">
-          <div className="flex items-center gap-base mb-base">
-            <span className="text-xs font-medium text-low bg-secondary px-1 py-0.5 rounded">
-              {currentQuestion.header}
-            </span>
-            {currentQuestion.multiSelect && (
-              <span className="text-xs text-low">
-                {t('askQuestion.selectMultiple')}
-              </span>
-            )}
-          </div>
+          {(currentQuestion.header.trim() || currentQuestion.multiSelect) && (
+            <div className="flex items-center gap-base mb-base">
+              {currentQuestion.header.trim() && (
+                <span className="text-xs font-medium text-low bg-secondary px-1 py-0.5 rounded">
+                  {currentQuestion.header}
+                </span>
+              )}
+              {currentQuestion.multiSelect && (
+                <span className="text-xs text-low">
+                  {t('askQuestion.selectMultiple')}
+                </span>
+              )}
+            </div>
+          )}
           <p className="text-sm font-medium text-normal mb-base">
             {currentQuestion.question}
           </p>

@@ -479,6 +479,32 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
             break;
           }
         }
+        if (!questions && info.questions && info.questions.length > 0) {
+          questions = info.questions.map((q) => ({
+            question: q.question,
+            header: q.header ?? '',
+            multiSelect: q.multiSelect,
+            options: q.options.map((o) => ({
+              label: o.label,
+              description: o.description ?? '',
+            })),
+          }));
+        }
+        if (!questions && (info.is_question || info.kind === 'question')) {
+          for (let i = entries.length - 1; i >= 0; i--) {
+            const entry = entries[i];
+            if (entry.type !== 'NORMALIZED_ENTRY') continue;
+            const entryType = entry.content.entry_type;
+            if (
+              entryType.type === 'tool_use' &&
+              entryType.action_type.action === 'ask_user_question' &&
+              entryType.action_type.questions.length > 0
+            ) {
+              questions = entryType.action_type.questions;
+              break;
+            }
+          }
+        }
         let gitAction: GitActionApprovalInfo | undefined;
         if (
           (info.tool_name === 'merge_issue' ||
@@ -519,6 +545,9 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
           timeoutAt: info.timeout_at,
           executionProcessId: info.execution_process_id,
           questions,
+          isQuestion: Boolean(
+            info.is_question || info.kind === 'question' || questions
+          ),
           gitAction,
         };
       }
@@ -1748,7 +1777,7 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
             : undefined
         }
         approvalMode={
-          pendingApproval && !pendingApproval.questions
+          pendingApproval && !pendingApproval.questions && !pendingApproval.isQuestion
             ? {
                 isActive: true,
                 onApprove: handleApprove,
@@ -1776,7 +1805,7 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
             : undefined
         }
         askQuestionMode={
-          pendingApproval?.questions
+          pendingApproval?.questions && pendingApproval.questions.length > 0
             ? {
                 isActive: true,
                 questions: pendingApproval.questions,

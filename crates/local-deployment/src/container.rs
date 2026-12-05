@@ -1865,18 +1865,21 @@ impl LocalContainerService {
                 }
             };
 
-            // Headed approval bridge: when the session runs in approvals
-            // (Supervised) OR plan mode, gate tool use through a PreToolUse command
-            // hook that calls back into hivedeck so approvals/questions surface
-            // in the web UI (same store/UI as the headless path). Auto/bypass
-            // sessions are unaffected. In approvals mode `permission_mode()` returns
-            // Default (`--permission-mode=default`) and the deny-list matcher gates
-            // everything but read-only tools; in plan mode it returns Plan
-            // (`--permission-mode=plan`) and only ExitPlanMode/AskUserQuestion are
-            // gated (see `headed_approval_settings`).
+            // Headed approval bridge: gate tool use / questionnaires through a
+            // PreToolUse command hook that calls back into hivedeck so
+            // approvals/questions surface in the web UI (same store/UI as the
+            // headless path).
+            // - Supervised (`approvals && !plan`): `permission_mode()` returns
+            //   Default (`--permission-mode=default`) and the deny-list matcher
+            //   gates everything except read-only tools.
+            // - Plan (`plan`): `permission_mode()` returns Plan
+            //   (`--permission-mode=plan`) and only ExitPlanMode/AskUserQuestion
+            //   are gated.
+            // - Auto (`!approvals && !plan`): only `AskUserQuestion` is gated
+            //   (matching headless `ClaudeCode::get_hooks`) so questions never
+            //   stall in a background tmux session without reaching the web UI.
             let approvals_enabled = claude.approvals.unwrap_or(false);
             let plan_enabled = claude.plan.unwrap_or(false);
-            let bridge_enabled = approvals_enabled || plan_enabled;
 
             // Build the interactive argv (no -p / stream-json; prompt positional).
             // On an *initial* headed launch with the Telegram channel enabled,
@@ -1973,33 +1976,32 @@ impl LocalContainerService {
             // `command` hook is run via `sh -c "$cmd"` and a nested `$VAR` inside
             // would not be re-expanded. The backend port is discovered from the
             // port file the server writes at startup.
-            if bridge_enabled {
-                match utils::port_file::read_port_file("hivedeck").await {
-                    Ok(port) => {
-                        let url = format!(
-                            "http://127.0.0.1:{port}/api/headed-approvals/{exec_id}/request"
-                        );
-                        let hook_cmd = format!(
-                            "curl -sS -X POST {url} --data-binary @- --max-time {}",
-                            utils::approvals::APPROVAL_TIMEOUT_SECONDS
-                        );
-                        let settings = executors::executors::claude::headed_approval_settings(
-                            &hook_cmd,
-                            plan_enabled,
-                        )
-                        .to_string();
-                        let pos = argv.len().saturating_sub(1);
-                        argv.insert(pos, settings);
-                        argv.insert(pos, "--settings".to_string());
-                    }
-                    Err(e) => {
-                        // Without the port we cannot wire the bridge; fall back to
-                        // the TUI's own prompts rather than failing the spawn.
-                        tracing::warn!(
-                            "headed approval bridge enabled but backend port unavailable ({e}); \
-                             tool approvals/questions will use the in-TUI prompt for {exec_id}"
-                        );
-                    }
+            match utils::port_file::read_port_file("hivedeck").await {
+                Ok(port) => {
+                    let url = format!(
+                        "http://127.0.0.1:{port}/api/headed-approvals/{exec_id}/request"
+                    );
+                    let hook_cmd = format!(
+                        "curl -sS -X POST {url} --data-binary @- --max-time {}",
+                        utils::approvals::APPROVAL_TIMEOUT_SECONDS
+                    );
+                    let settings = executors::executors::claude::headed_approval_settings(
+                        &hook_cmd,
+                        approvals_enabled,
+                        plan_enabled,
+                    )
+                    .to_string();
+                    let pos = argv.len().saturating_sub(1);
+                    argv.insert(pos, settings);
+                    argv.insert(pos, "--settings".to_string());
+                }
+                Err(e) => {
+                    // Without the port we cannot wire the bridge; fall back to
+                    // the TUI's own prompts rather than failing the spawn.
+                    tracing::warn!(
+                        "headed approval bridge unavailable because backend port unavailable ({e}); \
+                         tool approvals/questions will use the in-TUI prompt for {exec_id}"
+                    );
                 }
             }
 
@@ -2968,19 +2970,13 @@ impl ContainerService for LocalContainerService {
 
         let approvals_service: Arc<dyn ExecutorApprovalService> =
             match executor_action.base_executor() {
-                Some(
-                    BaseCodingAgent::Codex
-                    | BaseCodingAgent::ClaudeCode
-                    | BaseCodingAgent::Gemini
-                    | BaseCodingAgent::QwenCode
-                    | BaseCodingAgent::Opencode,
-                ) => ExecutorApprovalBridge::new(
+                Some(_) => ExecutorApprovalBridge::new(
                     self.approvals.clone(),
                     self.db.clone(),
                     self.notification_service.clone(),
                     execution_process.id,
                 ),
-                _ => Arc::new(NoopExecutorApprovalService {}),
+                None => Arc::new(NoopExecutorApprovalService {}),
             };
 
         let repos = WorkspaceRepo::find_repos_for_workspace(&self.db.pool, workspace.id).await?;

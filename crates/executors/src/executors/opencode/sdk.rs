@@ -1466,6 +1466,12 @@ async fn process_event_stream(
                                     .await;
                             }
                         }
+                    } else {
+                        let _ = client
+                            .post(format!("{base_url}/question/{request_id}/reject"))
+                            .query(&[("directory", directory.as_str())])
+                            .send()
+                            .await;
                     }
 
                     let _ = done_tx.send(());
@@ -1537,6 +1543,15 @@ async fn process_event_stream(
                                 &tool_call_id,
                                 false,
                             ).await;
+                            let _ = client
+                                .post(format!("{base_url}/permission/{request_id}/reply"))
+                                .query(&[("directory", directory.as_str())])
+                                .json(&serde_json::json!({
+                                    "reply": "reject",
+                                    "message": "Approval request could not be completed; proceed without using this tool call."
+                                }))
+                                .send()
+                                .await;
                             let _ = done_tx.send(());
                             return;
                         }
@@ -1565,6 +1580,15 @@ async fn process_event_stream(
                                 false,
                             )
                             .await;
+                                let _ = client
+                                    .post(format!("{base_url}/permission/{request_id}/reply"))
+                                    .query(&[("directory", directory.as_str())])
+                                    .json(&serde_json::json!({
+                                        "reply": "reject",
+                                        "message": "Approval request could not be completed; proceed without using this tool call."
+                                    }))
+                                    .send()
+                                    .await;
                                 let _ = done_tx.send(());
                                 return;
                             }

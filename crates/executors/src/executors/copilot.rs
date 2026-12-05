@@ -170,6 +170,11 @@ impl StandardCodingAgentExecutor for Copilot {
         {
             vars.remove("COPILOT_SKILLS_DIRS");
         }
+        let approvals = if self.allow_all_tools.unwrap_or(false) {
+            None
+        } else {
+            self.approvals.clone()
+        };
         harness
             .spawn_with_command(
                 current_dir,
@@ -177,7 +182,7 @@ impl StandardCodingAgentExecutor for Copilot {
                 copilot_command,
                 &env,
                 &cmd,
-                self.approvals.clone(),
+                approvals,
             )
             .await
     }
@@ -200,6 +205,11 @@ impl StandardCodingAgentExecutor for Copilot {
         {
             vars.remove("COPILOT_SKILLS_DIRS");
         }
+        let approvals = if self.allow_all_tools.unwrap_or(false) {
+            None
+        } else {
+            self.approvals.clone()
+        };
         harness
             .spawn_follow_up_with_command(
                 current_dir,
@@ -208,7 +218,7 @@ impl StandardCodingAgentExecutor for Copilot {
                 copilot_command,
                 &env,
                 &cmd,
-                self.approvals.clone(),
+                approvals,
             )
             .await
     }

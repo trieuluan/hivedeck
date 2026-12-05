@@ -937,16 +937,24 @@ impl ClaudeCodeHeaded {
 ///   everything else auto-runs (and `--permission-mode=plan` already blocks
 ///   mutations), so the operator answers plan questions / plan approval through
 ///   hivedeck instead of the in-TUI prompt.
-/// - **approvals** (Supervised, `plan == false`): the deny-list gates everything
-///   except safe read-only tools, matching the headless "approvals" set.
+/// - **approvals** (Supervised, `approvals == true && !plan`): the deny-list gates
+///   everything except safe read-only tools, matching the headless "approvals" set.
+/// - **auto** (`!approvals && !plan`): only `AskUserQuestion` is gated so
+///   questionnaires still surface in hivedeck instead of stalling in tmux.
 ///
 /// Returned as a value; the caller serializes it and passes it as the single
 /// argument to `--settings`.
-pub fn headed_approval_settings(hook_command: &str, plan: bool) -> serde_json::Value {
+pub fn headed_approval_settings(
+    hook_command: &str,
+    approvals: bool,
+    plan: bool,
+) -> serde_json::Value {
     let matcher = if plan {
         "^(ExitPlanMode|AskUserQuestion)$"
-    } else {
+    } else if approvals {
         "^(?!(Glob|Grep|NotebookRead|Read|Task|TodoWrite)$).*"
+    } else {
+        "^AskUserQuestion$"
     };
     // Pin the hook's own timeout to the approval-store deadline so Claude waits
     // exactly as long as the parked request can live (the operator may take a
@@ -4072,8 +4080,9 @@ mod tests {
 
     #[test]
     fn headed_approval_settings_embeds_command_and_denylist_matcher() {
-        // approvals (Supervised) mode: plan == false.
-        let settings = headed_approval_settings("curl -sS http://x/req --data-binary @-", false);
+        // approvals (Supervised) mode: approvals == true, plan == false.
+        let settings =
+            headed_approval_settings("curl -sS http://x/req --data-binary @-", true, false);
         let hook = &settings["hooks"]["PreToolUse"][0];
         // Deny-list matcher mirrors the headless "approvals" mode: safe read-only
         // tools are excluded, everything else is gated.
@@ -4092,7 +4101,8 @@ mod tests {
         // plan mode: only ExitPlanMode/AskUserQuestion are gated (everything else
         // auto-runs; `--permission-mode=plan` already blocks mutations), mirroring
         // the headless plan-mode `get_hooks` matcher.
-        let settings = headed_approval_settings("curl -sS http://x/req --data-binary @-", true);
+        let settings =
+            headed_approval_settings("curl -sS http://x/req --data-binary @-", false, true);
         let hook = &settings["hooks"]["PreToolUse"][0];
         let matcher = hook["matcher"].as_str().unwrap();
         assert_eq!(matcher, "^(ExitPlanMode|AskUserQuestion)$");
@@ -4100,6 +4110,17 @@ mod tests {
         let cmd = hook["hooks"][0]["command"].as_str().unwrap();
         assert_eq!(cmd, "curl -sS http://x/req --data-binary @-");
         assert_eq!(hook["hooks"][0]["type"].as_str().unwrap(), "command");
+    }
+
+    #[test]
+    fn headed_approval_settings_auto_mode_gates_only_ask_user_question() {
+        // auto mode: only AskUserQuestion is gated so questionnaires surface in
+        // HiveDeck even when the terminal runs hidden.
+        let settings =
+            headed_approval_settings("curl -sS http://x/req --data-binary @-", false, false);
+        let hook = &settings["hooks"]["PreToolUse"][0];
+        let matcher = hook["matcher"].as_str().unwrap();
+        assert_eq!(matcher, "^AskUserQuestion$");
     }
 
     #[test]

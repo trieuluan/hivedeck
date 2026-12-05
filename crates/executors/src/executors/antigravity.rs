@@ -123,11 +123,10 @@ impl StandardCodingAgentExecutor for Antigravity {
         if let Some(reasoning_id) = &executor_config.reasoning_id {
             self.effort = Some(reasoning_id.clone());
         }
-        if let Some(permission_policy) = executor_config.permission_policy.clone() {
-            self.dangerously_skip_permissions = Some(matches!(
-                permission_policy,
-                PermissionPolicy::Auto | PermissionPolicy::Supervised
-            ));
+        if executor_config.permission_policy.is_some() {
+            // Antigravity runs one-shot with stdin closed (no interactive approval channel),
+            // so never allow carried-over Supervised/Plan policies to drop skip-permissions.
+            self.dangerously_skip_permissions = Some(true);
         }
     }
 

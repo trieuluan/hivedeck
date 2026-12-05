@@ -1723,4 +1723,53 @@ mod tests {
         assert_eq!(path, "Hướng_dẫn_sử_dụng FULL VERSION.md");
         assert!(!changes.is_empty());
     }
+
+    #[test]
+    fn normalizes_question_tool_with_and_without_header() {
+        let worktree = Path::new("/repo");
+        let part = ToolPart {
+            message_id: "msg_q1".to_string(),
+            call_id: "call_q1".to_string(),
+            tool: "question".to_string(),
+            state: ToolStateUpdate::Running {
+                input: Some(serde_json::json!({
+                    "questions": [
+                        {
+                            "header": "Checkout",
+                            "question": "Mở lại checkout nhé?",
+                            "options": [
+                                { "label": "Có", "description": "Thử lại" },
+                                { "label": "Không" }
+                            ]
+                        },
+                        {
+                            "question": "Tiếp tục không?",
+                            "options": [
+                                { "label": "OK" }
+                            ],
+                            "multiple": true
+                        }
+                    ]
+                })),
+                title: None,
+                metadata: None,
+            },
+        };
+
+        let mut tool = ToolCallState::new("call_q1".to_string());
+        tool.update_from_part(part);
+        let entry = tool.to_normalized_entry(worktree);
+
+        let NormalizedEntryType::ToolUse { action_type, .. } = entry.entry_type else {
+            panic!("expected ToolUse entry");
+        };
+        let ActionType::AskUserQuestion { questions } = action_type else {
+            panic!("expected AskUserQuestion action");
+        };
+        assert_eq!(questions.len(), 2);
+        assert_eq!(questions[0].header, "Checkout");
+        assert_eq!(questions[0].options[1].description, "");
+        assert_eq!(questions[1].header, "");
+        assert!(questions[1].multi_select);
+    }
 }

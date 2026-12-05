@@ -276,6 +276,7 @@ pub(super) struct QuestionAskedTool {
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) struct QuestionInfo {
     pub(super) question: String,
+    #[serde(default)]
     pub(super) header: String,
     #[serde(default)]
     pub(super) options: Vec<QuestionOption>,

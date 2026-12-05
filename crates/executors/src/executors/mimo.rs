@@ -214,6 +214,12 @@ impl MimoCode {
 
     pub fn prepare_env(&self, env: &ExecutionEnv) -> ExecutionEnv {
         let mut prepared = env.clone().with_profile(&self.cmd);
+        if !self.yolo.unwrap_or(true) && prepared.get("MIMOCODE_PERMISSION").is_none() {
+            prepared.insert(
+                "MIMOCODE_PERMISSION",
+                r#"{"edit":"ask","bash":"ask","webfetch":"ask","doom_loop":"ask","external_directory":"ask","question":"allow"}"#,
+            );
+        }
         let mut merged = prepared
             .get("MIMOCODE_CONFIG_CONTENT")
             .cloned()
@@ -555,5 +561,53 @@ impl StandardCodingAgentExecutor for MimoCode {
         };
 
         Ok(Box::pin(discovery_stream))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::env::RepoContext;
+
+    fn empty_env() -> ExecutionEnv {
+        ExecutionEnv::new(
+            RepoContext::new("/tmp".into(), vec![]),
+            false,
+            String::new(),
+        )
+    }
+
+    #[test]
+    fn prepare_env_sets_mimocode_permission_only_when_supervised() {
+        let base = empty_env();
+
+        let supervised = MimoCode {
+            append_prompt: AppendPrompt::default(),
+            model: None,
+            variant: None,
+            agent: None,
+            yolo: Some(false),
+            cmd: CmdOverrides::default(),
+            approvals: None,
+        };
+        let sup_env = supervised.prepare_env(&base);
+        assert!(sup_env.get("MIMOCODE_PERMISSION").is_some());
+
+        let auto = MimoCode {
+            yolo: Some(true),
+            ..supervised.clone()
+        };
+        assert!(auto.prepare_env(&base).get("MIMOCODE_PERMISSION").is_none());
+
+        let default_auto = MimoCode {
+            yolo: None,
+            ..supervised
+        };
+        assert!(
+            default_auto
+                .prepare_env(&base)
+                .get("MIMOCODE_PERMISSION")
+                .is_none()
+        );
     }
 }
