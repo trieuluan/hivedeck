@@ -56,6 +56,7 @@ import { makeLocalApiRequest } from '@/shared/lib/localApiTransport';
 import { cn } from '@/shared/lib/utils';
 import {
   useDiffs,
+  useDiffStats,
   useWorkspaceDiffStore,
 } from '@/shared/stores/useWorkspaceDiffStore';
 import { useDiffViewMode } from '@/shared/stores/useDiffViewStore';
@@ -79,6 +80,8 @@ import {
   getPlanWorkflowMeta,
   isPlanArtifactPath,
 } from '@/shared/lib/planWorkflow';
+import { resolvePlanLifecycleStage } from '@/shared/lib/planLifecycle';
+import { useWorkspaceExecution } from '@/shared/hooks/useWorkspaceExecution';
 import { kanbanApi } from '@/shared/lib/api';
 import { useOpenInEditor } from '@/shared/hooks/useOpenInEditor';
 import { useWorkspaceRepo } from '@/shared/hooks/useWorkspaceRepo';
@@ -453,7 +456,26 @@ function InlineArtifactDocViewer({
   const updateTab = useWorkbenchInspectorStore((s) => s.updateInspectorTab);
   const { workspaces: remoteWorkspaces } = useWorkspacesContext();
   const workspaceFileLookup = useWorkspaceFileIndex(workspaceId);
+  const { isAttemptRunning } = useWorkspaceExecution(workspaceId);
+  const diffStats = useDiffStats();
+  const { openAuxiliaryTab } = useWorkspacePanelState(workspaceId);
+  const executionSummary = useWorkbenchInspectorStore(
+    (s) => s.planExecutionByWorkspace[workspaceId] ?? null
+  );
   const [copied, setCopied] = useState(false);
+  const [isStartingExecution, setIsStartingExecution] = useState(false);
+
+  useEffect(() => {
+    if (isAttemptRunning && isStartingExecution) {
+      setIsStartingExecution(false);
+    }
+  }, [isAttemptRunning, isStartingExecution]);
+
+  useEffect(() => {
+    if (!isStartingExecution) return;
+    const timer = window.setTimeout(() => setIsStartingExecution(false), 4000);
+    return () => window.clearTimeout(timer);
+  }, [isStartingExecution]);
 
   const linkedIssueId = useMemo(() => {
     const match = remoteWorkspaces.find(
@@ -530,21 +552,34 @@ function InlineArtifactDocViewer({
   );
   const planWorkflow = getPlanWorkflowMeta(linkedIssue?.extension_metadata);
   const effectiveSemanticKind = activeMilestone?.semanticKind;
-  const isHandedOff =
+  const isInternalHandoff =
     effectiveSemanticKind != null
-      ? effectiveSemanticKind === 'exit_handoff' ||
-        effectiveSemanticKind === 'exit_resume'
-      : tab.planStatus === 'handed_off' && !isPlanApprovedLocally;
+      ? effectiveSemanticKind !== 'exit_approval'
+      : tab.planStatus === 'handed_off';
+  const isHandedOff = isInternalHandoff && !isPlanApprovedLocally;
+  const isPendingToolApproval =
+    activeMilestone?.status.status === 'pending_approval' ||
+    Boolean(tab.planApprovalId && isAttemptRunning);
   const isPlanApproved =
-    !isHandedOff &&
-    (effectiveSemanticKind === 'exit_approval'
-      ? activeMilestone?.status.status === 'success' || isPlanApprovedLocally
-      : planWorkflow?.status === 'approved' ||
-        tab.planStatus === 'approved' ||
-        isPlanApprovedLocally);
-  const showApproveAction =
-    !isHandedOff &&
-    (!activeMilestone || activeMilestone.semanticKind === 'exit_approval');
+    planWorkflow?.status === 'approved' ||
+    tab.planStatus === 'approved' ||
+    isPlanApprovedLocally;
+  const lifecycleStage = resolvePlanLifecycleStage({
+    isAttemptRunning,
+    isStartingExecution,
+    isInternalHandoff,
+    isPendingToolApproval,
+    isPlanApproved,
+    planWorkflowStatus: planWorkflow?.status ?? null,
+    diffFilesChanged: diffStats.files_changed,
+    executionSummary,
+  });
+  const qaArtifactsCount = useMemo(
+    () => artifactFiles.filter((f) => f.path !== tab.path).length,
+    [artifactFiles, tab.path]
+  );
+  const totalSteps = executionSummary?.totalSteps ?? 0;
+  const completedSteps = executionSummary?.completedSteps ?? 0;
 
   const displayedText = useMemo(() => {
     if (content == null) return '';
@@ -587,10 +622,12 @@ function InlineArtifactDocViewer({
   }, [workspaceId]);
 
   const handleApproveAndExecute = useCallback(() => {
+    setIsStartingExecution(true);
     window.dispatchEvent(
       new CustomEvent('hivedeck:approve-and-execute-plan', {
         detail: {
           workspaceId,
+          mode: 'approve',
           planKey,
           planPath: tab.path,
           hasMockup: Boolean(htmlMockup),
@@ -608,6 +645,29 @@ function InlineArtifactDocViewer({
     tab.path,
     tab.planApprovalId,
     tab.planExecutionProcessId,
+    workspaceId,
+  ]);
+
+  const handleContinueInterruptedPlan = useCallback(() => {
+    setIsStartingExecution(true);
+    window.dispatchEvent(
+      new CustomEvent('hivedeck:approve-and-execute-plan', {
+        detail: {
+          workspaceId,
+          mode: 'continue_interrupted',
+          planKey,
+          planPath: tab.path,
+          hasMockup: Boolean(htmlMockup),
+          isInlinePlan: Boolean(tab.inlineContent && !fetchedContent),
+        },
+      })
+    );
+  }, [
+    fetchedContent,
+    htmlMockup,
+    planKey,
+    tab.inlineContent,
+    tab.path,
     workspaceId,
   ]);
 
@@ -646,17 +706,17 @@ function InlineArtifactDocViewer({
         <div
           className={cn(
             'flex flex-col border-b border-border text-xs shrink-0',
-            activeMilestone?.semanticKind === 'enter_cadence'
-              ? 'bg-gradient-to-r from-indigo-500/15 via-secondary/60 to-secondary/40'
-              : activeMilestone?.semanticKind === 'enter_replan'
-                ? 'bg-gradient-to-r from-amber-500/20 via-secondary/60 to-secondary/40'
-                : activeMilestone?.semanticKind === 'exit_resume'
-                  ? 'bg-gradient-to-r from-emerald-500/15 via-secondary/60 to-secondary/40'
-                  : isHandedOff
-                    ? 'bg-gradient-to-r from-sky-500/15 via-secondary/60 to-secondary/40'
-                    : isPlanApproved
-                      ? 'bg-gradient-to-r from-emerald-500/15 via-secondary/60 to-secondary/40'
-                      : 'bg-gradient-to-r from-amber-500/15 via-secondary/60 to-secondary/40'
+            lifecycleStage === 'awaiting_approval'
+              ? 'bg-gradient-to-r from-amber-500/15 via-secondary/60 to-secondary/40'
+              : lifecycleStage === 'running'
+                ? 'bg-gradient-to-r from-sky-500/15 via-secondary/60 to-secondary/40'
+                : lifecycleStage === 'stopped'
+                  ? 'bg-gradient-to-r from-orange-500/20 via-secondary/60 to-secondary/40'
+                  : activeMilestone?.semanticKind === 'enter_cadence'
+                    ? 'bg-gradient-to-r from-indigo-500/15 via-secondary/60 to-secondary/40'
+                    : activeMilestone?.semanticKind === 'enter_replan'
+                      ? 'bg-gradient-to-r from-amber-500/20 via-secondary/60 to-secondary/40'
+                      : 'bg-gradient-to-r from-emerald-500/15 via-secondary/60 to-secondary/40'
           )}
         >
           {hasMilestones && (
@@ -699,42 +759,66 @@ function InlineArtifactDocViewer({
           <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
             <div className="flex flex-col gap-1 min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
-                {activeMilestone?.semanticKind === 'enter_cadence' ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/45 bg-indigo-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-200">
-                    <ArrowsLeftRightIcon className="size-3.5" />
-                    <span>{activeMilestone.directionLabel}</span>
+                {lifecycleStage === 'awaiting_approval' ? (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/45 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">
+                    🟡 Chờ duyệt Plan
                   </span>
+                ) : lifecycleStage === 'running' ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-500/45 bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-sky-200">
+                    <span
+                      aria-hidden="true"
+                      className="size-1.5 rounded-full bg-sky-300 motion-safe:animate-pulse"
+                    />
+                    <span>
+                      {totalSteps > 0
+                        ? `Đang triển khai · ${completedSteps}/${totalSteps} bước`
+                        : 'Đang triển khai theo Plan…'}
+                    </span>
+                  </span>
+                ) : lifecycleStage === 'stopped' ? (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-orange-500/45 bg-orange-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-orange-200">
+                    {totalSteps > 0
+                      ? `🟠 Đã dừng giữa chừng · ${completedSteps}/${totalSteps} bước`
+                      : '🟠 Đã dừng giữa chừng'}
+                  </span>
+                ) : activeMilestone?.semanticKind === 'enter_cadence' ? (
+                  <>
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/45 bg-indigo-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-200">
+                      <ArrowsLeftRightIcon className="size-3.5" />
+                      <span>{activeMilestone.directionLabel}</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                      ✓ Đã hoàn tất phiên
+                    </span>
+                  </>
                 ) : activeMilestone?.semanticKind === 'enter_replan' ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/45 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200">
-                    <WarningCircleIcon className="size-3.5" />
-                    <span>{activeMilestone.directionLabel}</span>
-                  </span>
+                  <>
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/45 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200">
+                      <WarningCircleIcon className="size-3.5" />
+                      <span>{activeMilestone.directionLabel}</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                      ✓ Đã hoàn tất phiên
+                    </span>
+                  </>
                 ) : activeMilestone?.semanticKind === 'enter_simple' ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-primary px-2.5 py-0.5 text-[11px] font-semibold text-normal">
-                    <CompassIcon className="size-3.5 text-amber-300" />
-                    <span>{activeMilestone.directionLabel}</span>
-                  </span>
-                ) : activeMilestone?.semanticKind === 'exit_resume' ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/45 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200">
-                    <CheckCircleIcon className="size-3.5" weight="fill" />
-                    <span>{activeMilestone.directionLabel}</span>
-                  </span>
+                  <>
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-primary px-2.5 py-0.5 text-[11px] font-semibold text-normal">
+                      <CompassIcon className="size-3.5 text-amber-300" />
+                      <span>{activeMilestone.directionLabel}</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                      ✓ Đã hoàn tất phiên
+                    </span>
+                  </>
                 ) : (
-                  <span
-                    className={cn(
-                      'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold',
-                      isHandedOff
-                        ? 'border-sky-500/45 bg-sky-500/15 text-sky-300'
-                        : isPlanApproved
-                          ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-300'
-                          : 'border-amber-500/45 bg-amber-500/15 text-amber-300'
-                    )}
-                  >
-                    {isHandedOff
-                      ? '🔵 Kế hoạch thực thi · Đã bàn giao'
-                      : isPlanApproved
-                        ? '🟢 Đã duyệt · Đang triển khai'
-                        : '🟡 Chờ duyệt Plan'}
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/45 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
+                    <CheckCircleIcon className="size-3.5" weight="fill" />
+                    <span>
+                      {isHandedOff
+                        ? '✅ Đã hoàn tất thực thi · Hồ sơ điều phối'
+                        : '✅ Đã triển khai xong'}
+                    </span>
                   </span>
                 )}
 
@@ -762,7 +846,7 @@ function InlineArtifactDocViewer({
                 )}
               </div>
 
-              {activeMilestone && (
+              {activeMilestone ? (
                 <div className="flex flex-wrap items-baseline gap-2">
                   <span className="text-xs font-semibold text-high">
                     {activeMilestone.title}
@@ -771,36 +855,156 @@ function InlineArtifactDocViewer({
                     ({activeMilestone.toolName})
                   </span>
                 </div>
-              )}
+              ) : lifecycleStage === 'completed' ? (
+                <div className="text-[11px] text-low">
+                  Bản kế hoạch đã duyệt &amp; thực thi xong (Chỉ đọc để nghiệm
+                  thu)
+                </div>
+              ) : lifecycleStage === 'stopped' ? (
+                <div className="text-[11px] text-low">
+                  Phiên thực thi bị dừng trước khi hoàn tất — có thể tiếp tục
+                  phần còn dở
+                </div>
+              ) : null}
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={handleRequestRevision}
-                className="inline-flex h-7 items-center gap-1 rounded border border-border bg-primary px-2.5 text-[11px] font-medium text-normal hover:text-high transition-colors"
-              >
-                <PencilSimpleIcon className="size-3.5" />
-                <span>Yêu cầu chỉnh lại</span>
-              </button>
-              {showApproveAction && (
-                <button
-                  type="button"
-                  onClick={handleApproveAndExecute}
-                  className={cn(
-                    'inline-flex h-7 items-center gap-1 rounded border px-2.5 text-[11px] font-semibold transition-colors',
-                    isPlanApproved
-                      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
-                      : 'border-emerald-500/50 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
-                  )}
-                >
-                  <CheckIcon className="size-3.5" weight="bold" />
-                  <span>
-                    {isPlanApproved
-                      ? 'Chạy lại theo Plan'
-                      : '✅ Duyệt & Thực thi ngay'}
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              {lifecycleStage === 'awaiting_approval' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleRequestRevision}
+                    className="inline-flex h-7 items-center gap-1 rounded border border-border bg-primary px-2.5 text-[11px] font-medium text-normal hover:text-high transition-colors"
+                  >
+                    <PencilSimpleIcon className="size-3.5" />
+                    <span>Yêu cầu chỉnh Plan</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleApproveAndExecute}
+                    className="inline-flex h-7 items-center gap-1 rounded border border-emerald-500/50 bg-emerald-500/20 px-2.5 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/30 transition-colors"
+                  >
+                    <CheckIcon className="size-3.5" weight="bold" />
+                    <span>✅ Duyệt &amp; Thực thi ngay</span>
+                  </button>
+                </>
+              )}
+
+              {lifecycleStage === 'running' &&
+                executionSummary?.activeStepTitle &&
+                (executionSummary.todosPayload ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openInWorkbench(workspaceId, {
+                        type: 'todos',
+                        payload: executionSummary.todosPayload!,
+                      })
+                    }
+                    className="inline-flex h-7 max-w-[240px] items-center gap-1.5 rounded border border-sky-500/40 bg-sky-500/15 px-2.5 text-[11px] font-medium text-sky-200 hover:bg-sky-500/25 transition-colors"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="size-1.5 shrink-0 rounded-full bg-sky-300 motion-safe:animate-pulse"
+                    />
+                    <span className="truncate">
+                      {executionSummary.activeStepTitle}
+                    </span>
+                  </button>
+                ) : (
+                  <span className="inline-flex h-7 max-w-[240px] items-center gap-1.5 rounded border border-sky-500/40 bg-sky-500/15 px-2.5 text-[11px] font-medium text-sky-200">
+                    <span
+                      aria-hidden="true"
+                      className="size-1.5 shrink-0 rounded-full bg-sky-300 motion-safe:animate-pulse"
+                    />
+                    <span className="truncate">
+                      {executionSummary.activeStepTitle}
+                    </span>
                   </span>
-                </button>
+                ))}
+
+              {lifecycleStage === 'completed' && (
+                <>
+                  {totalSteps > 0 &&
+                    (executionSummary?.todosPayload ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openInWorkbench(workspaceId, {
+                            type: 'todos',
+                            payload: executionSummary.todosPayload!,
+                          })
+                        }
+                        className="inline-flex h-7 items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2.5 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20 transition-colors"
+                      >
+                        <ListChecksIcon className="size-3.5" />
+                        <span>
+                          {completedSteps}/{totalSteps} bước
+                        </span>
+                      </button>
+                    ) : (
+                      <span className="inline-flex h-7 items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2.5 text-[11px] font-medium text-emerald-300">
+                        <ListChecksIcon className="size-3.5" />
+                        <span>
+                          {completedSteps}/{totalSteps} bước
+                        </span>
+                      </span>
+                    ))}
+
+                  {diffStats.files_changed > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openAuxiliaryTab(RIGHT_MAIN_PANEL_MODES.CHANGES)
+                      }
+                      className="inline-flex h-7 items-center gap-1.5 rounded border border-sky-500/40 bg-sky-500/15 px-2.5 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25 transition-colors"
+                    >
+                      <ArrowsLeftRightIcon className="size-3.5" />
+                      <span className="font-ibm-plex-mono">
+                        {diffStats.files_changed} file (+{diffStats.lines_added}{' '}
+                        -{diffStats.lines_removed})
+                      </span>
+                    </button>
+                  )}
+
+                  {qaArtifactsCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openAuxiliaryTab(RIGHT_MAIN_PANEL_MODES.ARTIFACTS)
+                      }
+                      className="inline-flex h-7 items-center gap-1 rounded border border-purple-400/40 bg-purple-500/15 px-2.5 text-[11px] font-medium text-purple-200 hover:bg-purple-500/25 transition-colors"
+                    >
+                      <PaperclipIcon className="size-3.5" />
+                      <span>Artifacts ({qaArtifactsCount})</span>
+                    </button>
+                  )}
+                </>
+              )}
+
+              {lifecycleStage === 'stopped' && (
+                <>
+                  {diffStats.files_changed > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openAuxiliaryTab(RIGHT_MAIN_PANEL_MODES.CHANGES)
+                      }
+                      className="inline-flex h-7 items-center gap-1 rounded border border-sky-500/40 bg-sky-500/15 px-2.5 text-[11px] font-medium text-sky-200 hover:bg-sky-500/25 transition-colors"
+                    >
+                      <ArrowsLeftRightIcon className="size-3.5" />
+                      <span>Xem {diffStats.files_changed} file đã đổi</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleContinueInterruptedPlan}
+                    className="inline-flex h-7 items-center gap-1 rounded border border-orange-500/50 bg-orange-500/20 px-2.5 text-[11px] font-semibold text-orange-200 hover:bg-orange-500/30 transition-colors"
+                  >
+                    <ArrowsClockwiseIcon className="size-3.5" />
+                    <span>Tiếp tục phần còn dở</span>
+                  </button>
+                </>
               )}
             </div>
           </div>

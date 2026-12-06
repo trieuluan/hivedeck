@@ -30,6 +30,7 @@ import { WorkspaceMcpSelector } from './WorkspaceMcpSelector';
 import { UniversalPlanToggle } from './UniversalPlanToggle';
 import { usePlanWorkbenchSync } from '@/pages/workspaces/usePlanWorkbenchSync';
 import {
+  buildInterruptedPlanContinuationPrompt,
   buildPlanApprovalFollowUpPrompt,
   buildPlanModeInstructionBlock,
   executorSupportsNativePlanPolicy,
@@ -736,7 +737,11 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
       const detail = (
         ev as CustomEvent<{ workspaceId?: string; files?: File[] }>
       ).detail;
-      if (!detail || !Array.isArray(detail.files) || detail.files.length === 0) {
+      if (
+        !detail ||
+        !Array.isArray(detail.files) ||
+        detail.files.length === 0
+      ) {
         return;
       }
       if (detail.workspaceId && detail.workspaceId !== workspaceId) return;
@@ -761,7 +766,10 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
       if (detail.workspaceId && detail.workspaceId !== workspaceId) return;
       handleInsertMarkdown(detail.markdown);
     };
-    window.addEventListener('hivedeck:insert-chat-markdown', onInsertChatMarkdown);
+    window.addEventListener(
+      'hivedeck:insert-chat-markdown',
+      onInsertChatMarkdown
+    );
     return () => {
       window.removeEventListener(
         'hivedeck:insert-chat-markdown',
@@ -847,6 +855,7 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     workspaceId: !isCaptain ? workspaceId : undefined,
     sessionId,
     entries,
+    processes,
     isAttemptRunning,
     pendingApproval,
   });
@@ -1279,6 +1288,7 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
       const detail = (
         ev as CustomEvent<{
           workspaceId?: string;
+          mode?: 'approve' | 'continue_interrupted';
           planKey?: string;
           planPath?: string;
           hasMockup?: boolean;
@@ -1320,7 +1330,8 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
                   plan_workflow: {
                     enabled: true,
                     status: 'approved',
-                    plan_path: detail.planPath ?? existingWf.plan_path ?? 'plan.md',
+                    plan_path:
+                      detail.planPath ?? existingWf.plan_path ?? 'plan.md',
                     approved_at: new Date().toISOString(),
                   },
                 },
@@ -1353,11 +1364,17 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
           }
         }
 
-        const followUpPrompt = buildPlanApprovalFollowUpPrompt({
-          planPath: detail.planPath,
-          hasMockup: detail.hasMockup,
-          isInlinePlan: detail.isInlinePlan,
-        });
+        const followUpPrompt =
+          detail.mode === 'continue_interrupted'
+            ? buildInterruptedPlanContinuationPrompt({
+                planPath: detail.planPath,
+                isInlinePlan: detail.isInlinePlan,
+              })
+            : buildPlanApprovalFollowUpPrompt({
+                planPath: detail.planPath,
+                hasMockup: detail.hasMockup,
+                isInlinePlan: detail.isInlinePlan,
+              });
 
         if (headedLive?.idle && headedLiveProcess) {
           await executionProcessesApi.sendInput(
@@ -1777,7 +1794,9 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
             : undefined
         }
         approvalMode={
-          pendingApproval && !pendingApproval.questions && !pendingApproval.isQuestion
+          pendingApproval &&
+          !pendingApproval.questions &&
+          !pendingApproval.isQuestion
             ? {
                 isActive: true,
                 onApprove: handleApprove,

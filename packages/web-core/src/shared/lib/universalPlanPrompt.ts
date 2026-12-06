@@ -50,3 +50,14 @@ export function buildPlanApprovalFollowUpPrompt(opts?: {
   const mockupNote = opts?.hasMockup ? ' (cùng mockup giao diện đi kèm)' : '';
   return `Kế hoạch tại \`$HIVEDECK_ARTIFACTS_DIR/${planPath}\`${mockupNote} đã được duyệt. Hãy tiến hành triển khai đầy đủ theo đúng kế hoạch này và chạy kiểm thử xác minh.`;
 }
+
+export function buildInterruptedPlanContinuationPrompt(opts?: {
+  planPath?: string;
+  isInlinePlan?: boolean;
+}): string {
+  if (opts?.isInlinePlan) {
+    return 'Phiên thực thi trước bị dừng giữa chừng. Hãy kiểm tra `git status` / `git diff` và các file trong worktree để nắm những phần đã làm xong, sau đó tiếp tục hoàn thành các bước còn dở theo kế hoạch (không làm đè lại từ đầu) và chạy kiểm thử xác minh.';
+  }
+  const planPath = opts?.planPath?.trim() || 'plan.md';
+  return `Phiên thực thi trước bị dừng giữa chừng. Hãy kiểm tra \`git status\` / \`git diff\` và đối chiếu với kế hoạch tại \`$HIVEDECK_ARTIFACTS_DIR/${planPath}\` để nắm phần đã làm xong, sau đó tiếp tục hoàn thành phần còn dở (không làm đè lại từ đầu) và chạy kiểm thử xác minh.`;
+}

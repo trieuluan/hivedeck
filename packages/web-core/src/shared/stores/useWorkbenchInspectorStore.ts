@@ -9,6 +9,7 @@ import { workspaceFileImageUrl } from '@/shared/lib/imagePath';
 import { isPlanArtifactPath } from '@/shared/lib/planWorkflow';
 import type { PlanMilestoneItem } from '@/shared/lib/planMilestones';
 import type { BackgroundTaskGroup } from '@/shared/lib/backgroundTasks';
+import type { WorkspacePlanExecutionSummary } from '@/shared/lib/planLifecycle';
 
 export type WorkbenchInspectorKind =
   | 'artifact'
@@ -158,6 +159,7 @@ interface WorkbenchInspectorState {
   tabsByWorkspace: Record<string, WorkbenchInspectorTab[]>;
   activeTabIdByWorkspace: Record<string, string>;
   folderExplorerOpenByWorkspace: Record<string, boolean>;
+  planExecutionByWorkspace: Record<string, WorkspacePlanExecutionSummary>;
   openInspectorTab: (
     workspaceId: string,
     tab: Omit<WorkbenchInspectorTab, 'id'> & { id?: string }
@@ -171,6 +173,10 @@ interface WorkbenchInspectorState {
     tabId: string,
     patch: Partial<WorkbenchInspectorTab>
   ) => void;
+  setWorkspacePlanExecutionSummary: (
+    workspaceId: string,
+    summary: WorkspacePlanExecutionSummary
+  ) => void;
 }
 
 export const useWorkbenchInspectorStore = create<WorkbenchInspectorState>(
@@ -178,6 +184,7 @@ export const useWorkbenchInspectorStore = create<WorkbenchInspectorState>(
     tabsByWorkspace: {},
     activeTabIdByWorkspace: {},
     folderExplorerOpenByWorkspace: {},
+    planExecutionByWorkspace: {},
 
     openInspectorTab: (workspaceId, tabInput) => {
       const id =
@@ -333,6 +340,28 @@ export const useWorkbenchInspectorStore = create<WorkbenchInspectorState>(
           [workspaceId]: (s.tabsByWorkspace[workspaceId] ?? EMPTY_TABS).map(
             (t) => (t.id === tabId ? { ...t, ...patch } : t)
           ),
+        },
+      }));
+    },
+
+    setWorkspacePlanExecutionSummary: (workspaceId, summary) => {
+      const prev = get().planExecutionByWorkspace[workspaceId];
+      if (
+        prev &&
+        prev.totalSteps === summary.totalSteps &&
+        prev.completedSteps === summary.completedSteps &&
+        prev.activeStepTitle === summary.activeStepTitle &&
+        prev.hasExecutionWorkAfterPlan === summary.hasExecutionWorkAfterPlan &&
+        prev.latestAgentProcessStatus === summary.latestAgentProcessStatus &&
+        prev.hasCompletedAgentProcess === summary.hasCompletedAgentProcess &&
+        prev.todosPayload?.expansionKey === summary.todosPayload?.expansionKey
+      ) {
+        return;
+      }
+      set((s) => ({
+        planExecutionByWorkspace: {
+          ...s.planExecutionByWorkspace,
+          [workspaceId]: summary,
         },
       }));
     },
