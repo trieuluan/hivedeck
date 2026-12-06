@@ -117,7 +117,9 @@ pub fn normalize_loopback_vm_ws_uri(raw: &str) -> Result<String, ApiError> {
     }
 
     let Some(host) = parsed.host_str() else {
-        return Err(ApiError::BadRequest("Missing host in VM Service URI".to_string()));
+        return Err(ApiError::BadRequest(
+            "Missing host in VM Service URI".to_string(),
+        ));
     };
     if !matches!(host, "127.0.0.1" | "localhost" | "[::1]" | "::1") {
         return Err(ApiError::Forbidden(
@@ -308,10 +310,7 @@ pub fn parse_simctl_devices_json(raw: &str) -> Vec<FlutterDevice> {
     out
 }
 
-async fn resolve_flutter_working_dir(
-    workspace: &Workspace,
-    repos: &[Repo],
-) -> Option<String> {
+async fn resolve_flutter_working_dir(workspace: &Workspace, repos: &[Repo]) -> Option<String> {
     let container_ref = workspace.container_ref.as_deref().map(PathBuf::from);
     for repo in repos {
         let base_dir = match &container_ref {
@@ -425,7 +424,9 @@ pub async fn start_flutter_run(
 ) -> Result<ResponseJson<ApiResponse<ExecutionProcess>>, ApiError> {
     let device_id = payload.device_id.trim().to_string();
     if !is_valid_device_id(&device_id) {
-        return Err(ApiError::BadRequest("Invalid Flutter device_id".to_string()));
+        return Err(ApiError::BadRequest(
+            "Invalid Flutter device_id".to_string(),
+        ));
     }
 
     let pool = &deployment.db().pool;
@@ -456,7 +457,10 @@ pub async fn start_flutter_run(
             .args(["simctl", "boot", &device_id])
             .output()
             .await;
-        let _ = Command::new("open").args(["-a", "Simulator"]).output().await;
+        let _ = Command::new("open")
+            .args(["-a", "Simulator"])
+            .output()
+            .await;
     }
 
     let pid_path = pid_file_path(workspace.id);
@@ -500,7 +504,9 @@ pub async fn start_flutter_run(
 
     let executor_action = ExecutorAction::new(
         ExecutorActionType::ScriptRequest(ScriptRequest {
-            script: format!("{path_export}{quoted_flutter_bin} run -d {quoted_device} --pid-file {quoted_pid}"),
+            script: format!(
+                "{path_export}{quoted_flutter_bin} run -d {quoted_device} --pid-file {quoted_pid}"
+            ),
             language: ScriptRequestLanguage::Bash,
             context: ScriptContext::DevServer,
             working_dir: Some(working_dir_rel),
@@ -585,10 +591,11 @@ async fn vm_rpc_call(
             .await
             .map_err(|_| ApiError::BadRequest("VM Service RPC timed out".to_string()))?;
         let Some(frame) = next else {
-            return Err(ApiError::BadRequest("VM Service connection closed".to_string()));
+            return Err(ApiError::BadRequest(
+                "VM Service connection closed".to_string(),
+            ));
         };
-        let msg = frame
-            .map_err(|e| ApiError::BadRequest(format!("VM Service read error: {e}")))?;
+        let msg = frame.map_err(|e| ApiError::BadRequest(format!("VM Service read error: {e}")))?;
         if let WsMessage::Text(text) = msg
             && let Ok(val) = serde_json::from_str::<Value>(&text)
             && val.get("id").and_then(|v| v.as_str()) == Some(id)
@@ -627,8 +634,13 @@ async fn invoke_vm_service_action(
 
     match action {
         FlutterActionKind::HotReload => {
-            let _ = vm_rpc_call(&mut ws, "2", "reloadSources", json!({ "isolateId": isolate_id }))
-                .await;
+            let _ = vm_rpc_call(
+                &mut ws,
+                "2",
+                "reloadSources",
+                json!({ "isolateId": isolate_id }),
+            )
+            .await;
             let _ = vm_rpc_call(
                 &mut ws,
                 "3",
@@ -729,8 +741,10 @@ pub async fn capture_simulator_screenshot(
     let out_str = out_path.to_string_lossy().into_owned();
 
     let requested_dev = payload.device_id.as_deref().map(str::trim);
-    let looks_android = requested_dev
-        .is_some_and(|d| d.starts_with("emulator-") || (Uuid::parse_str(d).is_err() && d != "booted" && d != "macos" && d != "chrome"));
+    let looks_android = requested_dev.is_some_and(|d| {
+        d.starts_with("emulator-")
+            || (Uuid::parse_str(d).is_err() && d != "booted" && d != "macos" && d != "chrome")
+    });
 
     let mut captured = false;
 
@@ -774,10 +788,12 @@ pub async fn capture_simulator_screenshot(
         ));
     }
 
-    Ok(ResponseJson(ApiResponse::success(FlutterScreenshotResponse {
-        path: out_str,
-        filename,
-    })))
+    Ok(ResponseJson(ApiResponse::success(
+        FlutterScreenshotResponse {
+            path: out_str,
+            filename,
+        },
+    )))
 }
 
 #[cfg(test)]

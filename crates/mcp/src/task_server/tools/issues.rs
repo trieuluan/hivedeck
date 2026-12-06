@@ -397,16 +397,24 @@ struct McpIssueGitRequest {
     issue_id: Uuid,
     #[schemars(description = "The repository ID to merge/push in the linked workspace")]
     repo_id: Uuid,
-    #[schemars(description = "Optional specific workspace ID when the issue has multiple workspaces")]
+    #[schemars(
+        description = "Optional specific workspace ID when the issue has multiple workspaces"
+    )]
     #[serde(default)]
     workspace_id: Option<Uuid>,
-    #[schemars(description = "Optional list of tip workspace IDs to ship together (for multi-branch cards)")]
+    #[schemars(
+        description = "Optional list of tip workspace IDs to ship together (for multi-branch cards)"
+    )]
     #[serde(default)]
     workspace_ids: Option<Vec<Uuid>>,
-    #[schemars(description = "Chain merge mode when workspaces are stacked: 'to_root' (default, merge chain to main) or 'to_parent'")]
+    #[schemars(
+        description = "Chain merge mode when workspaces are stacked: 'to_root' (default, merge chain to main) or 'to_parent'"
+    )]
     #[serde(default)]
     mode: Option<String>,
-    #[schemars(description = "Set true when the user asks to merge AND push main/target branch to remote in one step (do NOT call push_issue separately afterwards).")]
+    #[schemars(
+        description = "Set true when the user asks to merge AND push main/target branch to remote in one step (do NOT call push_issue separately afterwards)."
+    )]
     #[serde(default)]
     push_target: Option<bool>,
 }
@@ -420,7 +428,9 @@ struct McpIssueGitResponse {
     #[schemars(description = "Whether the action succeeded")]
     success: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(description = "For push_issue, which target was pushed ('workspace' or 'target_branch')")]
+    #[schemars(
+        description = "For push_issue, which target was pushed ('workspace' or 'target_branch')"
+    )]
     target: Option<String>,
 }
 
@@ -432,10 +442,14 @@ struct McpPushIssueRequest {
     repo_id: Uuid,
     #[schemars(description = "Use force push when the remote branch has moved")]
     force: Option<bool>,
-    #[schemars(description = "Optional specific workspace ID when the issue has multiple workspaces")]
+    #[schemars(
+        description = "Optional specific workspace ID when the issue has multiple workspaces"
+    )]
     #[serde(default)]
     workspace_id: Option<Uuid>,
-    #[schemars(description = "Which branch to push: pass 'target_branch' when pushing main/master/base branch; pass 'workspace' (default) only when pushing the workspace feature branch for a PR.")]
+    #[schemars(
+        description = "Which branch to push: pass 'target_branch' when pushing main/master/base branch; pass 'workspace' (default) only when pushing the workspace feature branch for a PR."
+    )]
     #[serde(default)]
     target: Option<String>,
 }
@@ -1218,9 +1232,9 @@ impl McpServer {
             if let Ok(nodes) = self
                 .send_json::<Vec<serde_json::Value>>(self.client.get(&lineage_url))
                 .await
-                && nodes.iter().any(|n| {
-                    n.get("depth").and_then(|v| v.as_u64()).unwrap_or(0) > 0
-                })
+                && nodes
+                    .iter()
+                    .any(|n| n.get("depth").and_then(|v| v.as_u64()).unwrap_or(0) > 0)
             {
                 use_ship = true;
             }
@@ -1294,8 +1308,15 @@ impl McpServer {
             Ok(id) => id,
             Err(e) => return Ok(McpServer::tool_error(e)),
         };
-        let normalized_target = match target.as_deref().map(str::trim).map(str::to_ascii_lowercase).as_deref() {
-            Some("target_branch" | "target" | "main" | "master" | "base" | "root") => "target_branch",
+        let normalized_target = match target
+            .as_deref()
+            .map(str::trim)
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            Some("target_branch" | "target" | "main" | "master" | "base" | "root") => {
+                "target_branch"
+            }
             _ => "workspace",
         };
         let segment = if force.unwrap_or(false) {
@@ -1452,10 +1473,7 @@ impl McpServer {
             approval_revision: issue.approval_revision.clone(),
             approval_scope: issue.approval_scope.clone(),
             approval_at: issue.approval_at.map(|date| date.to_rfc3339()),
-            plan_workflow: issue
-                .extension_metadata
-                .get("plan_workflow")
-                .cloned(),
+            plan_workflow: issue.extension_metadata.get("plan_workflow").cloned(),
             created_at: issue.created_at.to_rfc3339(),
             updated_at: issue.updated_at.to_rfc3339(),
             pull_requests: pull_requests

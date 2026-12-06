@@ -8,7 +8,23 @@ import { useWorkspaceDiffStore } from '@/shared/stores/useWorkspaceDiffStore';
 import { workspaceFileImageUrl } from '@/shared/lib/imagePath';
 import { isPlanArtifactPath } from '@/shared/lib/planWorkflow';
 
-export type WorkbenchInspectorKind = 'artifact' | 'file' | 'image';
+export type WorkbenchInspectorKind = 'artifact' | 'file' | 'image' | 'subagent';
+
+export interface SubagentInspectorPayload {
+  expansionKey: string;
+  description: string;
+  subagentType?: string | null;
+  status: 'running' | 'success' | 'failed' | 'timed_out';
+  steps?: Array<{
+    id: string;
+    kind: string;
+    label: string;
+    target: string | null;
+    status: string | null;
+  }> | null;
+  resultContent?: string | null;
+  sessionId?: string;
+}
 
 export interface WorkbenchInspectorTab {
   id: string;
@@ -28,6 +44,7 @@ export interface WorkbenchInspectorTab {
   isPlanDoc?: boolean;
   planApprovalId?: string;
   planExecutionProcessId?: string;
+  subagent?: SubagentInspectorPayload;
 }
 
 export type WorkbenchOpenAction =
@@ -68,6 +85,10 @@ export type WorkbenchOpenAction =
       inlineContent?: string;
       planApprovalId?: string;
       planExecutionProcessId?: string;
+    }
+  | {
+      type: 'subagent';
+      payload: SubagentInspectorPayload;
     };
 
 const EMPTY_TABS: WorkbenchInspectorTab[] = [];
@@ -193,7 +214,10 @@ export const useWorkbenchInspectorStore = create<WorkbenchInspectorState>(
         },
       }));
 
-      if (remaining.length === 0 && !get().folderExplorerOpenByWorkspace[workspaceId]) {
+      if (
+        remaining.length === 0 &&
+        !get().folderExplorerOpenByWorkspace[workspaceId]
+      ) {
         useUiPreferencesStore
           .getState()
           .closeAuxiliaryTab(RIGHT_MAIN_PANEL_MODES.INSPECTOR, workspaceId);
@@ -295,6 +319,25 @@ export function openInWorkbench(
 ): void {
   if (!workspaceId) return;
 
+  if (action.type === 'subagent') {
+    const p = action.payload;
+    const label = p.subagentType
+      ? `${p.subagentType}: ${p.description}`
+      : p.description;
+    const title =
+      label.length > 36 ? `${label.slice(0, 36)}…` : label || 'Subagent';
+    useWorkbenchInspectorStore.getState().openInspectorTab(workspaceId, {
+      id: `subagent:${p.expansionKey}`,
+      kind: 'subagent',
+      title,
+      path: p.expansionKey,
+      sessionId: p.sessionId,
+      subagent: p,
+    });
+    notifyKanbanDrawerExpand(workspaceId);
+    return;
+  }
+
   if (action.type === 'artifact') {
     const filename = action.name || baseName(action.path);
     if (/\.html?$/i.test(filename) || /\.html?$/i.test(action.path)) {
@@ -372,7 +415,11 @@ export function openInWorkbench(
   const filename = action.title || baseName(action.path);
   const title = action.lineStart ? `${filename}:${action.lineStart}` : filename;
 
-  if (!action.preferCode && !action.lineStart && isImageFileOrMime(action.path)) {
+  if (
+    !action.preferCode &&
+    !action.lineStart &&
+    isImageFileOrMime(action.path)
+  ) {
     useWorkbenchInspectorStore.getState().openInspectorTab(workspaceId, {
       id: `file:${action.path}`,
       kind: 'image',

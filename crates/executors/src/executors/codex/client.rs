@@ -345,6 +345,34 @@ impl AppServerClient {
             }
             ServerRequest::CommandExecutionRequestApproval { request_id, params } => {
                 let call_id = params.item_id.clone();
+                if let Some(reason) = params
+                    .command
+                    .as_deref()
+                    .and_then(crate::command_guard::check_dangerous_hang_command)
+                {
+                    tracing::warn!(
+                        "Blocked dangerous Codex command execution item_id={call_id}: {reason}"
+                    );
+                    let status = ApprovalStatus::Denied {
+                        reason: Some(reason.clone()),
+                    };
+                    self.log_writer
+                        .log_raw(
+                            &Approval::approval_response(
+                                call_id,
+                                "codex.exec_command".to_string(),
+                                status,
+                            )
+                            .raw(),
+                        )
+                        .await?;
+                    let response = CommandExecutionRequestApprovalResponse {
+                        decision: CommandExecutionApprovalDecision::Decline,
+                    };
+                    send_server_response(peer, request_id, response).await?;
+                    self.enqueue_feedback(reason).await;
+                    return Ok(());
+                }
                 let status = self
                     .request_tool_approval("bash", "codex.exec_command", &call_id)
                     .await

@@ -1500,6 +1500,30 @@ async fn process_event_stream(
                     .unwrap_or("tool")
                     .to_string();
 
+                let mut candidate_commands: Vec<String> = Vec::new();
+                if let Some(cmd) = data
+                    .pointer("/properties/metadata/command")
+                    .and_then(Value::as_str)
+                {
+                    candidate_commands.push(cmd.to_string());
+                }
+                if let Some(title) = data.pointer("/properties/title").and_then(Value::as_str) {
+                    candidate_commands.push(title.to_string());
+                }
+                if let Some(patterns) = data
+                    .pointer("/properties/patterns")
+                    .and_then(Value::as_array)
+                {
+                    for pat in patterns {
+                        if let Some(s) = pat.as_str() {
+                            candidate_commands.push(s.to_string());
+                        }
+                    }
+                }
+                let blocked_reason = candidate_commands
+                    .iter()
+                    .find_map(|cmd| crate::command_guard::check_dangerous_hang_command(cmd));
+
                 let approvals = ctx.approvals.clone();
                 let client = ctx.client.clone();
                 let base_url = ctx.base_url.to_string();
@@ -1509,6 +1533,30 @@ async fn process_event_stream(
                 let cancel = ctx.cancel.clone();
                 let done_tx = ctx.pending_approvals.push().await;
                 tokio::spawn(async move {
+                    if let Some(reason) = blocked_reason {
+                        tracing::warn!(
+                            "Blocked dangerous OpenCode/MiMo command tool_call_id={tool_call_id}: {reason}"
+                        );
+                        log_approval_response(
+                            &log_writer,
+                            &tool_call_id,
+                            ApprovalStatus::Denied {
+                                reason: Some(reason.clone()),
+                            },
+                        )
+                        .await;
+                        let _ = client
+                            .post(format!("{base_url}/permission/{request_id}/reply"))
+                            .query(&[("directory", directory.as_str())])
+                            .json(&serde_json::json!({
+                                "reply": "reject",
+                                "message": reason
+                            }))
+                            .send()
+                            .await;
+                        let _ = done_tx.send(());
+                        return;
+                    }
                     let created = match create_permission_approval(
                         auto_approve,
                         approvals.clone(),
@@ -1564,13 +1612,16 @@ async fn process_event_stream(
                         })
                         .await;
 
-                    let status =
-                        match wait_permission_approval(approvals, &created.approval_id, cancel)
-                            .await
-                        {
-                            Ok(status) => status,
-                            Err(err) => {
-                                handle_approval_error(
+                    let status = match wait_permission_approval(
+                        approvals,
+                        &created.approval_id,
+                        cancel,
+                    )
+                    .await
+                    {
+                        Ok(status) => status,
+                        Err(err) => {
+                            handle_approval_error(
                                 err,
                                 &format!(
                                     "OpenCode approval wait failed for tool_call_id={tool_call_id}"
@@ -1580,7 +1631,7 @@ async fn process_event_stream(
                                 false,
                             )
                             .await;
-                                let _ = client
+                            let _ = client
                                     .post(format!("{base_url}/permission/{request_id}/reply"))
                                     .query(&[("directory", directory.as_str())])
                                     .json(&serde_json::json!({
@@ -1589,10 +1640,10 @@ async fn process_event_stream(
                                     }))
                                     .send()
                                     .await;
-                                let _ = done_tx.send(());
-                                return;
-                            }
-                        };
+                            let _ = done_tx.send(());
+                            return;
+                        }
+                    };
 
                     log_approval_response(&log_writer, &tool_call_id, status.clone()).await;
 

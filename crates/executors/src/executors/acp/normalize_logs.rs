@@ -53,8 +53,10 @@ pub fn normalize_logs_with_suppressed_stderr_patterns(
 
     // stdout normalization (main loop)
     let worktree_path = worktree_path.to_path_buf();
+    let msg_store_stdout = msg_store.clone();
     // Type aliases to simplify complex state types and appease clippy
     let h2 = tokio::spawn(async move {
+        let msg_store = msg_store_stdout;
         type ToolStates = std::collections::HashMap<String, PartialToolCallData>;
 
         let mut stored_session_id = false;
@@ -489,10 +491,18 @@ pub fn normalize_logs_with_suppressed_stderr_patterns(
                             value: serde_json::Value::String(text),
                         })
                     };
-                    ActionType::Tool {
-                        tool_name,
-                        arguments,
-                        result,
+                    if let Some(task_action) = crate::logs::try_subagent_action_from_tool(
+                        &tool_name,
+                        arguments.as_ref(),
+                        result.clone(),
+                    ) {
+                        task_action
+                    } else {
+                        ActionType::Tool {
+                            tool_name,
+                            arguments,
+                            result,
+                        }
                     }
                 }
                 agent_client_protocol::ToolKind::SwitchMode => ActionType::Other {
@@ -526,10 +536,18 @@ pub fn normalize_logs_with_suppressed_stderr_patterns(
                             value: serde_json::Value::String(text),
                         })
                     };
-                    ActionType::Tool {
-                        tool_name,
-                        arguments,
-                        result,
+                    if let Some(task_action) = crate::logs::try_subagent_action_from_tool(
+                        &tool_name,
+                        arguments.as_ref(),
+                        result.clone(),
+                    ) {
+                        task_action
+                    } else {
+                        ActionType::Tool {
+                            tool_name,
+                            arguments,
+                            result,
+                        }
                     }
                 }
             }
@@ -676,7 +694,7 @@ pub fn normalize_logs_with_suppressed_stderr_patterns(
         }
     });
 
-    vec![h1, h2]
+    crate::logs::wrap_normalizer_handles(msg_store, vec![h1, h2])
 }
 
 fn normalize_acp_stderr_logs(

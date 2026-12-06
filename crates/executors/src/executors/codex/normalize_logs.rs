@@ -146,15 +146,21 @@ struct DynamicToolState {
 
 impl ToNormalizedEntry for DynamicToolState {
     fn to_normalized_entry(&self) -> NormalizedEntry {
+        let action_type = crate::logs::try_subagent_action_from_tool(
+            &self.tool,
+            Some(&self.arguments),
+            self.result.clone(),
+        )
+        .unwrap_or_else(|| ActionType::Tool {
+            tool_name: self.tool.clone(),
+            arguments: Some(self.arguments.clone()),
+            result: self.result.clone(),
+        });
         NormalizedEntry {
             timestamp: None,
             entry_type: NormalizedEntryType::ToolUse {
                 tool_name: self.tool.clone(),
-                action_type: ActionType::Tool {
-                    tool_name: self.tool.clone(),
-                    arguments: Some(self.arguments.clone()),
-                    result: self.result.clone(),
-                },
+                action_type,
                 status: self.status.clone(),
             },
             content: self.tool.clone(),
@@ -327,6 +333,7 @@ impl ToNormalizedEntry for ReviewState {
                     description: self.description.clone(),
                     subagent_type: Some("review".to_string()),
                     result: self.result.clone(),
+                    steps: None,
                 },
                 status: self.status.clone(),
             },
@@ -1509,7 +1516,9 @@ pub fn normalize_logs(
     let h1 = normalize_codex_stderr_logs(msg_store.clone(), entry_index.clone());
 
     let worktree_path_str = worktree_path.to_string_lossy().to_string();
+    let msg_store_stdout = msg_store.clone();
     let h2 = tokio::spawn(async move {
+        let msg_store = msg_store_stdout;
         let mut state = LogState::new(entry_index.clone());
         let mut stdout_lines = msg_store.stdout_lines_stream();
 
@@ -2393,7 +2402,7 @@ pub fn normalize_logs(
         }
     });
 
-    vec![h1, h2]
+    crate::logs::wrap_normalizer_handles(msg_store, vec![h1, h2])
 }
 
 fn handle_jsonrpc_response(

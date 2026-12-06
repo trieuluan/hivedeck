@@ -560,6 +560,8 @@ mod tests {
     fn repo_is_direct_when_sentinel_set_or_missing_git_dir() {
         let nonexistent = std::env::temp_dir().join(format!("hd-no-git-{}", Uuid::new_v4()));
         assert!(dummy_repo(nonexistent.clone(), Some("main")).is_direct_folder());
-        assert!(dummy_repo(PathBuf::from("/"), Some(DIRECT_FOLDER_TARGET_BRANCH)).is_direct_folder());
+        assert!(
+            dummy_repo(PathBuf::from("/"), Some(DIRECT_FOLDER_TARGET_BRANCH)).is_direct_folder()
+        );
     }
 }

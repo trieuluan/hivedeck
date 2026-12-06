@@ -236,7 +236,9 @@ pub async fn create_and_start_workspace(
             mention_source.push_str(desc);
         }
         if let Ok(plugins) = executors::plugins::read_plugins(&utils::assets::asset_dir()) {
-            let board_id = linked_local_issue.as_ref().map(|i| i.project_id.to_string());
+            let board_id = linked_local_issue
+                .as_ref()
+                .map(|i| i.project_id.to_string());
             let (mentioned_mcps, mentioned_skills) =
                 executors::plugins::resolve_mentioned_role_on_demand(
                     &plugins,
@@ -343,8 +345,7 @@ pub(crate) fn apply_plan_first_to_kickoff(
         executor_config.executor,
         BaseCodingAgent::ClaudeCode | BaseCodingAgent::ClaudeCodeHeaded | BaseCodingAgent::Codex
     ) {
-        executor_config.permission_policy =
-            Some(executors::model_selector::PermissionPolicy::Plan);
+        executor_config.permission_policy = Some(executors::model_selector::PermissionPolicy::Plan);
         return;
     }
 
@@ -1026,9 +1027,9 @@ mod captain_executor_tests {
         CaptainExecutorStatus, apply_plan_first_to_kickoff, build_captain_executors,
         orchestrator_executor_config, resolve_captain_executor,
     };
-    use executors::profile::ExecutorConfig;
     use crate::error::ApiError;
     use db::models::requests::SpawnOrchestratorRequest;
+    use executors::profile::ExecutorConfig;
     use executors::{executors::BaseCodingAgent, model_selector::PermissionPolicy};
 
     #[test]

@@ -71,6 +71,42 @@ impl acp::Client for AcpClient {
     ) -> Result<acp::RequestPermissionResponse, acp::Error> {
         self.send_event(AcpEvent::RequestPermission(args.clone()));
 
+        let candidate_command = args
+            .tool_call
+            .fields
+            .raw_input
+            .as_ref()
+            .and_then(|v| {
+                v.as_str()
+                    .or_else(|| v.get("command").and_then(|c| c.as_str()))
+                    .or_else(|| v.get("cmd").and_then(|c| c.as_str()))
+            })
+            .or(args.tool_call.fields.title.as_deref());
+        if let Some(reason) =
+            candidate_command.and_then(crate::command_guard::check_dangerous_hang_command)
+        {
+            let tool_call_id = args.tool_call.tool_call_id.0.to_string();
+            warn!("Blocked dangerous ACP command tool_call_id={tool_call_id}: {reason}");
+            self.enqueue_feedback(reason.clone()).await;
+            self.send_event(AcpEvent::ApprovalResponse(ApprovalResponse {
+                tool_call_id,
+                status: ApprovalStatus::Denied {
+                    reason: Some(reason),
+                },
+            }));
+            let outcome = args
+                .options
+                .iter()
+                .find(|o| matches!(o.kind, acp::PermissionOptionKind::RejectOnce))
+                .map(|opt| {
+                    acp::RequestPermissionOutcome::Selected(acp::SelectedPermissionOutcome::new(
+                        opt.option_id.clone(),
+                    ))
+                })
+                .unwrap_or(acp::RequestPermissionOutcome::Cancelled);
+            return Ok(acp::RequestPermissionResponse::new(outcome));
+        }
+
         if self.approvals.is_none() {
             // Auto-approve with best available option when no approval service is configured
             let chosen_option = args

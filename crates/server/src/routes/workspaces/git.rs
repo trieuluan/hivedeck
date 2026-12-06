@@ -250,8 +250,7 @@ async fn ensure_revision_approval(
         return Err(ApiError::BadRequest("linked issue not found".into()));
     };
 
-    let requires_explicit_push_approval =
-        await_approval && matches!(action, "push" | "push_force");
+    let requires_explicit_push_approval = await_approval && matches!(action, "push" | "push_force");
     if requires_explicit_push_approval
         || validate_issue_revision_approval(&issue, head_oid).is_err()
     {
@@ -586,7 +585,11 @@ pub fn plan_ship_steps(
         .into_iter()
         .filter_map(|id| by_id.get(&id).copied())
         .collect();
-    ordered.sort_by(|a, b| b.depth.cmp(&a.depth).then_with(|| a.workspace_id.cmp(&b.workspace_id)));
+    ordered.sort_by(|a, b| {
+        b.depth
+            .cmp(&a.depth)
+            .then_with(|| a.workspace_id.cmp(&b.workspace_id))
+    });
 
     for node in ordered {
         let target = node

@@ -537,10 +537,7 @@ impl WorkspaceManager {
             if !repo.path.join(".git").exists() || repo.is_direct_folder() {
                 continue;
             }
-            cleanup_data.push(WorktreeCleanup::new(
-                worktree_path,
-                Some(repo.path.clone()),
-            ));
+            cleanup_data.push(WorktreeCleanup::new(worktree_path, Some(repo.path.clone())));
         }
 
         if !cleanup_data.is_empty() {

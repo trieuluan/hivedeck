@@ -67,7 +67,10 @@ pub fn router(deployment: DeploymentImpl) -> IntoMakeService<Router> {
         .merge(recurrent::router())
         .merge(kanban::router(&deployment))
         .merge(workspaces::router(&deployment))
-        .nest("/electron-browser", workspaces::browser::electron_host_router())
+        .nest(
+            "/electron-browser",
+            workspaces::browser::electron_host_router(),
+        )
         .merge(execution_processes::router(&deployment))
         .merge(tags::router(&deployment))
         .merge(telegram::router())

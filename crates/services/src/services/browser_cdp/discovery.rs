@@ -75,15 +75,12 @@ pub fn locate_system_chromium() -> Option<PathBuf> {
             PathBuf::from("/Applications/Chromium.app/Contents/MacOS/Chromium"),
         ];
         if let Some(home) = dirs::home_dir() {
-            candidates.push(
-                home.join("Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
-            );
-            candidates.push(
-                home.join("Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
-            );
-            candidates.push(
-                home.join("Applications/Brave Browser.app/Contents/MacOS/Brave Browser"),
-            );
+            candidates
+                .push(home.join("Applications/Google Chrome.app/Contents/MacOS/Google Chrome"));
+            candidates
+                .push(home.join("Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"));
+            candidates
+                .push(home.join("Applications/Brave Browser.app/Contents/MacOS/Brave Browser"));
             candidates.push(home.join("Applications/Chromium.app/Contents/MacOS/Chromium"));
         }
         for path in candidates {
@@ -257,8 +254,7 @@ pub async fn ensure_chromium_binary(
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(300))
         .build()?;
-    let manifest_url =
-        "https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json";
+    let manifest_url = "https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json";
     let manifest: CftKnownGoodResponse = client
         .get(manifest_url)
         .send()
@@ -385,7 +381,10 @@ mod tests {
             chrome_for_testing_platform_for("macos", "aarch64"),
             "mac-arm64"
         );
-        assert_eq!(chrome_for_testing_platform_for("macos", "x86_64"), "mac-x64");
+        assert_eq!(
+            chrome_for_testing_platform_for("macos", "x86_64"),
+            "mac-x64"
+        );
         assert_eq!(
             chrome_for_testing_platform_for("windows", "x86_64"),
             "win64"

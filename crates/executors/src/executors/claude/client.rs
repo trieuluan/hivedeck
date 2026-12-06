@@ -24,6 +24,7 @@ const EXIT_PLAN_MODE_NAME: &str = "ExitPlanMode";
 const ASK_USER_QUESTION_NAME: &str = "AskUserQuestion";
 pub const AUTO_APPROVE_CALLBACK_ID: &str = "AUTO_APPROVE_CALLBACK_ID";
 pub const STOP_GIT_CHECK_CALLBACK_ID: &str = "STOP_GIT_CHECK_CALLBACK_ID";
+pub const BASH_GUARD_CALLBACK_ID: &str = "BASH_GUARD_CALLBACK_ID";
 // Prefix for denial messages from the user, mirrors claude code CLI behavior
 const TOOL_DENY_PREFIX: &str = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). To tell you how to proceed, the user said: ";
 
@@ -32,6 +33,7 @@ pub struct ClaudeAgentClient {
     log_writer: LogWriter,
     approvals: Option<Arc<dyn ExecutorApprovalService>>,
     auto_approve: bool, // true when approvals is None
+    bash_requires_approval: bool,
     repo_context: RepoContext,
     commit_reminder_prompt: String,
     cancel: CancellationToken,
@@ -42,6 +44,7 @@ impl ClaudeAgentClient {
     pub fn new(
         log_writer: LogWriter,
         approvals: Option<Arc<dyn ExecutorApprovalService>>,
+        bash_requires_approval: bool,
         repo_context: RepoContext,
         commit_reminder_prompt: String,
         cancel: CancellationToken,
@@ -51,6 +54,7 @@ impl ClaudeAgentClient {
             log_writer,
             approvals,
             auto_approve,
+            bash_requires_approval: !auto_approve && bash_requires_approval,
             repo_context,
             commit_reminder_prompt,
             cancel,
@@ -283,6 +287,19 @@ impl ClaudeAgentClient {
         _permission_suggestions: Option<Vec<PermissionUpdate>>,
         tool_use_id: Option<String>,
     ) -> Result<PermissionResult, ExecutorError> {
+        if tool_name.eq_ignore_ascii_case("bash") {
+            let cmd = input
+                .get("command")
+                .or_else(|| input.get("cmd"))
+                .and_then(|v| v.as_str());
+            if let Some(reason) = cmd.and_then(crate::command_guard::check_dangerous_hang_command) {
+                tracing::warn!("Blocked dangerous Bash command in Claude can_use_tool: {reason}");
+                return Ok(PermissionResult::Deny {
+                    message: reason,
+                    interrupt: Some(false),
+                });
+            }
+        }
         if tool_name == ASK_USER_QUESTION_NAME {
             if let Some(latest_tool_use_id) = tool_use_id {
                 return self
@@ -342,6 +359,42 @@ impl ClaudeAgentClient {
                 serde_json::json!({
                     "decision": "block",
                     "reason": format!("{}\n{}", self.commit_reminder_prompt, status)
+                })
+            });
+        }
+
+        if callback_id == BASH_GUARD_CALLBACK_ID {
+            let cmd = input
+                .pointer("/tool_input/command")
+                .or_else(|| input.pointer("/tool_input/cmd"))
+                .or_else(|| input.get("command"))
+                .or_else(|| input.get("cmd"))
+                .and_then(|v| v.as_str());
+            if let Some(reason) = cmd.and_then(crate::command_guard::check_dangerous_hang_command) {
+                tracing::warn!("Blocked dangerous Bash command via PreToolUse hook: {reason}");
+                return Ok(serde_json::json!({
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "deny",
+                        "permissionDecisionReason": reason
+                    }
+                }));
+            }
+            return Ok(if !self.auto_approve && self.bash_requires_approval {
+                serde_json::json!({
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "ask",
+                        "permissionDecisionReason": "Forwarding to canusetool service"
+                    }
+                })
+            } else {
+                serde_json::json!({
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "allow",
+                        "permissionDecisionReason": "Approved by SDK"
+                    }
                 })
             });
         }

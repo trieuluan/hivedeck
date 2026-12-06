@@ -1,4 +1,11 @@
-import { useMemo, useCallback, useLayoutEffect, useRef, useState } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import {
@@ -35,7 +42,10 @@ import {
   resolveInlineCodeFileTarget,
   useWorkspaceFileIndex,
 } from '@/shared/hooks/useWorkspaceFileIndex';
-import { openInWorkbench } from '@/shared/stores/useWorkbenchInspectorStore';
+import {
+  openInWorkbench,
+  useWorkbenchInspectorStore,
+} from '@/shared/stores/useWorkbenchInspectorStore';
 import {
   extractPlanModeBlock,
   stripPlanModeBlock,
@@ -384,6 +394,7 @@ function renderToolUseEntry(
         description={action_type.description}
         subagentType={action_type.subagent_type}
         result={action_type.result}
+        steps={action_type.steps}
         expansionKey={expansionKey}
         status={status}
         workspaceId={workspaceWithSession?.id}
@@ -453,7 +464,9 @@ function renderToolUseEntry(
       actionType={action_type.action}
       workspaceId={workspaceWithSession?.id}
       sessionId={sessionId}
-      filePath={action_type.action === 'file_read' ? action_type.path : undefined}
+      filePath={
+        action_type.action === 'file_read' ? action_type.path : undefined
+      }
     />
   );
 }
@@ -856,7 +869,10 @@ function PlanEntry({
   status: ToolStatus;
 }) {
   const { t } = useTranslation('common');
-  const [expanded, toggle] = usePersistedExpanded(`plan:${expansionKey}`, false);
+  const [expanded, toggle] = usePersistedExpanded(
+    `plan:${expansionKey}`,
+    false
+  );
   const planKey = `artifact:${workspaceId ?? ''}:plan.md`;
   const isApprovedLocally = useUniversalPlanStore((s) =>
     workspaceId ? s.isPlanApproved(workspaceId, planKey) : false
@@ -916,7 +932,9 @@ function PlanEntry({
                   path: 'plan.md',
                   sessionId,
                   inlineContent: plan,
-                  planApprovalId: pendingApproval ? status.approval_id : undefined,
+                  planApprovalId: pendingApproval
+                    ? status.approval_id
+                    : undefined,
                 })
               }
               className="rounded border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25 transition-colors"
@@ -1171,7 +1189,9 @@ function UserMessageEntry({
         // prompt for the agent; show them as compact chips so the user's own
         // request stays clean and readable.
         const hasPlanBlock = extractPlanModeBlock(content) !== null;
-        const withoutPlan = hasPlanBlock ? stripPlanModeBlock(content) : content;
+        const withoutPlan = hasPlanBlock
+          ? stripPlanModeBlock(content)
+          : content;
         const block = extractPipelineBlock(withoutPlan);
         const body = block ? stripPipelineBlock(withoutPlan) : withoutPlan;
         return (
@@ -1373,7 +1393,9 @@ function ToolSummaryEntry({
 
   // Any tool with output can open the logs panel; file_read can open directly in Right Workbench
   const hasOutput = content && content.trim().length > 0;
-  const canOpenFile = Boolean(actionType === 'file_read' && filePath && workspaceId);
+  const canOpenFile = Boolean(
+    actionType === 'file_read' && filePath && workspaceId
+  );
 
   const handleViewContent = useCallback(() => {
     if (actionType === 'file_read' && filePath && workspaceId) {
@@ -1438,6 +1460,7 @@ function SubagentEntry({
   description,
   subagentType,
   result,
+  steps,
   expansionKey,
   status,
   workspaceId,
@@ -1446,6 +1469,13 @@ function SubagentEntry({
   description: string;
   subagentType: string | null | undefined;
   result: ToolResult | null | undefined;
+  steps?: Array<{
+    id: string;
+    kind: string;
+    label: string;
+    target: string | null;
+    status: string | null;
+  }> | null;
   expansionKey: string;
   status: ToolStatus;
   workspaceId: string | undefined;
@@ -1458,13 +1488,77 @@ function SubagentEntry({
     false
   );
 
+  const normalizedStatus: 'running' | 'success' | 'failed' | 'timed_out' =
+    status.status === 'success'
+      ? 'success'
+      : status.status === 'timed_out'
+        ? 'timed_out'
+        : status.status === 'failed' || status.status === 'denied'
+          ? 'failed'
+          : 'running';
+
+  const resultContent = useMemo(() => {
+    if (!result?.value) return null;
+    if (typeof result.value === 'string') return result.value;
+    return JSON.stringify(result.value, null, 2);
+  }, [result]);
+
+  useEffect(() => {
+    if (!workspaceId) return;
+    const tabId = `subagent:${expansionKey}`;
+    const tabs =
+      useWorkbenchInspectorStore.getState().tabsByWorkspace[workspaceId];
+    if (!tabs?.some((t) => t.id === tabId)) return;
+    useWorkbenchInspectorStore
+      .getState()
+      .updateInspectorTab(workspaceId, tabId, {
+        subagent: {
+          expansionKey,
+          description,
+          subagentType,
+          status: normalizedStatus,
+          steps,
+          resultContent,
+          sessionId,
+        },
+      });
+  }, [
+    description,
+    expansionKey,
+    normalizedStatus,
+    resultContent,
+    sessionId,
+    steps,
+    subagentType,
+    workspaceId,
+  ]);
+
+  const handleInspect = workspaceId
+    ? () => {
+        openInWorkbench(workspaceId, {
+          type: 'subagent',
+          payload: {
+            expansionKey,
+            description,
+            subagentType,
+            status: normalizedStatus,
+            steps,
+            resultContent,
+            sessionId,
+          },
+        });
+      }
+    : undefined;
+
   return (
     <ChatSubagentEntry
       description={description}
       subagentType={subagentType}
       result={result}
+      steps={steps}
       expanded={expanded}
       onToggle={hasResult || Boolean(description) ? toggle : undefined}
+      onInspect={handleInspect}
       status={status}
       workspaceId={workspaceId}
       renderMarkdown={({ content, workspaceId }) => (

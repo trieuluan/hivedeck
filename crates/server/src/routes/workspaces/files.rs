@@ -90,8 +90,7 @@ fn walk_relative_files(root: &Path, max_depth: Option<usize>, max_files: usize) 
             };
             if ft.is_dir() {
                 if SKIP_WALK_DIRS.contains(&name.as_ref())
-                    || (name == "worktrees"
-                        && dir.file_name().is_some_and(|n| n == ".claude"))
+                    || (name == "worktrees" && dir.file_name().is_some_and(|n| n == ".claude"))
                 {
                     continue;
                 }
@@ -397,21 +396,17 @@ pub async fn get_workspace_file(
         .ensure_container_exists(&workspace)
         .await?;
     let workspace_root = PathBuf::from(container_ref);
-    let base = resolve_session_base(&deployment, workspace.id, query.session_id, &workspace_root).await?;
+    let base =
+        resolve_session_base(&deployment, workspace.id, query.session_id, &workspace_root).await?;
     let repos = resolve_effective_workspace_repos(&deployment.db().pool, &workspace).await?;
     let repo_entries: Vec<(String, PathBuf)> = repos
         .into_iter()
         .map(|repo| (repo.name, repo.path))
         .collect();
 
-    let resolved = resolve_workspace_candidate_file(
-        &clean_path,
-        &workspace_root,
-        &base,
-        &repo_entries,
-        true,
-    )
-    .await?;
+    let resolved =
+        resolve_workspace_candidate_file(&clean_path, &workspace_root, &base, &repo_entries, true)
+            .await?;
 
     let content_type = MimeGuess::from_path(&resolved.canonical_path)
         .first_raw()
@@ -469,14 +464,8 @@ pub async fn get_workspace_file_content(
         canonical_path,
         repo_name,
         matched_root,
-    } = resolve_workspace_candidate_file(
-        &clean_path,
-        &workspace_root,
-        &base,
-        &repo_entries,
-        false,
-    )
-    .await?;
+    } = resolve_workspace_candidate_file(&clean_path, &workspace_root, &base, &repo_entries, false)
+        .await?;
 
     let mut display_path = canonical_path
         .strip_prefix(&matched_root)
@@ -632,7 +621,13 @@ pub async fn get_workspace_file_index(
         } else if target_dir.join(".git").exists() {
             let output = tokio::process::Command::new("git")
                 .current_dir(&target_dir)
-                .args(["ls-files", "--cached", "--others", "--exclude-standard", "-z"])
+                .args([
+                    "ls-files",
+                    "--cached",
+                    "--others",
+                    "--exclude-standard",
+                    "-z",
+                ])
                 .output()
                 .await;
             match output {

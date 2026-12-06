@@ -1081,11 +1081,8 @@ async fn list_project_workspace_lineage(
     ResponseJson<ApiResponse<Vec<super::workspaces::lineage::WorkspaceLineageNode>>>,
     ApiError,
 > {
-    let nodes = super::workspaces::lineage::load_project_lineage(
-        &deployment.db().pool,
-        project_id,
-    )
-    .await?;
+    let nodes =
+        super::workspaces::lineage::load_project_lineage(&deployment.db().pool, project_id).await?;
     Ok(ok(nodes))
 }
 
@@ -1114,8 +1111,7 @@ async fn ship_issue_handler(
     >,
     ApiError,
 > {
-    let res =
-        super::workspaces::git::ship_issue_workspaces(&deployment, issue_id, request).await?;
+    let res = super::workspaces::git::ship_issue_workspaces(&deployment, issue_id, request).await?;
     Ok(ResponseJson(res))
 }
 

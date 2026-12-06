@@ -41,6 +41,7 @@ function kindOf(entry: DisplayEntry): Kind {
       const { action_type, status, tool_name } = entryType;
       if (status.status === 'pending_approval') return 'visible';
       if (action_type.action === 'plan_presentation') return 'visible';
+      if (action_type.action === 'task_create') return 'visible';
       if (SCRIPT_TOOL_NAMES.has(tool_name)) return 'visible';
       if (
         action_type.action === 'file_read' &&

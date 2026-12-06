@@ -2956,8 +2956,7 @@ pub fn resolve_mentioned_role_on_demand(
                     && entry.name != "hivedeck"
                     && entry.roles.iter().any(|item| item == role)
                     && (entry.boards.is_empty()
-                        || board
-                            .is_some_and(|b| entry.boards.iter().any(|item| item == b)))
+                        || board.is_some_and(|b| entry.boards.iter().any(|item| item == b)))
                 {
                     push_unique_mention(&mut mcps, &entry.name);
                 }
@@ -2966,8 +2965,7 @@ pub fn resolve_mentioned_role_on_demand(
                 if skill.enabled
                     && skill.roles.iter().any(|item| item == role)
                     && (skill.boards.is_empty()
-                        || board
-                            .is_some_and(|b| skill.boards.iter().any(|item| item == b)))
+                        || board.is_some_and(|b| skill.boards.iter().any(|item| item == b)))
                 {
                     push_unique_mention(&mut skills, &skill.name);
                 }
@@ -3020,8 +3018,8 @@ fn append_expanded_tag_content(
         }
         out.push_str(trimmed);
 
-        let skipped_ws = trailing_prompt.len()
-            - trailing_prompt.trim_start_matches([' ', '\t']).len();
+        let skipped_ws =
+            trailing_prompt.len() - trailing_prompt.trim_start_matches([' ', '\t']).len();
         let after_ws = &trailing_prompt[skipped_ws..];
         if !after_ws.is_empty() && !after_ws.starts_with('\n') {
             out.push_str("\n\n");
@@ -4299,7 +4297,8 @@ mod tests {
 
     #[test]
     fn tag_mentions_extract_and_expand_multiline_cleanly() {
-        let prompt = "Kiểm tra @[tag:bug_analysis] trong @[file:src/main.rs] cùng @[tag:missing_tag]";
+        let prompt =
+            "Kiểm tra @[tag:bug_analysis] trong @[file:src/main.rs] cùng @[tag:missing_tag]";
         let extracted = extract_prompt_mentions(prompt);
         assert_eq!(extracted.tags, vec!["bug_analysis", "missing_tag"]);
         assert_eq!(extracted.files, vec!["src/main.rs"]);

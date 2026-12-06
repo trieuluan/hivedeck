@@ -169,17 +169,13 @@ impl StandardCodingAgentExecutor for Antigravity {
             current_dir.to_path_buf(),
             entry_index_provider.clone(),
         );
-        let h2 = normalize_agy_stderr_logs(msg_store, entry_index_provider);
+        let h2 = normalize_agy_stderr_logs(msg_store.clone(), entry_index_provider);
 
-        vec![h1, h2]
+        crate::logs::wrap_normalizer_handles(msg_store, vec![h1, h2])
     }
 
     fn default_mcp_config_path(&self) -> Option<std::path::PathBuf> {
-        dirs::home_dir().map(|home| {
-            home.join(".gemini")
-                .join("config")
-                .join("mcp_config.json")
-        })
+        dirs::home_dir().map(|home| home.join(".gemini").join("config").join("mcp_config.json"))
     }
 
     fn get_preset_options(&self) -> ExecutorConfig {
@@ -744,6 +740,7 @@ fn build_agy_tool_action(
                     description,
                     subagent_type,
                     result: output.map(ToolResult::markdown),
+                    steps: None,
                 },
                 content,
             )
@@ -753,8 +750,7 @@ fn build_agy_tool_action(
                 p_ref,
                 &["ServerName", "server_name", "server", "mcp_server"],
             );
-            let mcp_tool =
-                extract_str_param(p_ref, &["ToolName", "tool_name", "tool", "name"]);
+            let mcp_tool = extract_str_param(p_ref, &["ToolName", "tool_name", "tool", "name"]);
             let formatted_name = match (server, mcp_tool) {
                 (Some(s), Some(t)) => format!("mcp:{s}:{t}"),
                 (None, Some(t)) => format!("mcp:{t}"),
@@ -980,6 +976,7 @@ mod tests {
                 description,
                 subagent_type,
                 result,
+                ..
             } => {
                 assert_eq!(subagent_type.as_deref(), Some("research"));
                 assert_eq!(description, "Codebase Researcher — Inspect executors");
@@ -1081,11 +1078,8 @@ fn inject_agy_workspace_mcp(
     std::fs::create_dir_all(&agents_dir)?;
     let config_path = agents_dir.join("mcp_config.json");
     let existing = std::fs::read_to_string(&config_path).ok();
-    let merged = crate::mcp_registry::antigravity_config(
-        servers,
-        existing.as_deref(),
-        Some(resolved_vars),
-    );
+    let merged =
+        crate::mcp_registry::antigravity_config(servers, existing.as_deref(), Some(resolved_vars));
     std::fs::write(&config_path, merged)?;
     ensure_git_info_exclude(workspace_dir, ".agents/mcp_config.json");
     Ok(())

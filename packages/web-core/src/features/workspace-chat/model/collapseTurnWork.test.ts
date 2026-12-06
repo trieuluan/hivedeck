@@ -182,4 +182,35 @@ describe('collapseTurnWork', () => {
       'assistant_message',
     ]);
   });
+
+  it('keeps task_create subagent cards outside aggregated work groups', () => {
+    const entries: DisplayEntry[] = [
+      user('Implement backup'),
+      tool(),
+      edit('src/mod.rs'),
+      entry(
+        {
+          type: 'tool_use',
+          tool_name: 'Task',
+          action_type: {
+            action: 'task_create',
+            description: 'Implement backup backend',
+            subagent_type: 'general-purpose',
+            result: null,
+            steps: null,
+          },
+          status: { status: 'success' },
+        },
+        'Implement backup backend'
+      ),
+      answer('Working on it'),
+    ];
+    const out = collapseTurnWork(entries, { collapseLastTurn: true });
+    expect(types(out)).toEqual([
+      'user_message',
+      'AGGREGATED_WORK_GROUP',
+      'tool_use',
+      'assistant_message',
+    ]);
+  });
 });

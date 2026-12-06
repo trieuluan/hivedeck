@@ -49,7 +49,9 @@ pub(crate) fn normalize_logs(
     let h1 = normalize_stderr_logs(msg_store.clone(), entry_index.clone());
 
     let worktree_path = worktree_path.to_path_buf();
+    let msg_store_stdout = msg_store.clone();
     let h2 = tokio::spawn(async move {
+        let msg_store = msg_store_stdout;
         let mut stored_session_id = false;
         let mut state = LogState::new(entry_index.clone(), msg_store.clone());
 
@@ -194,7 +196,7 @@ pub(crate) fn normalize_logs(
         }
     });
 
-    vec![h1, h2]
+    crate::logs::wrap_normalizer_handles(msg_store, vec![h1, h2])
 }
 
 fn parse_event(line: &str) -> Option<OpencodeExecutorEvent> {
@@ -1128,26 +1130,25 @@ impl ToolCallState {
                                 if unified_diff.is_none()
                                     && (v.old_string.is_some() || v.new_string.is_some())
                                 {
-                                    *unified_diff = Some(workspace_utils::diff::create_unified_diff(
-                                        &v.file_path,
-                                        v.old_string.as_deref().unwrap_or(""),
-                                        v.new_string.as_deref().unwrap_or(""),
-                                    ));
+                                    *unified_diff =
+                                        Some(workspace_utils::diff::create_unified_diff(
+                                            &v.file_path,
+                                            v.old_string.as_deref().unwrap_or(""),
+                                            v.new_string.as_deref().unwrap_or(""),
+                                        ));
                                 }
                             }
                         }
                     }
                 }
                 if file_path.is_none()
-                    && let Some(p) = metadata
-                        .as_ref()
-                        .and_then(|m| {
-                            extract_file_path_from_permission_metadata(m).or_else(|| {
-                                m.get("filediff")
-                                    .and_then(|fd| fd.get("file"))
-                                    .and_then(Value::as_str)
-                            })
+                    && let Some(p) = metadata.as_ref().and_then(|m| {
+                        extract_file_path_from_permission_metadata(m).or_else(|| {
+                            m.get("filediff")
+                                .and_then(|fd| fd.get("file"))
+                                .and_then(Value::as_str)
                         })
+                    })
                 {
                     *file_path = Some(p.to_string());
                 }
@@ -1412,6 +1413,7 @@ impl ToolCallState {
                 result: output
                     .as_deref()
                     .map(|o| ToolResult::markdown(o.to_string())),
+                steps: None,
             },
             ToolData::Question { questions } => ActionType::AskUserQuestion {
                 questions: questions.clone(),

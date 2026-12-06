@@ -157,9 +157,9 @@ impl StandardCodingAgentExecutor for Amp {
         );
 
         // Process stderr logs using the standard stderr processor
-        let h2 = normalize_stderr_logs(msg_store, entry_index_provider);
+        let h2 = normalize_stderr_logs(msg_store.clone(), entry_index_provider);
 
-        vec![h1, h2]
+        crate::logs::wrap_normalizer_handles(msg_store, vec![h1, h2])
     }
 
     // MCP configuration methods

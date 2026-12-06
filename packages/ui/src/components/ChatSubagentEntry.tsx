@@ -15,6 +15,14 @@ export interface ChatSubagentResultLike {
   value?: unknown | null;
 }
 
+export interface ChatSubagentStepLike {
+  id: string;
+  kind: string;
+  label: string;
+  target?: string | null;
+  status?: string | null;
+}
+
 export interface ChatSubagentEntryRenderProps {
   content: string;
   workspaceId?: string;
@@ -24,8 +32,10 @@ interface ChatSubagentEntryProps {
   description: string;
   subagentType?: string | null;
   result?: ChatSubagentResultLike | null;
+  steps?: ChatSubagentStepLike[] | null;
   expanded?: boolean;
   onToggle?: () => void;
+  onInspect?: () => void;
   className?: string;
   status?: ToolStatusLike;
   workspaceId?: string;
@@ -41,8 +51,10 @@ export function ChatSubagentEntry({
   description,
   subagentType,
   result,
+  steps,
   expanded = false,
   onToggle,
+  onInspect,
   className,
   status,
   workspaceId,
@@ -109,22 +121,28 @@ export function ChatSubagentEntry({
   }, [result]);
 
   // Determine if we have content to show (description while running, or output when finished)
-  const hasContent = Boolean(resultContent || description);
-  const isInteractive = Boolean(onToggle && hasContent);
+  const hasSteps = Boolean(steps && steps.length > 0);
+  const lastStep = hasSteps ? steps![steps!.length - 1] : null;
+  const isRunning =
+    status?.status === 'created' || status?.status === 'pending_approval';
+  const hasContent = Boolean(resultContent || description || hasSteps);
+  const primaryAction = onInspect ?? onToggle;
+  const isInteractive = Boolean(primaryAction && hasContent);
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!isInteractive || event.target !== event.currentTarget) return;
     if (event.key !== 'Enter' && event.key !== ' ') return;
     event.preventDefault();
-    onToggle?.();
+    primaryAction?.();
   };
 
   return (
     <div
       className={cn(
-        'rounded-sm border overflow-hidden',
+        'rounded-sm border overflow-hidden transition-colors',
         isErrorStatus && 'border-error bg-error/5',
-        status?.status === 'success' && 'border-success/50',
-        !isErrorStatus && status?.status !== 'success' && 'border-border',
+        status?.status === 'success' && 'border-success/40 bg-success/[0.03]',
+        !isErrorStatus && status?.status !== 'success' && 'border-border bg-secondary/20',
+        isInteractive && 'hover:border-high/30',
         className
       )}
     >
@@ -136,10 +154,10 @@ export function ChatSubagentEntry({
           status?.status === 'success' && 'bg-success/5',
           isInteractive && 'cursor-pointer'
         )}
-        onClick={isInteractive ? onToggle : undefined}
+        onClick={isInteractive ? primaryAction : undefined}
         onKeyDown={handleKeyDown}
         role={isInteractive ? 'button' : undefined}
-        aria-expanded={isInteractive ? expanded : undefined}
+        aria-expanded={!onInspect && isInteractive ? expanded : undefined}
         tabIndex={isInteractive ? 0 : undefined}
         data-scroll-anchor-target={isInteractive ? '' : undefined}
       >
@@ -152,18 +170,39 @@ export function ChatSubagentEntry({
               {formattedType}
             </span>
             {StatusIcon}
+            {hasSteps ? (
+              <span className="text-[11px] text-low">
+                · {steps!.length} bước
+              </span>
+            ) : isRunning ? (
+              <span className="text-[11px] text-low">· Đang xử lý ngầm...</span>
+            ) : resultContent ? (
+              <span className="text-[11px] text-low">· Có kết quả</span>
+            ) : null}
           </div>
           <span className="text-sm text-normal truncate block">
             {description}
           </span>
+          {hasSteps && lastStep && (
+            <span className="text-[11px] text-low truncate block mt-0.5 font-ibm-plex-mono">
+              {lastStep.label}
+              {lastStep.target ? `: ${lastStep.target}` : ''}
+            </span>
+          )}
         </div>
-        {isInteractive && (
-          <CaretDownIcon
-            className={cn(
-              'size-icon-xs shrink-0 text-low transition-transform',
-              !expanded && '-rotate-90'
-            )}
-          />
+        {onInspect ? (
+          <span className="text-xs text-brand shrink-0 font-medium">
+            Xem chi tiết ›
+          </span>
+        ) : (
+          isInteractive && (
+            <CaretDownIcon
+              className={cn(
+                'size-icon-xs shrink-0 text-low transition-transform',
+                !expanded && '-rotate-90'
+              )}
+            />
+          )
         )}
       </div>
 

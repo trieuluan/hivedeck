@@ -6,15 +6,22 @@ import {
   ArrowSquareOutIcon,
   AtIcon,
   CheckIcon,
+  CheckCircleIcon,
   ClipboardTextIcon,
   CopyIcon,
+  CpuIcon,
   DownloadSimpleIcon,
+  FileTextIcon,
   GlobeIcon,
+  MagnifyingGlassIcon,
   MagnifyingGlassMinusIcon,
   MagnifyingGlassPlusIcon,
   PaperclipIcon,
   PencilSimpleIcon,
   SpinnerIcon,
+  TerminalWindowIcon,
+  WrenchIcon,
+  XCircleIcon,
 } from '@phosphor-icons/react';
 import { WorkspaceFolderExplorer } from './WorkspaceFolderExplorer';
 import {
@@ -43,7 +50,10 @@ import { formatWorkspaceChatFileMention } from '@/shared/lib/workspaceChatMentio
 import { workspaceFileImageUrl } from '@/shared/lib/imagePath';
 import { makeLocalApiRequest } from '@/shared/lib/localApiTransport';
 import { cn } from '@/shared/lib/utils';
-import { useDiffs, useWorkspaceDiffStore } from '@/shared/stores/useWorkspaceDiffStore';
+import {
+  useDiffs,
+  useWorkspaceDiffStore,
+} from '@/shared/stores/useWorkspaceDiffStore';
 import { useDiffViewMode } from '@/shared/stores/useDiffViewStore';
 import {
   RIGHT_MAIN_PANEL_MODES,
@@ -61,7 +71,10 @@ import {
   useWorkspaceFileIndex,
 } from '@/shared/hooks/useWorkspaceFileIndex';
 import { useUniversalPlanStore } from '@/shared/stores/useUniversalPlanStore';
-import { getPlanWorkflowMeta, isPlanArtifactPath } from '@/shared/lib/planWorkflow';
+import {
+  getPlanWorkflowMeta,
+  isPlanArtifactPath,
+} from '@/shared/lib/planWorkflow';
 import { kanbanApi } from '@/shared/lib/api';
 import { useOpenInEditor } from '@/shared/hooks/useOpenInEditor';
 import { useWorkspaceRepo } from '@/shared/hooks/useWorkspaceRepo';
@@ -86,9 +99,7 @@ interface WorkbenchInspectorContainerProps {
 
 function findMatchingDiffForPath(diffs: Diff[], rawPath: string): Diff | null {
   const clean = rawPath.replace(/^file:\/\//, '').split(/[?#]/)[0] ?? rawPath;
-  const exact = diffs.find(
-    (d) => d.newPath === clean || d.oldPath === clean
-  );
+  const exact = diffs.find((d) => d.newPath === clean || d.oldPath === clean);
   if (exact) return exact;
 
   const normalized = clean.replace(/^\/+/, '');
@@ -165,8 +176,7 @@ function InlineImageViewer({
       const response = await makeLocalApiRequest(src, { cache: 'no-store' });
       if (!response.ok) return;
       const blob = await response.blob();
-      const filename =
-        tab.title || `screenshot-${Date.now().toString(36)}.png`;
+      const filename = tab.title || `screenshot-${Date.now().toString(36)}.png`;
       const file = new File([blob], filename, {
         type: blob.type || tab.mime || 'image/png',
       });
@@ -272,9 +282,7 @@ function InlineImageViewer({
               type="button"
               onClick={() => {
                 setZoomMode('actual');
-                setZoomScale((s) =>
-                  Math.min(3, Number((s + 0.25).toFixed(2)))
-                );
+                setZoomScale((s) => Math.min(3, Number((s + 0.25).toFixed(2))));
               }}
               aria-label="Phóng to"
               title="Phóng to"
@@ -295,7 +303,10 @@ function InlineImageViewer({
               {attaching ? (
                 <SpinnerIcon className="size-3.5 animate-spin" />
               ) : attachedOk ? (
-                <CheckIcon className="size-3.5 text-emerald-400" weight="bold" />
+                <CheckIcon
+                  className="size-3.5 text-emerald-400"
+                  weight="bold"
+                />
               ) : (
                 <PaperclipIcon className="size-3.5" />
               )}
@@ -378,7 +389,9 @@ function InlineImageViewer({
           )}
         >
           {loadError || !src ? (
-            <div className="text-xs text-error">Không thể tải ảnh xem trước.</div>
+            <div className="text-xs text-error">
+              Không thể tải ảnh xem trước.
+            </div>
           ) : (
             <img
               src={src}
@@ -475,10 +488,13 @@ function InlineArtifactDocViewer({
   );
 
   const hasDiskFile =
-    !tab.inlineContent ||
-    artifactFiles.some((f) => f.path === tab.path);
+    !tab.inlineContent || artifactFiles.some((f) => f.path === tab.path);
 
-  const { data: fetchedContent, isLoading, error } = useQuery<string>({
+  const {
+    data: fetchedContent,
+    isLoading,
+    error,
+  } = useQuery<string>({
     queryKey: ['workbench-artifact-text', issueId, tab.path],
     queryFn: async () => {
       const response = await fetch(fileUrl(issueId, tab.path), {
@@ -721,7 +737,10 @@ function InlineArtifactDocViewer({
             >
               {copied ? (
                 <>
-                  <CheckIcon className="size-3.5 text-emerald-400" weight="bold" />
+                  <CheckIcon
+                    className="size-3.5 text-emerald-400"
+                    weight="bold"
+                  />
                   <span className="text-emerald-400">Đã copy</span>
                 </>
               ) : (
@@ -897,25 +916,26 @@ function InlineWorkspaceFileViewer({
   }, [effectiveSubMode, isWorkspaceRunning, queryClient, refetch, workspaceId]);
 
   const resolveCodeFile = useMemo(
-    () => (rawCode: string): MarkdownResolvedCodeFile | null => {
-      const target = resolveInlineCodeFileTarget(rawCode, {
-        findMatchingDiffPath: (candidatePath) => {
-          const match = findMatchingDiffForPath(diffs, candidatePath);
-          return match?.newPath ?? match?.oldPath ?? null;
-        },
-        lookup: fileIndexLookup,
-      });
-      if (!target) return null;
-      const hashMatch = /#L(\d+)/i.exec(target);
-      const path = hashMatch ? target.slice(0, hashMatch.index) : target;
-      const lineStart = hashMatch
-        ? Number.parseInt(hashMatch[1], 10)
-        : undefined;
-      return {
-        path,
-        ...(lineStart && Number.isFinite(lineStart) ? { lineStart } : {}),
-      };
-    },
+    () =>
+      (rawCode: string): MarkdownResolvedCodeFile | null => {
+        const target = resolveInlineCodeFileTarget(rawCode, {
+          findMatchingDiffPath: (candidatePath) => {
+            const match = findMatchingDiffForPath(diffs, candidatePath);
+            return match?.newPath ?? match?.oldPath ?? null;
+          },
+          lookup: fileIndexLookup,
+        });
+        if (!target) return null;
+        const hashMatch = /#L(\d+)/i.exec(target);
+        const path = hashMatch ? target.slice(0, hashMatch.index) : target;
+        const lineStart = hashMatch
+          ? Number.parseInt(hashMatch[1], 10)
+          : undefined;
+        return {
+          path,
+          ...(lineStart && Number.isFinite(lineStart) ? { lineStart } : {}),
+        };
+      },
     [diffs, fileIndexLookup]
   );
 
@@ -942,7 +962,8 @@ function InlineWorkspaceFileViewer({
     [actualTheme, tab.path]
   );
 
-  const displayPath = fileResponse?.display_path || matchedDiff?.newPath || tab.path;
+  const displayPath =
+    fileResponse?.display_path || matchedDiff?.newPath || tab.path;
   const copySource =
     effectiveSubMode === 'diff'
       ? (matchedDiff?.newContent ?? '')
@@ -960,7 +981,8 @@ function InlineWorkspaceFileViewer({
     const endLine = selectedCodeLines?.end ?? tab.lineEnd;
     const refText = formatWorkspaceChatFileMention(displayPath, {
       singleRepoName: repos.length === 1 ? repos[0].name : null,
-      defaultWorkingDir: repos.length === 1 ? repos[0].default_working_dir : null,
+      defaultWorkingDir:
+        repos.length === 1 ? repos[0].default_working_dir : null,
       lineStart: startLine,
       lineEnd: endLine,
     });
@@ -1179,7 +1201,10 @@ function InlineWorkspaceFileViewer({
             >
               {copied ? (
                 <>
-                  <CheckIcon className="size-3.5 text-emerald-400" weight="bold" />
+                  <CheckIcon
+                    className="size-3.5 text-emerald-400"
+                    weight="bold"
+                  />
                   <span className="text-emerald-400">Đã copy</span>
                 </>
               ) : (
@@ -1282,6 +1307,205 @@ function InlineWorkspaceFileViewer({
   );
 }
 
+function InlineSubagentInspector({ tab }: { tab: WorkbenchInspectorTab }) {
+  const { theme } = useTheme();
+  const actualTheme = getActualTheme(theme);
+  const subagent = tab.subagent;
+  const steps = subagent?.steps ?? [];
+  const hasSteps = steps.length > 0;
+  const isRunning = subagent?.status === 'running';
+  const hasResult = Boolean(subagent?.resultContent);
+
+  const [activeSubTab, setActiveSubTab] = useState<
+    'steps' | 'prompt' | 'output'
+  >(hasSteps ? 'steps' : hasResult ? 'output' : 'prompt');
+
+  useEffect(() => {
+    if (!hasSteps && activeSubTab === 'steps') {
+      setActiveSubTab(hasResult ? 'output' : 'prompt');
+    }
+  }, [activeSubTab, hasResult, hasSteps]);
+
+  if (!subagent) {
+    return (
+      <div className="p-double text-xs text-low">
+        Không có dữ liệu subagent.
+      </div>
+    );
+  }
+
+  const renderStepIcon = (kind: string) => {
+    switch (kind) {
+      case 'read':
+        return <FileTextIcon className="size-3.5 text-sky-400 shrink-0" />;
+      case 'edit':
+        return (
+          <PencilSimpleIcon className="size-3.5 text-amber-400 shrink-0" />
+        );
+      case 'command':
+        return (
+          <TerminalWindowIcon className="size-3.5 text-emerald-400 shrink-0" />
+        );
+      case 'search':
+        return (
+          <MagnifyingGlassIcon className="size-3.5 text-violet-400 shrink-0" />
+        );
+      case 'web':
+        return <GlobeIcon className="size-3.5 text-cyan-400 shrink-0" />;
+      default:
+        return <WrenchIcon className="size-3.5 text-low shrink-0" />;
+    }
+  };
+
+  return (
+    <div className="h-full min-h-0 flex flex-col bg-primary">
+      <div className="px-base py-base border-b border-border flex flex-col gap-1.5 bg-secondary/20">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <CpuIcon className="size-4 text-brand shrink-0" />
+            <span className="text-xs font-semibold uppercase tracking-wide text-low">
+              {subagent.subagentType || 'Subagent'}
+            </span>
+          </div>
+          <span
+            className={cn(
+              'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium shrink-0',
+              subagent.status === 'running' &&
+                'bg-amber-500/15 text-amber-300 border border-amber-500/30',
+              subagent.status === 'success' &&
+                'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30',
+              (subagent.status === 'failed' ||
+                subagent.status === 'timed_out') &&
+                'bg-error/15 text-error border border-error/30'
+            )}
+          >
+            {subagent.status === 'running' && (
+              <SpinnerIcon className="size-3 animate-spin" />
+            )}
+            {subagent.status === 'success' && (
+              <CheckCircleIcon className="size-3" weight="fill" />
+            )}
+            {(subagent.status === 'failed' ||
+              subagent.status === 'timed_out') && (
+              <XCircleIcon className="size-3" weight="fill" />
+            )}
+            {subagent.status === 'running'
+              ? 'Đang chạy'
+              : subagent.status === 'success'
+                ? 'Hoàn thành'
+                : subagent.status === 'timed_out'
+                  ? 'Quá thời gian'
+                  : 'Thất bại'}
+          </span>
+        </div>
+        <div className="text-sm font-medium text-high break-words">
+          {subagent.description}
+        </div>
+      </div>
+
+      <div className="px-base py-1.5 border-b border-border flex items-center gap-1 bg-secondary/10">
+        {hasSteps && (
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('steps')}
+            className={cn(
+              'px-2 py-1 rounded text-xs font-medium transition-colors',
+              activeSubTab === 'steps'
+                ? 'bg-brand text-white'
+                : 'text-low hover:text-high hover:bg-secondary/40'
+            )}
+          >
+            Hoạt động ({steps.length})
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('prompt')}
+          className={cn(
+            'px-2 py-1 rounded text-xs font-medium transition-colors',
+            activeSubTab === 'prompt'
+              ? 'bg-brand text-white'
+              : 'text-low hover:text-high hover:bg-secondary/40'
+          )}
+        >
+          Prompt giao việc
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('output')}
+          className={cn(
+            'px-2 py-1 rounded text-xs font-medium transition-colors',
+            activeSubTab === 'output'
+              ? 'bg-brand text-white'
+              : 'text-low hover:text-high hover:bg-secondary/40'
+          )}
+        >
+          Kết quả
+        </button>
+      </div>
+
+      <div className="flex-1 min-h-0 overflow-y-auto p-base">
+        {activeSubTab === 'steps' && hasSteps ? (
+          <div className="flex flex-col gap-1.5">
+            {steps.map((step) => (
+              <div
+                key={step.id}
+                className="flex items-start justify-between gap-2 rounded-sm border border-border bg-secondary/20 px-2.5 py-2"
+              >
+                <div className="flex items-start gap-2 min-w-0 flex-1">
+                  <div className="mt-0.5">{renderStepIcon(step.kind)}</div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-medium text-high">
+                      {step.label}
+                    </div>
+                    {step.target && (
+                      <div className="text-[11px] text-low font-ibm-plex-mono break-all mt-0.5">
+                        {step.target}
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <span
+                  className={cn(
+                    'text-[11px] shrink-0 font-medium',
+                    step.status === 'done' && 'text-emerald-400',
+                    step.status === 'failed' && 'text-error',
+                    (!step.status || step.status === 'running') &&
+                      'text-amber-300'
+                  )}
+                >
+                  {step.status === 'done'
+                    ? '✓ Xong'
+                    : step.status === 'failed'
+                      ? '✕ Lỗi'
+                      : 'Đang chạy...'}
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : activeSubTab === 'prompt' ? (
+          <div className="rounded-sm border border-border bg-secondary/20 p-3 text-xs text-normal whitespace-pre-wrap break-words leading-relaxed">
+            {subagent.description}
+          </div>
+        ) : subagent.resultContent ? (
+          <div className="prose prose-sm dark:prose-invert max-w-none">
+            <MarkdownPreview
+              content={subagent.resultContent}
+              theme={actualTheme}
+            />
+          </div>
+        ) : (
+          <div className="text-xs text-low py-4 text-center">
+            {isRunning
+              ? 'Subagent đang chạy, chưa có kết quả cuối cùng...'
+              : 'Subagent không trả về nội dung kết quả.'}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function WorkbenchInspectorContainer({
   workspaceId,
   className,
@@ -1304,7 +1528,10 @@ export function WorkbenchInspectorContainer({
 
   if (!activeTab) {
     return (
-      <WorkspaceFolderExplorer workspaceId={workspaceId} className={className} />
+      <WorkspaceFolderExplorer
+        workspaceId={workspaceId}
+        className={className}
+      />
     );
   }
 
@@ -1315,7 +1542,9 @@ export function WorkbenchInspectorContainer({
 
   return (
     <div className={cn('h-full min-h-0 min-w-0 flex flex-col', className)}>
-      {showAsImage ? (
+      {activeTab.kind === 'subagent' ? (
+        <InlineSubagentInspector key={activeTab.id} tab={activeTab} />
+      ) : showAsImage ? (
         <InlineImageViewer
           key={activeTab.id}
           workspaceId={workspaceId}

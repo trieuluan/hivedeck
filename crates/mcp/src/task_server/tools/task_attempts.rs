@@ -176,10 +176,11 @@ impl McpServer {
 
         let (linked_issue, issue_prompt, issue_plan_first) = if let Some(issue_id) = issue_id {
             let issue_url = self.url(&format!("/api/issues/{issue_id}"));
-            let mut issue: api_types::Issue = match self.send_json(self.client.get(&issue_url)).await {
-                Ok(issue) => issue,
-                Err(e) => return Ok(Self::tool_error(e)),
-            };
+            let mut issue: api_types::Issue =
+                match self.send_json(self.client.get(&issue_url)).await {
+                    Ok(issue) => issue,
+                    Err(e) => return Ok(Self::tool_error(e)),
+                };
 
             let existing_plan_workflow = issue.extension_metadata.get("plan_workflow");
             let existing_enabled = existing_plan_workflow

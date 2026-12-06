@@ -321,7 +321,9 @@ impl StandardCodingAgentExecutor for CursorAgent {
 
         // Process Cursor stdout JSONL with typed serde models
         let current_dir = worktree_path.to_path_buf();
+        let msg_store_stdout = msg_store.clone();
         let h2 = tokio::spawn(async move {
+            let msg_store = msg_store_stdout;
             let mut lines = msg_store.stdout_lines_stream();
 
             // Assistant streaming coalescer state
@@ -610,7 +612,7 @@ impl StandardCodingAgentExecutor for CursorAgent {
             }
         });
 
-        vec![h1, h2]
+        crate::logs::wrap_normalizer_handles(msg_store, vec![h1, h2])
     }
 
     fn default_mcp_config_path(&self) -> Option<std::path::PathBuf> {
@@ -1100,12 +1102,21 @@ impl CursorToolCall {
                     summary,
                 )
             }
-            CursorToolCall::Unknown { .. } => (
-                ActionType::Other {
-                    description: format!("Tool: {}", self.get_name()),
-                },
-                self.get_name().to_string(),
-            ),
+            CursorToolCall::Unknown { .. } => {
+                let name = self.get_name();
+                if let Some(task_action) =
+                    crate::logs::try_subagent_action_from_tool(name, None, None)
+                {
+                    (task_action, name.to_string())
+                } else {
+                    (
+                        ActionType::Other {
+                            description: format!("Tool: {}", name),
+                        },
+                        name.to_string(),
+                    )
+                }
+            }
         }
     }
 }

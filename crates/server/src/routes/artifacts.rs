@@ -466,21 +466,22 @@ async fn preview_file(
     let trimmed_rel = rel_path.trim_start_matches(['/', '\\']);
     let root = utils::path::artifacts_dir().map_err(io_error)?;
 
-    let issue_id = IssueWorkspace::find_issue_and_project_by_workspace(
-        &deployment.db().pool,
-        workspace_id,
-    )
-    .await
-    .ok()
-    .flatten()
-    .map(|(iid, _)| iid);
+    let issue_id =
+        IssueWorkspace::find_issue_and_project_by_workspace(&deployment.db().pool, workspace_id)
+            .await
+            .ok()
+            .flatten()
+            .map(|(iid, _)| iid);
 
     let mut candidates = Vec::new();
     if let Some(iid) = issue_id {
         candidates.push(root.join(iid.to_string()).join(workspace_id.to_string()));
         candidates.push(root.join(iid.to_string()));
     }
-    candidates.push(root.join(workspace_id.to_string()).join(workspace_id.to_string()));
+    candidates.push(
+        root.join(workspace_id.to_string())
+            .join(workspace_id.to_string()),
+    );
     candidates.push(root.join(workspace_id.to_string()));
 
     let mut target: Option<PathBuf> = None;
@@ -508,13 +509,18 @@ async fn preview_file(
         .oneshot(request.map(Body::new))
         .await
         .unwrap_or_else(|error| match error {});
-    Ok(sandboxed_preview_response(response.into_response(), &target))
+    Ok(sandboxed_preview_response(
+        response.into_response(),
+        &target,
+    ))
 }
 
 pub fn preview_router(deployment: &crate::DeploymentImpl) -> Router {
     Router::new()
         .route("/{workspace_id}/{*rel_path}", get(preview_file))
-        .layer(axum::middleware::from_fn(crate::middleware::log_server_errors))
+        .layer(axum::middleware::from_fn(
+            crate::middleware::log_server_errors,
+        ))
         .with_state(deployment.clone())
 }
 

@@ -99,10 +99,7 @@ impl McpServer {
 }
 
 impl McpServer {
-    fn resolve_preview_workspace_id(
-        &self,
-        explicit: Option<Uuid>,
-    ) -> Result<Uuid, ToolError> {
+    fn resolve_preview_workspace_id(&self, explicit: Option<Uuid>) -> Result<Uuid, ToolError> {
         explicit
             .or(self.default_workspace_id)
             .or_else(|| self.scoped_workspace_id())

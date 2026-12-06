@@ -271,9 +271,7 @@ fn is_loopback_url(raw: &str) -> bool {
     matches!(
         parsed.host_str(),
         Some("localhost" | "127.0.0.1" | "0.0.0.0" | "::1" | "[::1]")
-    ) || parsed
-        .host_str()
-        .is_some_and(|h| h.ends_with(".localhost"))
+    ) || parsed.host_str().is_some_and(|h| h.ends_with(".localhost"))
 }
 
 async fn resolve_project_and_issue(
@@ -291,7 +289,9 @@ async fn resolve_project_and_issue(
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum BrowserWsCommand {
-    SetEngineMode { mode: String },
+    SetEngineMode {
+        mode: String,
+    },
     BridgeStatus {
         active: bool,
         url: Option<String>,
@@ -304,7 +304,9 @@ enum BrowserWsCommand {
         #[serde(default)]
         error: Option<String>,
     },
-    Navigate { url: String },
+    Navigate {
+        url: String,
+    },
     Reload,
     Back,
     Forward,
@@ -332,8 +334,12 @@ enum BrowserWsCommand {
         modifiers: i64,
         windows_virtual_key_code: Option<i64>,
     },
-    Paste { text: String },
-    TakeOver { active: bool },
+    Paste {
+        text: String,
+    },
+    TakeOver {
+        active: bool,
+    },
     Screenshot {
         filename: Option<String>,
         #[serde(default)]
@@ -608,9 +614,7 @@ async fn handle_browser_ws(
     }
 
     bridge_entry.iframe_active.store(false, Ordering::SeqCst);
-    if cdp_subscribed
-        && let Some(ref s) = cdp_session
-    {
+    if cdp_subscribed && let Some(ref s) = cdp_session {
         s.unsubscribe_ui().await;
     }
     Ok(())
@@ -660,11 +664,16 @@ async fn save_ui_screenshot(
         .map_err(|e| ApiError::BadRequest(format!("Invalid base64 PNG: {e}")))?;
     let (name, path) = write_screenshot_png(workspace.id, issue_id, req.filename, &png).await?;
     let bridge_entry = bridge_entry_for(workspace.id).await;
-    let _ = bridge_entry.control_tx.send(BridgeControlEvent::ScreenshotSaved {
-        name: name.clone(),
-        path: path.clone(),
-    });
-    Ok(Json(ApiResponse::success(SaveScreenshotResponse { name, path })))
+    let _ = bridge_entry
+        .control_tx
+        .send(BridgeControlEvent::ScreenshotSaved {
+            name: name.clone(),
+            path: path.clone(),
+        });
+    Ok(Json(ApiResponse::success(SaveScreenshotResponse {
+        name,
+        path,
+    })))
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -734,26 +743,12 @@ pub enum BrowserRpcRequest {
 pub enum BrowserRpcResponse {
     State(BrowserStateSnapshot),
     Snapshot(SnapshotResult),
-    Coords {
-        x: f64,
-        y: f64,
-    },
-    Ok {
-        ok: bool,
-    },
-    Console {
-        entries: Vec<ConsoleLogEntry>,
-    },
-    Network {
-        errors: Vec<NetworkErrorEntry>,
-    },
-    Eval {
-        value: Value,
-    },
-    Screenshot {
-        name: String,
-        path: String,
-    },
+    Coords { x: f64, y: f64 },
+    Ok { ok: bool },
+    Console { entries: Vec<ConsoleLogEntry> },
+    Network { errors: Vec<NetworkErrorEntry> },
+    Eval { value: Value },
+    Screenshot { name: String, path: String },
 }
 
 async fn write_screenshot_png(
@@ -846,9 +841,9 @@ async fn route_bridge_rpc(
         BrowserRpcRequest::Open { .. } | BrowserRpcRequest::Screenshot { .. } => {
             Err(ApiError::BadRequest("Handled separately".into()))
         }
-        BrowserRpcRequest::Resize { .. } => {
-            Err(ApiError::BadRequest("Resize requires Electron host or standalone CDP".into()))
-        }
+        BrowserRpcRequest::Resize { .. } => Err(ApiError::BadRequest(
+            "Resize requires Electron host or standalone CDP".into(),
+        )),
     }
 }
 
@@ -913,14 +908,11 @@ pub fn resolve_open_target_url(
             .trim_start_matches('/')
             .replace('\\', "/");
         let lower = rel.to_ascii_lowercase();
-        let is_artifact_ext = [
-            ".html", ".htm", ".svg", ".png", ".jpg", ".jpeg", ".webp",
-        ]
-        .iter()
-        .any(|ext| lower.ends_with(ext));
+        let is_artifact_ext = [".html", ".htm", ".svg", ".png", ".jpg", ".jpeg", ".webp"]
+            .iter()
+            .any(|ext| lower.ends_with(ext));
         let first_seg = rel.split('/').next().unwrap_or("");
-        let first_seg_is_domain =
-            first_seg.contains('.') && !is_artifact_ext_exact(first_seg);
+        let first_seg_is_domain = first_seg.contains('.') && !is_artifact_ext_exact(first_seg);
         if is_artifact_ext && !first_seg_is_domain && !rel.is_empty() {
             return format!("http://{backend_host}/api/artifact-preview/{workspace_id}/{rel}");
         }
@@ -950,8 +942,9 @@ async fn route_electron_rpc(
         .map_err(ApiError::BadRequest)?;
     match req {
         BrowserRpcRequest::Open { .. } | BrowserRpcRequest::Resize { .. } => {
-            let state: BrowserStateSnapshot = serde_json::from_value(val)
-                .map_err(|e| ApiError::BadRequest(format!("Invalid Electron browser state: {e}")))?;
+            let state: BrowserStateSnapshot = serde_json::from_value(val).map_err(|e| {
+                ApiError::BadRequest(format!("Invalid Electron browser state: {e}"))
+            })?;
             Ok(BrowserRpcResponse::State(state))
         }
         BrowserRpcRequest::Snapshot => {
@@ -981,18 +974,20 @@ async fn route_electron_rpc(
             value: val["value"].clone(),
         }),
         BrowserRpcRequest::Screenshot { filename, .. } => {
-            let png_b64 = val["png_base64"]
-                .as_str()
-                .ok_or_else(|| ApiError::BadRequest("Missing png_base64 from Electron host".into()))?;
+            let png_b64 = val["png_base64"].as_str().ok_or_else(|| {
+                ApiError::BadRequest("Missing png_base64 from Electron host".into())
+            })?;
             let png = base64::engine::general_purpose::STANDARD
                 .decode(png_b64)
                 .map_err(|e| ApiError::BadRequest(format!("Invalid Electron PNG data: {e}")))?;
             let (name, path) =
                 write_screenshot_png(workspace_id, issue_id, filename.clone(), &png).await?;
-            let _ = bridge_entry.control_tx.send(BridgeControlEvent::ScreenshotSaved {
-                name: name.clone(),
-                path: path.clone(),
-            });
+            let _ = bridge_entry
+                .control_tx
+                .send(BridgeControlEvent::ScreenshotSaved {
+                    name: name.clone(),
+                    path: path.clone(),
+                });
             Ok(BrowserRpcResponse::Screenshot { name, path })
         }
     }
@@ -1210,7 +1205,10 @@ async fn browser_rpc(
             full_page,
         } => {
             let (name, path) = if bridge_entry.iframe_active.load(Ordering::SeqCst) {
-                match bridge_entry.call_bridge(json!({ "action": "export_state" })).await {
+                match bridge_entry
+                    .call_bridge(json!({ "action": "export_state" }))
+                    .await
+                {
                     Ok(val) => {
                         let exported: ExportedIframeState = serde_json::from_value(val)
                             .map_err(|e| ApiError::BadRequest(e.to_string()))?;
@@ -1221,17 +1219,26 @@ async fn browser_rpc(
                         write_screenshot_png(workspace.id, issue_id, filename, &png).await?
                     }
                     Err(_) => {
-                        save_workspace_screenshot(&session, workspace.id, issue_id, filename, full_page).await?
+                        save_workspace_screenshot(
+                            &session,
+                            workspace.id,
+                            issue_id,
+                            filename,
+                            full_page,
+                        )
+                        .await?
                     }
                 }
             } else {
                 save_workspace_screenshot(&session, workspace.id, issue_id, filename, full_page)
                     .await?
             };
-            let _ = bridge_entry.control_tx.send(BridgeControlEvent::ScreenshotSaved {
-                name: name.clone(),
-                path: path.clone(),
-            });
+            let _ = bridge_entry
+                .control_tx
+                .send(BridgeControlEvent::ScreenshotSaved {
+                    name: name.clone(),
+                    path: path.clone(),
+                });
             session.emit_screenshot_saved(name.clone(), path.clone());
             BrowserRpcResponse::Screenshot { name, path }
         }

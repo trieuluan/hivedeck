@@ -114,6 +114,48 @@ pub struct LocalContainerService {
     llm_inspector: services::services::llm_inspector::LlmInspector,
 }
 
+fn coding_agent_stall_timeout() -> Option<Duration> {
+    let secs = std::env::var("HIVEDECK_AGENT_STALL_TIMEOUT_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(600);
+    (secs > 0).then(|| Duration::from_secs(secs))
+}
+
+fn inspect_progress_snapshot(history: &[utils::log_msg::LogMsg]) -> (usize, bool) {
+    let mut non_heartbeat_count = 0usize;
+    let mut latest_entries: std::collections::BTreeMap<usize, executors::logs::NormalizedEntry> =
+        std::collections::BTreeMap::new();
+
+    for msg in history {
+        if let utils::log_msg::LogMsg::JsonPatch(patch) = msg
+            && let Some((idx, entry)) = extract_normalized_entry_from_patch(patch)
+        {
+            let is_heartbeat = matches!(entry.entry_type, NormalizedEntryType::SystemMessage)
+                && entry.content.contains(" running (")
+                && entry.content.ends_with("s)...");
+            if !is_heartbeat {
+                non_heartbeat_count += 1;
+            }
+            latest_entries.insert(idx, entry);
+        } else {
+            non_heartbeat_count += 1;
+        }
+    }
+
+    let has_pending_approval = latest_entries.values().any(|entry| {
+        matches!(
+            entry.entry_type,
+            NormalizedEntryType::ToolUse {
+                status: executors::logs::ToolStatus::PendingApproval { .. },
+                ..
+            }
+        )
+    });
+
+    (non_heartbeat_count, has_pending_approval)
+}
+
 impl LocalContainerService {
     /// ADR-028: when routing is on and 9router answers, point a Claude Code
     /// or Codex run at it through its environment and, unless a model was
@@ -724,9 +766,14 @@ impl LocalContainerService {
             let is_symlink = std::fs::symlink_metadata(&worktree_path)
                 .map(|m| m.file_type().is_symlink())
                 .unwrap_or(false);
-            if is_symlink || !repo.path.join(".git").exists() || !worktree_path.join(".git").exists()
+            if is_symlink
+                || !repo.path.join(".git").exists()
+                || !worktree_path.join(".git").exists()
             {
-                tracing::debug!("Skipping git change check for direct folder '{}'", repo.name);
+                tracing::debug!(
+                    "Skipping git change check for direct folder '{}'",
+                    repo.name
+                );
                 continue;
             }
 
@@ -1058,7 +1105,12 @@ impl LocalContainerService {
 
         // Wait for DB persistence to complete before cleaning up MsgStore
         let db_stream_handle = container.take_db_stream_handle(&exec_id).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
         if let Some(msg_arc) = container.msg_stores.write().await.remove(&exec_id) {
+            executors::logs::finalize_dangling_entries_in_store(
+                &msg_arc,
+                executors::logs::ToolStatus::Failed,
+            );
             msg_arc.push_finished();
         }
         if let Some(handle) = db_stream_handle {
@@ -1081,6 +1133,7 @@ impl LocalContainerService {
         &self,
         exec_id: &Uuid,
         exit_signal: Option<ExecutorExitSignal>,
+        is_coding_agent: bool,
     ) -> JoinHandle<()> {
         let exec_id = *exec_id;
         let child_store = self.child_store.clone();
@@ -1093,9 +1146,35 @@ impl LocalContainerService {
                 .map(|rx| rx.boxed()) // wait for result
                 .unwrap_or_else(|| std::future::pending().boxed()); // no signal, stall forever
 
+            let stall_timeout = is_coding_agent.then(coding_agent_stall_timeout).flatten();
+            let mut stall_future = if let Some(timeout) = stall_timeout {
+                let container_watch = container.clone();
+                async move {
+                    let mut last_progress_at = Instant::now();
+                    let mut prev_count = 0usize;
+                    loop {
+                        tokio::time::sleep(Duration::from_secs(15)).await;
+                        if let Some(store) = container_watch.get_msg_store_by_id(&exec_id).await {
+                            let history = store.get_history();
+                            let (count, has_pending_approval) = inspect_progress_snapshot(&history);
+                            if has_pending_approval || count != prev_count {
+                                prev_count = count;
+                                last_progress_at = Instant::now();
+                            }
+                        }
+                        if last_progress_at.elapsed() >= timeout {
+                            return;
+                        }
+                    }
+                }
+                .boxed()
+            } else {
+                std::future::pending::<()>().boxed()
+            };
+
             let status_result: std::io::Result<std::process::ExitStatus>;
 
-            // Wait for process to exit, or exit signal from executor
+            // Wait for process to exit, exit signal from executor, or stall watchdog
             tokio::select! {
                 // Exit signal with result.
                 // Some coding agent processes do not automatically exit after processing the user request; instead the executor
@@ -1119,6 +1198,45 @@ impl LocalContainerService {
                 // Process exit
                 exit_status_result = &mut process_exit_rx => {
                     status_result = exit_status_result.unwrap_or_else(|e| Err(std::io::Error::other(e)));
+                }
+                // Universal mid-turn stall watchdog across all CLIs
+                _ = &mut stall_future => {
+                    let mins = stall_timeout.map(|d| d.as_secs() / 60).unwrap_or(10);
+                    tracing::warn!(
+                        "Execution {} stalled with no progress for {}m; automatically stopping",
+                        exec_id,
+                        mins
+                    );
+                    if let Some(store) = container.get_msg_store_by_id(&exec_id).await {
+                        let idx = executors::logs::utils::EntryIndexProvider::start_from(&store).next();
+                        let entry = executors::logs::NormalizedEntry {
+                            timestamp: None,
+                            entry_type: NormalizedEntryType::ErrorMessage {
+                                error_type: executors::logs::NormalizedEntryError::Other,
+                            },
+                            content: format!(
+                                "Agent/subagent stalled with no progress for {mins}m (possible hung command or subagent); automatically stopping execution."
+                            ),
+                            metadata: None,
+                        };
+                        store.push_patch(
+                            executors::logs::utils::ConversationPatch::add_normalized_entry(idx, entry),
+                        );
+                    }
+                    if let Some(cancel) = container.take_cancellation_token(&exec_id).await {
+                        cancel.cancel();
+                    }
+                    if let Some(child_lock) = child_store.read().await.get(&exec_id).cloned() {
+                        let mut child = child_lock.write().await;
+                        if let Err(err) = command::kill_process_group(&mut child).await {
+                            tracing::error!(
+                                "Failed to kill process group after stall timeout: {} {}",
+                                exec_id,
+                                err
+                            );
+                        }
+                    }
+                    status_result = Ok(failure_exit_status());
                 }
             }
 
@@ -1257,35 +1375,53 @@ impl LocalContainerService {
             .map_err(|e| ContainerError::Other(anyhow!("{e}")))
     }
 
-    /// Extract the last assistant message from the MsgStore history
+    /// Extract the last assistant message (plus any trailing CLI error/watchdog warning) from MsgStore history
     fn extract_last_assistant_message(&self, exec_id: &Uuid) -> Option<String> {
-        // Get the MsgStore for this execution
         let msg_stores = self.msg_stores.try_read().ok()?;
         let msg_store = msg_stores.get(exec_id)?;
-
-        // Get the history and scan in reverse for the last assistant message
         let history = msg_store.get_history();
 
+        let mut last_assistant: Option<String> = None;
+        let mut last_error: Option<String> = None;
+
         for msg in history.iter().rev() {
-            if let LogMsg::JsonPatch(patch) = msg {
-                // Try to extract a NormalizedEntry from the patch
-                if let Some((_, entry)) = extract_normalized_entry_from_patch(patch)
-                    && matches!(entry.entry_type, NormalizedEntryType::AssistantMessage)
-                {
-                    let content = entry.content.trim();
-                    if !content.is_empty() {
-                        const MAX_SUMMARY_LENGTH: usize = 4096;
-                        if content.len() > MAX_SUMMARY_LENGTH {
-                            let truncated = truncate_to_char_boundary(content, MAX_SUMMARY_LENGTH);
-                            return Some(format!("{truncated}..."));
+            if let LogMsg::JsonPatch(patch) = msg
+                && let Some((_, entry)) = extract_normalized_entry_from_patch(patch)
+            {
+                match entry.entry_type {
+                    NormalizedEntryType::AssistantMessage if last_assistant.is_none() => {
+                        let content = entry.content.trim();
+                        if !content.is_empty() {
+                            last_assistant = Some(content.to_string());
                         }
-                        return Some(content.to_string());
                     }
+                    NormalizedEntryType::ErrorMessage { .. } if last_error.is_none() => {
+                        let content = entry.content.trim();
+                        if !content.is_empty() {
+                            last_error = Some(content.to_string());
+                        }
+                    }
+                    _ => {}
+                }
+                if last_assistant.is_some() && last_error.is_some() {
+                    break;
                 }
             }
         }
 
-        None
+        let combined = match (last_assistant, last_error) {
+            (Some(msg), Some(err)) => format!("{msg}\n\n[Cảnh báo tiến trình Crew]: {err}"),
+            (Some(msg), None) => msg,
+            (None, Some(err)) => format!("[Cảnh báo tiến trình Crew]: {err}"),
+            (None, None) => return None,
+        };
+
+        const MAX_SUMMARY_LENGTH: usize = 4096;
+        if combined.len() > MAX_SUMMARY_LENGTH {
+            let truncated = truncate_to_char_boundary(&combined, MAX_SUMMARY_LENGTH);
+            return Some(format!("{truncated}..."));
+        }
+        Some(combined)
     }
 
     /// Update the coding agent turn summary with the final assistant message
@@ -1978,9 +2114,8 @@ impl LocalContainerService {
             // port file the server writes at startup.
             match utils::port_file::read_port_file("hivedeck").await {
                 Ok(port) => {
-                    let url = format!(
-                        "http://127.0.0.1:{port}/api/headed-approvals/{exec_id}/request"
-                    );
+                    let url =
+                        format!("http://127.0.0.1:{port}/api/headed-approvals/{exec_id}/request");
                     let hook_cmd = format!(
                         "curl -sS -X POST {url} --data-binary @- --max-time {}",
                         utils::approvals::APPROVAL_TIMEOUT_SECONDS
@@ -3516,7 +3651,10 @@ impl ContainerService for LocalContainerService {
         }
 
         // Spawn unified exit monitor: watches OS exit and optional executor signal
-        let hn = self.spawn_exit_monitor(&execution_process.id, spawned.exit_signal);
+        let is_coding_agent =
+            execution_process.run_reason == ExecutionProcessRunReason::CodingAgent;
+        let hn =
+            self.spawn_exit_monitor(&execution_process.id, spawned.exit_signal, is_coding_agent);
         self.add_exit_monitor_handle(execution_process.id, hn).await;
 
         Ok(())
@@ -3559,7 +3697,12 @@ impl ContainerService for LocalContainerService {
 
             // Tear down MsgStore + db stream exactly like the owned-child path.
             let db_stream_handle = self.take_db_stream_handle(&execution_process.id).await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
             if let Some(msg) = self.msg_stores.write().await.remove(&execution_process.id) {
+                executors::logs::finalize_dangling_entries_in_store(
+                    &msg,
+                    executors::logs::ToolStatus::Failed,
+                );
                 msg.push_finished();
             }
             if let Some(handle) = db_stream_handle {
@@ -3629,7 +3772,12 @@ impl ContainerService for LocalContainerService {
 
         // Mark the process finished in the MsgStore and wait for DB persistence
         let db_stream_handle = self.take_db_stream_handle(&execution_process.id).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
         if let Some(msg) = self.msg_stores.write().await.remove(&execution_process.id) {
+            executors::logs::finalize_dangling_entries_in_store(
+                &msg,
+                executors::logs::ToolStatus::Failed,
+            );
             msg.push_finished();
         }
         if let Some(handle) = db_stream_handle {
@@ -3883,7 +4031,8 @@ impl ContainerService for LocalContainerService {
         stats_only: bool,
     ) -> Result<futures::stream::BoxStream<'static, Result<LogMsg, std::io::Error>>, ContainerError>
     {
-        self.stream_diff_with_base(workspace, stats_only, None).await
+        self.stream_diff_with_base(workspace, stats_only, None)
+            .await
     }
 
     async fn stream_diff_with_base(

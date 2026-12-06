@@ -6,51 +6,73 @@ use super::{McpServer, ToolCallResult};
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 struct McpPreviewOpenRequest {
-    #[schemars(description = "URL to open in the HiveDeck Preview Browser (e.g. http://localhost:5173, https://github.com/..., or artifact://mockup.html for an HTML mockup in $HIVEDECK_ARTIFACTS_DIR)")]
+    #[schemars(
+        description = "URL to open in the HiveDeck Preview Browser (e.g. http://localhost:5173, https://github.com/..., or artifact://mockup.html for an HTML mockup in $HIVEDECK_ARTIFACTS_DIR)"
+    )]
     url: String,
-    #[schemars(description = "Optional workspace ID (defaults to the active workspace bound to this MCP session)")]
+    #[schemars(
+        description = "Optional workspace ID (defaults to the active workspace bound to this MCP session)"
+    )]
     #[serde(default)]
     workspace_id: Option<Uuid>,
     #[schemars(description = "When true, resize viewport to 390x844 mobile emulation")]
     #[serde(default)]
     mobile: Option<bool>,
-    #[schemars(description = "Optional custom viewport width in pixels (e.g. 1440 desktop, 768 tablet, 390 mobile)")]
+    #[schemars(
+        description = "Optional custom viewport width in pixels (e.g. 1440 desktop, 768 tablet, 390 mobile)"
+    )]
     #[serde(default)]
     width: Option<u32>,
-    #[schemars(description = "Optional custom viewport height in pixels (e.g. 900 desktop, 1024 tablet, 844 mobile)")]
+    #[schemars(
+        description = "Optional custom viewport height in pixels (e.g. 900 desktop, 1024 tablet, 844 mobile)"
+    )]
     #[serde(default)]
     height: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 struct McpPreviewResizeRequest {
-    #[schemars(description = "Target viewport width in pixels (e.g. 1440 desktop, 768 tablet, 390 mobile)")]
+    #[schemars(
+        description = "Target viewport width in pixels (e.g. 1440 desktop, 768 tablet, 390 mobile)"
+    )]
     #[serde(default)]
     width: Option<u32>,
-    #[schemars(description = "Target viewport height in pixels (e.g. 900 desktop, 1024 tablet, 844 mobile)")]
+    #[schemars(
+        description = "Target viewport height in pixels (e.g. 900 desktop, 1024 tablet, 844 mobile)"
+    )]
     #[serde(default)]
     height: Option<u32>,
-    #[schemars(description = "Toggle 390x844 mobile emulation when explicit width/height are omitted")]
+    #[schemars(
+        description = "Toggle 390x844 mobile emulation when explicit width/height are omitted"
+    )]
     #[serde(default)]
     mobile: Option<bool>,
-    #[schemars(description = "Set true to reset viewport metrics override back to the visible pane size")]
+    #[schemars(
+        description = "Set true to reset viewport metrics override back to the visible pane size"
+    )]
     #[serde(default)]
     reset: Option<bool>,
-    #[schemars(description = "Optional workspace ID (defaults to the active workspace bound to this MCP session)")]
+    #[schemars(
+        description = "Optional workspace ID (defaults to the active workspace bound to this MCP session)"
+    )]
     #[serde(default)]
     workspace_id: Option<Uuid>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 struct McpPreviewWorkspaceRequest {
-    #[schemars(description = "Optional workspace ID (defaults to the active workspace bound to this MCP session)")]
+    #[schemars(
+        description = "Optional workspace ID (defaults to the active workspace bound to this MCP session)"
+    )]
     #[serde(default)]
     workspace_id: Option<Uuid>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 struct McpPreviewTargetRequest {
-    #[schemars(description = "Element ref from preview_snapshot (e.g. 'e4') or CSS selector (e.g. 'button[type=submit]')")]
+    #[schemars(
+        description = "Element ref from preview_snapshot (e.g. 'e4') or CSS selector (e.g. 'button[type=submit]')"
+    )]
     target: String,
     #[schemars(description = "Optional workspace ID")]
     #[serde(default)]
@@ -73,7 +95,9 @@ struct McpPreviewTypeRequest {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 struct McpPreviewKeyRequest {
-    #[schemars(description = "Key name to press (e.g. 'Enter', 'Escape', 'Tab', 'Backspace', 'ArrowDown', 'ArrowUp')")]
+    #[schemars(
+        description = "Key name to press (e.g. 'Enter', 'Escape', 'Tab', 'Backspace', 'ArrowDown', 'ArrowUp')"
+    )]
     key: String,
     #[schemars(description = "Optional workspace ID")]
     #[serde(default)]
@@ -116,10 +140,14 @@ struct McpPreviewEvalRequest {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 struct McpPreviewScreenshotRequest {
-    #[schemars(description = "Optional PNG filename to save under the workspace artifacts directory (e.g. 'login-after.png')")]
+    #[schemars(
+        description = "Optional PNG filename to save under the workspace artifacts directory (e.g. 'login-after.png')"
+    )]
     #[serde(default)]
     filename: Option<String>,
-    #[schemars(description = "Capture the full scrollable page instead of only the visible viewport")]
+    #[schemars(
+        description = "Capture the full scrollable page instead of only the visible viewport"
+    )]
     #[serde(default)]
     full_page: Option<bool>,
     #[schemars(description = "Optional workspace ID")]
@@ -138,13 +166,11 @@ impl McpServer {
             Err(e) => return Ok(McpServer::tool_error(e)),
         };
         let url = self.url(&format!("/api/workspaces/{ws_id}/browser/rpc"));
-        let val: serde_json::Value = match self
-            .send_json(self.client.post(&url).json(&payload))
-            .await
-        {
-            Ok(v) => v,
-            Err(e) => return Ok(McpServer::tool_error(e)),
-        };
+        let val: serde_json::Value =
+            match self.send_json(self.client.post(&url).json(&payload)).await {
+                Ok(v) => v,
+                Err(e) => return Ok(McpServer::tool_error(e)),
+            };
         Ok(CallToolResult::success(vec![rmcp::model::Content::text(
             serde_json::to_string_pretty(&val)
                 .unwrap_or_else(|_| "Failed to serialize preview response".to_string()),
@@ -154,7 +180,9 @@ impl McpServer {
 
 #[tool_router(router = preview_tools_router, vis = "pub(super)")]
 impl McpServer {
-    #[tool(description = "Open or navigate to a live URL or artifact:// HTML mockup inside the HiveDeck workspace Chromium CDP Preview Browser.")]
+    #[tool(
+        description = "Open or navigate to a live URL or artifact:// HTML mockup inside the HiveDeck workspace Chromium CDP Preview Browser."
+    )]
     async fn preview_open(
         &self,
         rmcp::handler::server::wrapper::Parameters(req): rmcp::handler::server::wrapper::Parameters<
@@ -174,7 +202,9 @@ impl McpServer {
         .await
     }
 
-    #[tool(description = "Resize or reset the Preview Browser viewport dimensions (e.g. 1440x900 desktop, 768x1024 tablet, 390x844 mobile, or reset=true) without reloading the current page.")]
+    #[tool(
+        description = "Resize or reset the Preview Browser viewport dimensions (e.g. 1440x900 desktop, 768x1024 tablet, 390x844 mobile, or reset=true) without reloading the current page."
+    )]
     async fn preview_resize(
         &self,
         rmcp::handler::server::wrapper::Parameters(req): rmcp::handler::server::wrapper::Parameters<
@@ -194,18 +224,25 @@ impl McpServer {
         .await
     }
 
-    #[tool(description = "Capture interactive DOM elements with compact refs (e1, e2, ...) and coordinates from the Preview Browser.")]
+    #[tool(
+        description = "Capture interactive DOM elements with compact refs (e1, e2, ...) and coordinates from the Preview Browser."
+    )]
     async fn preview_snapshot(
         &self,
         rmcp::handler::server::wrapper::Parameters(req): rmcp::handler::server::wrapper::Parameters<
             McpPreviewWorkspaceRequest,
         >,
     ) -> ToolCallResult {
-        self.call_preview_rpc(req.workspace_id, serde_json::json!({ "action": "snapshot" }))
-            .await
+        self.call_preview_rpc(
+            req.workspace_id,
+            serde_json::json!({ "action": "snapshot" }),
+        )
+        .await
     }
 
-    #[tool(description = "Click an interactive element in the Preview Browser using its ref (e.g. 'e4') or a CSS selector.")]
+    #[tool(
+        description = "Click an interactive element in the Preview Browser using its ref (e.g. 'e4') or a CSS selector."
+    )]
     async fn preview_click(
         &self,
         rmcp::handler::server::wrapper::Parameters(req): rmcp::handler::server::wrapper::Parameters<
@@ -219,7 +256,9 @@ impl McpServer {
         .await
     }
 
-    #[tool(description = "Hover over an element in the Preview Browser using its ref (e.g. 'e4') or a CSS selector.")]
+    #[tool(
+        description = "Hover over an element in the Preview Browser using its ref (e.g. 'e4') or a CSS selector."
+    )]
     async fn preview_hover(
         &self,
         rmcp::handler::server::wrapper::Parameters(req): rmcp::handler::server::wrapper::Parameters<
@@ -233,7 +272,9 @@ impl McpServer {
         .await
     }
 
-    #[tool(description = "Focus an input/textarea by ref or CSS selector and type text via CDP Input.insertText.")]
+    #[tool(
+        description = "Focus an input/textarea by ref or CSS selector and type text via CDP Input.insertText."
+    )]
     async fn preview_type(
         &self,
         rmcp::handler::server::wrapper::Parameters(req): rmcp::handler::server::wrapper::Parameters<
@@ -285,7 +326,9 @@ impl McpServer {
         .await
     }
 
-    #[tool(description = "Read buffered browser console logs and runtime exceptions from the Preview Browser.")]
+    #[tool(
+        description = "Read buffered browser console logs and runtime exceptions from the Preview Browser."
+    )]
     async fn preview_console(
         &self,
         rmcp::handler::server::wrapper::Parameters(req): rmcp::handler::server::wrapper::Parameters<
@@ -302,7 +345,9 @@ impl McpServer {
         .await
     }
 
-    #[tool(description = "Read failed network requests and HTTP 4xx/5xx responses observed in the Preview Browser.")]
+    #[tool(
+        description = "Read failed network requests and HTTP 4xx/5xx responses observed in the Preview Browser."
+    )]
     async fn preview_network(
         &self,
         rmcp::handler::server::wrapper::Parameters(req): rmcp::handler::server::wrapper::Parameters<
@@ -336,7 +381,9 @@ impl McpServer {
         .await
     }
 
-    #[tool(description = "Capture a real PNG screenshot of the Preview Browser into $HIVEDECK_ARTIFACTS_DIR and return its absolute `path` so you can visually inspect it with your file-reading tool.")]
+    #[tool(
+        description = "Capture a real PNG screenshot of the Preview Browser into $HIVEDECK_ARTIFACTS_DIR and return its absolute `path` so you can visually inspect it with your file-reading tool."
+    )]
     async fn preview_screenshot(
         &self,
         rmcp::handler::server::wrapper::Parameters(req): rmcp::handler::server::wrapper::Parameters<

@@ -139,10 +139,7 @@ fn configured_mimo_providers() -> std::collections::HashSet<String> {
     {
         set.extend(map.keys().cloned());
     }
-    let cfg_path = home
-        .join(".config")
-        .join("mimocode")
-        .join("mimocode.json");
+    let cfg_path = home.join(".config").join("mimocode").join("mimocode.json");
     if let Ok(raw) = std::fs::read_to_string(cfg_path)
         && let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw)
         && let Some(providers) = val.get("provider").and_then(|v| v.as_object())
@@ -200,10 +197,7 @@ impl MimoCode {
             Some(m)
                 if !is_routed
                     && (m.starts_with("hiverouter/")
-                        || matches!(
-                            m.as_str(),
-                            "planner" | "coder" | "reviewer" | "fast"
-                        )) =>
+                        || matches!(m.as_str(), "planner" | "coder" | "reviewer" | "fast")) =>
             {
                 None
             }
@@ -262,8 +256,13 @@ impl MimoCode {
         &self,
         _env: &ExecutionEnv,
     ) -> Result<CommandBuilder, CommandBuildError> {
-        let builder = CommandBuilder::new(resolve_mimo_binary())
-            .extend_params(["serve", "--hostname", "127.0.0.1", "--port", "0"]);
+        let builder = CommandBuilder::new(resolve_mimo_binary()).extend_params([
+            "serve",
+            "--hostname",
+            "127.0.0.1",
+            "--port",
+            "0",
+        ]);
         apply_overrides(builder, &self.cmd)
     }
 
@@ -442,11 +441,7 @@ impl StandardCodingAgentExecutor for MimoCode {
     }
 
     fn default_mcp_config_path(&self) -> Option<std::path::PathBuf> {
-        dirs::home_dir().map(|home| {
-            home.join(".config")
-                .join("mimocode")
-                .join("mimocode.json")
-        })
+        dirs::home_dir().map(|home| home.join(".config").join("mimocode").join("mimocode.json"))
     }
 
     fn get_availability_info(&self) -> AvailabilityInfo {

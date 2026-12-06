@@ -29,7 +29,10 @@ use workspace_utils::{
 };
 
 use self::{
-    client::{AUTO_APPROVE_CALLBACK_ID, ClaudeAgentClient, STOP_GIT_CHECK_CALLBACK_ID},
+    client::{
+        AUTO_APPROVE_CALLBACK_ID, BASH_GUARD_CALLBACK_ID, ClaudeAgentClient,
+        STOP_GIT_CHECK_CALLBACK_ID,
+    },
     protocol::ProtocolPeer,
     types::{ControlRequestType, ControlResponseType, PermissionMode},
 };
@@ -90,39 +93,28 @@ fn base_command(claude_code_router: bool) -> &'static str {
 /// frozen at build time.
 pub const LOCAL_CLAUDE_BINARY: &str = "claude";
 
-fn normalize_claude_stderr_logs(
-    msg_store: Arc<MsgStore>,
+fn build_claude_stderr_processor(
     entry_index_provider: EntryIndexProvider,
-) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        let mut stderr = msg_store.stderr_chunked_stream();
-
-        let mut processor = PlainTextLogProcessor::builder()
-            .normalized_entry_producer(|content: String| NormalizedEntry {
-                timestamp: None,
-                entry_type: NormalizedEntryType::ErrorMessage {
-                    error_type: NormalizedEntryError::Other,
-                },
-                content: strip_ansi_escapes::strip_str(&content),
-                metadata: None,
-            })
-            .time_gap(Duration::from_secs(2))
-            .index_provider(entry_index_provider)
-            .transform_lines(Box::new(|lines: &mut Vec<String>| {
-                lines.retain(|line| {
-                    !SUPPRESSED_STDERR_PATTERNS
-                        .iter()
-                        .any(|pattern| line.contains(pattern))
-                });
-            }))
-            .build();
-
-        while let Some(Ok(chunk)) = stderr.next().await {
-            for patch in processor.process(chunk) {
-                msg_store.push_patch(patch);
-            }
-        }
-    })
+) -> PlainTextLogProcessor {
+    PlainTextLogProcessor::builder()
+        .normalized_entry_producer(|content: String| NormalizedEntry {
+            timestamp: None,
+            entry_type: NormalizedEntryType::ErrorMessage {
+                error_type: NormalizedEntryError::Other,
+            },
+            content: strip_ansi_escapes::strip_str(&content),
+            metadata: None,
+        })
+        .time_gap(Duration::from_secs(2))
+        .index_provider(entry_index_provider)
+        .transform_lines(Box::new(|lines: &mut Vec<String>| {
+            lines.retain(|line| {
+                !SUPPRESSED_STDERR_PATTERNS
+                    .iter()
+                    .any(|pattern| line.contains(pattern))
+            });
+        }))
+        .build()
 }
 
 use derivative::Derivative;
@@ -328,11 +320,15 @@ impl ClaudeCode {
                 "PreToolUse".to_string(),
                 serde_json::json!([
                     {
+                        "matcher": "^Bash$",
+                        "hookCallbackIds": [BASH_GUARD_CALLBACK_ID],
+                    },
+                    {
                         "matcher": "^(ExitPlanMode|AskUserQuestion)$",
                         "hookCallbackIds": ["tool_approval"],
                     },
                     {
-                        "matcher": "^(?!(ExitPlanMode|AskUserQuestion)$).*",
+                        "matcher": "^(?!(Bash|ExitPlanMode|AskUserQuestion)$).*",
                         "hookCallbackIds": [AUTO_APPROVE_CALLBACK_ID],
                     }
                 ]),
@@ -342,7 +338,11 @@ impl ClaudeCode {
                 "PreToolUse".to_string(),
                 serde_json::json!([
                     {
-                        "matcher": "^(?!(Glob|Grep|NotebookRead|Read|Task|TodoWrite)$).*",
+                        "matcher": "^Bash$",
+                        "hookCallbackIds": [BASH_GUARD_CALLBACK_ID],
+                    },
+                    {
+                        "matcher": "^(?!(Bash|Glob|Grep|NotebookRead|Read|Task|TodoWrite)$).*",
                         "hookCallbackIds": ["tool_approval"],
                     }
                 ]),
@@ -351,6 +351,10 @@ impl ClaudeCode {
             hooks.insert(
                 "PreToolUse".to_string(),
                 serde_json::json!([
+                    {
+                        "matcher": "^Bash$",
+                        "hookCallbackIds": [BASH_GUARD_CALLBACK_ID],
+                    },
                     {
                         "matcher": "^AskUserQuestion$",
                         "hookCallbackIds": ["tool_approval"],
@@ -535,18 +539,15 @@ impl StandardCodingAgentExecutor for ClaudeCode {
     ) -> Vec<tokio::task::JoinHandle<()>> {
         let entry_index_provider = EntryIndexProvider::start_from(&msg_store);
 
-        // Process stdout logs (Claude's JSON output)
+        // Process stdout and stderr logs in chronological order
         let h1 = ClaudeLogProcessor::process_logs(
             msg_store.clone(),
             current_dir,
-            entry_index_provider.clone(),
+            entry_index_provider,
             HistoryStrategy::Default,
         );
 
-        // Process stderr logs
-        let h2 = normalize_claude_stderr_logs(msg_store, entry_index_provider);
-
-        vec![h1, h2]
+        crate::logs::wrap_normalizer_handles(msg_store, vec![h1])
     }
 
     async fn discover_options(
@@ -1133,6 +1134,8 @@ impl ClaudeCode {
 
         // Create cancellation token for graceful shutdown
         let cancel = CancellationToken::new();
+        let (exit_signal_tx, exit_signal_rx) = tokio::sync::oneshot::channel();
+        let bash_requires_approval = !self.plan.unwrap_or(false) && self.approvals.unwrap_or(false);
 
         // Spawn task to handle the SDK client with control protocol
         let prompt_clone = combined_prompt.clone();
@@ -1145,12 +1148,18 @@ impl ClaudeCode {
             let client = ClaudeAgentClient::new(
                 log_writer.clone(),
                 approvals_clone,
+                bash_requires_approval,
                 repo_context,
                 commit_reminder_prompt,
                 cancel_for_task.clone(),
             );
-            let protocol_peer =
-                ProtocolPeer::spawn(child_stdin, child_stdout, client.clone(), cancel_for_task);
+            let protocol_peer = ProtocolPeer::spawn(
+                child_stdin,
+                child_stdout,
+                client.clone(),
+                cancel_for_task,
+                Some(exit_signal_tx),
+            );
 
             // Initialize control protocol
             if let Err(e) = protocol_peer.initialize(hooks).await {
@@ -1176,7 +1185,7 @@ impl ClaudeCode {
 
         Ok(SpawnedChild {
             child,
-            exit_signal: None,
+            exit_signal: Some(exit_signal_rx),
             cancel: Some(cancel),
         })
     }
@@ -1204,6 +1213,12 @@ pub struct ClaudeLogProcessor {
     model_name: Option<String>,
     // Map tool_use_id -> structured info for follow-up ToolResult replacement
     tool_map: HashMap<String, ClaudeToolCallInfo>,
+    // Map parent task tool_use_id -> recorded child steps
+    subagent_steps: HashMap<String, Vec<crate::logs::SubagentStep>>,
+    // Map child tool_use_id -> parent task tool_use_id
+    subagent_child_to_parent: HashMap<String, String>,
+    // Track task tool_use_ids that already received a completion result/notification
+    completed_task_ids: std::collections::HashSet<String>,
     // Map tool_use_id -> in-place progress entry for long-running tool heartbeats
     tool_progress_entries: HashMap<String, ToolProgressState>,
     // Strategy controlling how to handle history and user messages
@@ -1246,6 +1261,97 @@ impl ClaudeLogProcessor {
         }
     }
 
+    fn build_subagent_step(
+        id: &str,
+        tool_data: &ClaudeToolData,
+        worktree_path: &str,
+    ) -> crate::logs::SubagentStep {
+        let rel = |p: &str| make_path_relative(p, worktree_path);
+        match tool_data {
+            ClaudeToolData::Read { file_path } => crate::logs::SubagentStep {
+                id: id.to_string(),
+                kind: "read".to_string(),
+                label: "Đọc tệp".to_string(),
+                target: Some(rel(file_path)),
+                status: Some("running".to_string()),
+            },
+            ClaudeToolData::Edit { file_path, .. }
+            | ClaudeToolData::MultiEdit { file_path, .. }
+            | ClaudeToolData::Write { file_path, .. } => crate::logs::SubagentStep {
+                id: id.to_string(),
+                kind: "edit".to_string(),
+                label: "Sửa tệp".to_string(),
+                target: Some(rel(file_path)),
+                status: Some("running".to_string()),
+            },
+            ClaudeToolData::Bash { command, .. } => crate::logs::SubagentStep {
+                id: id.to_string(),
+                kind: "command".to_string(),
+                label: "Chạy lệnh".to_string(),
+                target: Some(command.clone()),
+                status: Some("running".to_string()),
+            },
+            ClaudeToolData::Grep { pattern, .. } | ClaudeToolData::Glob { pattern, .. } => {
+                crate::logs::SubagentStep {
+                    id: id.to_string(),
+                    kind: "search".to_string(),
+                    label: "Tìm kiếm".to_string(),
+                    target: Some(pattern.clone()),
+                    status: Some("running".to_string()),
+                }
+            }
+            ClaudeToolData::WebFetch { url, .. } => crate::logs::SubagentStep {
+                id: id.to_string(),
+                kind: "web".to_string(),
+                label: "Web".to_string(),
+                target: Some(url.clone()),
+                status: Some("running".to_string()),
+            },
+            ClaudeToolData::WebSearch { query, .. } => crate::logs::SubagentStep {
+                id: id.to_string(),
+                kind: "web".to_string(),
+                label: "Tìm web".to_string(),
+                target: Some(query.clone()),
+                status: Some("running".to_string()),
+            },
+            _ => crate::logs::SubagentStep {
+                id: id.to_string(),
+                kind: "tool".to_string(),
+                label: tool_data.get_name().to_string(),
+                target: None,
+                status: Some("running".to_string()),
+            },
+        }
+    }
+
+    fn emit_subagent_steps_update(&self, parent_id: &str, patches: &mut Vec<json_patch::Patch>) {
+        if self.completed_task_ids.contains(parent_id) {
+            return;
+        }
+        if let Some(parent_info) = self.tool_map.get(parent_id)
+            && matches!(parent_info.tool_data, ClaudeToolData::Task { .. })
+        {
+            let subagent_type =
+                if let ClaudeToolData::Task { subagent_type, .. } = &parent_info.tool_data {
+                    subagent_type.clone()
+                } else {
+                    None
+                };
+            let entry = Self::tool_use_entry(
+                parent_info.tool_name.clone(),
+                ActionType::TaskCreate {
+                    description: parent_info.content.clone(),
+                    subagent_type,
+                    result: None,
+                    steps: self.subagent_steps.get(parent_id).cloned(),
+                },
+                ToolStatus::Created,
+                parent_info.content.clone(),
+            );
+            patches.push(ConversationPatch::replace(parent_info.entry_index, entry));
+        }
+    }
+
     /// Status values Claude Code emits around each request; not worth a chat row.
     fn is_transient_status(status: &str) -> bool {
         matches!(status, "requesting" | "thinking" | "responding")
@@ -1275,6 +1381,9 @@ impl ClaudeLogProcessor {
             model_name: None,
             main_model_name: None,
             tool_map: HashMap::new(),
+            subagent_steps: HashMap::new(),
+            subagent_child_to_parent: HashMap::new(),
+            completed_task_ids: std::collections::HashSet::new(),
             tool_progress_entries: HashMap::new(),
             strategy,
             streaming_messages: HashMap::new(),
@@ -1303,16 +1412,25 @@ impl ClaudeLogProcessor {
             let worktree_path = current_dir_clone.to_string_lossy().to_string();
             let mut session_id_extracted = false;
             let mut processor = Self::new_with_strategy(strategy);
+            let mut stderr_processor = matches!(strategy, HistoryStrategy::Default)
+                .then(|| build_claude_stderr_processor(entry_index_provider.clone()));
             // Track pending assistant UUID - only committed when we see a Result message
             let mut pending_assistant_uuid: Option<String> = None;
 
             while let Some(Ok(msg)) = stream.next().await {
                 let chunk = match msg {
                     LogMsg::Stdout(x) => x,
+                    LogMsg::Stderr(err_chunk) => {
+                        if let Some(sp) = stderr_processor.as_mut() {
+                            for patch in sp.process(err_chunk) {
+                                msg_store.push_patch(patch);
+                            }
+                        }
+                        continue;
+                    }
                     LogMsg::JsonPatch(_)
                     | LogMsg::SessionId(_)
                     | LogMsg::MessageId(_)
-                    | LogMsg::Stderr(_)
                     | LogMsg::Ready => continue,
                     LogMsg::Finished => break,
                 };
@@ -1414,6 +1532,24 @@ impl ClaudeLogProcessor {
                 let patch_id = entry_index_provider.next();
                 let patch = ConversationPatch::add_normalized_entry(patch_id, entry);
                 msg_store.push_patch(patch);
+            }
+
+            // Finalize any open tool progress heartbeat entries when the stream finishes
+            let open_progress_ids: Vec<String> =
+                processor.tool_progress_entries.keys().cloned().collect();
+            if !open_progress_ids.is_empty() {
+                let mut patches = Vec::new();
+                for id in open_progress_ids {
+                    Self::finalize_tool_progress(
+                        &mut processor.tool_progress_entries,
+                        &id,
+                        true,
+                        &mut patches,
+                    );
+                }
+                for patch in patches {
+                    msg_store.push_patch(patch);
+                }
             }
         })
     }
@@ -1658,6 +1794,7 @@ impl ClaudeLogProcessor {
                 description,
                 prompt,
                 subagent_type,
+                ..
             } => {
                 let task_description = if let Some(desc) = description {
                     desc.clone()
@@ -1668,6 +1805,7 @@ impl ClaudeLogProcessor {
                     description: task_description,
                     subagent_type: subagent_type.clone(),
                     result: None,
+                    steps: None,
                 }
             }
             ClaudeToolData::ExitPlanMode { plan } => {
@@ -1852,6 +1990,7 @@ impl ClaudeLogProcessor {
                                     description: desc.clone(),
                                     subagent_type: subagent_type.clone(),
                                     result: None,
+                                    steps: self.subagent_steps.get(tool_use_id).cloned(),
                                 },
                                 ToolStatus::Created,
                                 desc.clone(),
@@ -1867,6 +2006,7 @@ impl ClaudeLogProcessor {
                                         subagent_type,
                                         description: description.clone(),
                                         prompt: prompt.clone(),
+                                        run_in_background: None,
                                     },
                                     content: desc,
                                 },
@@ -1875,6 +2015,7 @@ impl ClaudeLogProcessor {
                     }
                     Some("task_progress") => {
                         if let (Some(tool_use_id), Some(desc)) = (tool_use_id, description)
+                            && !self.completed_task_ids.contains(tool_use_id)
                             && let Some(info) = self.tool_map.get(tool_use_id).cloned()
                             && matches!(info.tool_data, ClaudeToolData::Task { .. })
                         {
@@ -1891,6 +2032,7 @@ impl ClaudeLogProcessor {
                                     description: info.content.clone(),
                                     subagent_type,
                                     result: None,
+                                    steps: self.subagent_steps.get(tool_use_id).cloned(),
                                 },
                                 ToolStatus::Created,
                                 desc.clone(),
@@ -1904,9 +2046,25 @@ impl ClaudeLogProcessor {
                         {
                             let task_status = match status.as_deref() {
                                 Some("failed") | Some("error") => ToolStatus::Failed,
+                                Some("killed") | Some("stopped") | Some("cancelled")
+                                | Some("canceled") | Some("timed_out") | Some("timeout") => {
+                                    ToolStatus::TimedOut
+                                }
                                 _ => ToolStatus::Success,
                             };
-                            let is_failed = matches!(task_status, ToolStatus::Failed);
+                            let is_failed =
+                                matches!(task_status, ToolStatus::Failed | ToolStatus::TimedOut);
+                            if is_failed
+                                && let Some(steps) = self.subagent_steps.get_mut(tool_use_id)
+                            {
+                                for step in steps.iter_mut() {
+                                    if step.status.is_none()
+                                        || step.status.as_deref() == Some("running")
+                                    {
+                                        step.status = Some("failed".to_string());
+                                    }
+                                }
+                            }
                             let entry = if matches!(info.tool_data, ClaudeToolData::Bash { .. }) {
                                 Self::tool_use_entry(
                                     info.tool_name.clone(),
@@ -1926,31 +2084,32 @@ impl ClaudeLogProcessor {
                                     info.content.clone(),
                                 )
                             } else {
-                                let subagent_type = if let ClaudeToolData::Task {
-                                    subagent_type,
-                                    ..
-                                } = &info.tool_data
-                                {
-                                    subagent_type.clone()
-                                } else {
-                                    None
-                                };
-                                let desc = summary
+                                let subagent_type =
+                                    if let ClaudeToolData::Task { subagent_type, .. } =
+                                        &info.tool_data
+                                    {
+                                        subagent_type.clone()
+                                    } else {
+                                        None
+                                    };
+                                let result = summary
                                     .clone()
                                     .or(description.clone())
-                                    .unwrap_or_else(|| info.content.clone());
+                                    .map(crate::logs::ToolResult::markdown);
                                 Self::tool_use_entry(
                                     info.tool_name.clone(),
                                     ActionType::TaskCreate {
-                                        description: desc.clone(),
+                                        description: info.content.clone(),
                                         subagent_type,
-                                        result: None,
+                                        result,
+                                        steps: self.subagent_steps.get(tool_use_id).cloned(),
                                     },
                                     task_status,
-                                    desc,
+                                    info.content.clone(),
                                 )
                             };
                             patches.push(ConversationPatch::replace(info.entry_index, entry));
+                            self.completed_task_ids.insert(tool_use_id.clone());
                             Self::finalize_tool_progress(
                                 &mut self.tool_progress_entries,
                                 tool_use_id,
@@ -1958,6 +2117,22 @@ impl ClaudeLogProcessor {
                                 &mut patches,
                             );
                         }
+                    }
+                    Some("hivedeck_watchdog_error") => {
+                        let content = summary
+                            .clone()
+                            .or(description.clone())
+                            .unwrap_or_else(|| "Subagent stalled and was stopped.".to_string());
+                        let entry = NormalizedEntry {
+                            timestamp: None,
+                            entry_type: NormalizedEntryType::ErrorMessage {
+                                error_type: NormalizedEntryError::Other,
+                            },
+                            content,
+                            metadata: None,
+                        };
+                        let idx = entry_index_provider.next();
+                        patches.push(ConversationPatch::add_normalized_entry(idx, entry));
                     }
                     // Other system events (thinking_tokens, notification, …)
                     // carry nothing the owner can act on; showing them as
@@ -1992,7 +2167,39 @@ impl ClaudeLogProcessor {
                     }
                 }
             }
-            ClaudeJson::Assistant { message, .. } => {
+            ClaudeJson::Assistant {
+                message,
+                parent_tool_use_id,
+                ..
+            } => {
+                if let Some(parent_id) = parent_tool_use_id.as_deref()
+                    && self
+                        .tool_map
+                        .get(parent_id)
+                        .is_some_and(|info| matches!(info.tool_data, ClaudeToolData::Task { .. }))
+                {
+                    let mut added = false;
+                    for item in message.content.items() {
+                        if let ClaudeContentItem::ToolUse { id, tool_data } = item {
+                            let step = Self::build_subagent_step(id, tool_data, worktree_path);
+                            let steps = self
+                                .subagent_steps
+                                .entry(parent_id.to_string())
+                                .or_default();
+                            if !steps.iter().any(|s| s.id == step.id) {
+                                steps.push(step);
+                                self.subagent_child_to_parent
+                                    .insert(id.clone(), parent_id.to_string());
+                                added = true;
+                            }
+                        }
+                    }
+                    if added {
+                        self.emit_subagent_steps_update(parent_id, &mut patches);
+                    }
+                    return patches;
+                }
+
                 if let Some(patch) = extract_model_name(self, message, entry_index_provider) {
                     patches.push(patch);
                 }
@@ -2129,6 +2336,29 @@ impl ClaudeLogProcessor {
                 for item in message.content.items() {
                     if let ClaudeContentItem::ToolResult {
                         tool_use_id,
+                        content: _,
+                        is_error,
+                    } = item
+                        && let Some(parent_id) =
+                            self.subagent_child_to_parent.get(tool_use_id).cloned()
+                    {
+                        if let Some(steps) = self.subagent_steps.get_mut(&parent_id)
+                            && let Some(step) = steps.iter_mut().find(|s| s.id == *tool_use_id)
+                        {
+                            step.status = Some(
+                                if is_error.unwrap_or(false) {
+                                    "failed"
+                                } else {
+                                    "done"
+                                }
+                                .to_string(),
+                            );
+                            self.emit_subagent_steps_update(&parent_id, &mut patches);
+                        }
+                        continue;
+                    }
+                    if let ClaudeContentItem::ToolResult {
+                        tool_use_id,
                         content,
                         is_error,
                     } = item
@@ -2179,8 +2409,19 @@ impl ClaudeLogProcessor {
                                 })
                             };
 
+                            let is_bg_bash = !is_error.unwrap_or(false)
+                                && matches!(
+                                    &info.tool_data,
+                                    ClaudeToolData::Bash {
+                                        run_in_background: Some(true),
+                                        ..
+                                    }
+                                );
+
                             let status = if is_error.unwrap_or(false) {
                                 ToolStatus::Failed
+                            } else if is_bg_bash {
+                                ToolStatus::Created
                             } else {
                                 ToolStatus::Success
                             };
@@ -2196,13 +2437,29 @@ impl ClaudeLogProcessor {
                                 info.content.clone(),
                             );
                             patches.push(ConversationPatch::replace(info.entry_index, entry));
+                            if !is_bg_bash {
+                                self.completed_task_ids.insert(tool_use_id.clone());
+                            }
                         } else if matches!(info.tool_data, ClaudeToolData::Task { .. }) {
                             // Handle Task tool results - capture subagent output
                             let (res_type, res_value) =
                                 Self::normalize_claude_tool_result_value(content);
 
+                            let is_bg_launch = !is_error.unwrap_or(false)
+                                && (matches!(
+                                    &info.tool_data,
+                                    ClaudeToolData::Task {
+                                        run_in_background: Some(true),
+                                        ..
+                                    }
+                                ) || res_value
+                                    .as_str()
+                                    .is_some_and(|s| s.starts_with("Async agent launched")));
+
                             let status = if is_error.unwrap_or(false) {
                                 ToolStatus::Failed
+                            } else if is_bg_launch {
+                                ToolStatus::Created
                             } else {
                                 ToolStatus::Success
                             };
@@ -2216,20 +2473,30 @@ impl ClaudeLogProcessor {
                                     None
                                 };
 
+                            let result = if is_bg_launch {
+                                None
+                            } else {
+                                Some(crate::logs::ToolResult {
+                                    r#type: res_type,
+                                    value: res_value,
+                                })
+                            };
+
                             let entry = Self::tool_use_entry(
                                 info.tool_name.clone(),
                                 ActionType::TaskCreate {
                                     description: info.content.clone(),
                                     subagent_type,
-                                    result: Some(crate::logs::ToolResult {
-                                        r#type: res_type,
-                                        value: res_value,
-                                    }),
+                                    result,
+                                    steps: self.subagent_steps.get(tool_use_id).cloned(),
                                 },
                                 status,
                                 info.content.clone(),
                             );
                             patches.push(ConversationPatch::replace(info.entry_index, entry));
+                            if !is_bg_launch {
+                                self.completed_task_ids.insert(tool_use_id.clone());
+                            }
                         } else if matches!(
                             info.tool_data,
                             ClaudeToolData::Unknown { .. }
@@ -2325,90 +2592,100 @@ impl ClaudeLogProcessor {
                 event,
                 parent_tool_use_id,
                 ..
-            } => match event {
-                ClaudeStreamEvent::MessageStart { message } => {
-                    if message.role == "assistant" {
-                        if let Some(patch) = extract_model_name(self, message, entry_index_provider)
-                        {
-                            patches.push(patch);
-                        }
+            } => {
+                if parent_tool_use_id.as_deref().is_some_and(|pid| {
+                    self.tool_map
+                        .get(pid)
+                        .is_some_and(|info| matches!(info.tool_data, ClaudeToolData::Task { .. }))
+                }) {
+                    return patches;
+                }
+                match event {
+                    ClaudeStreamEvent::MessageStart { message } => {
+                        if message.role == "assistant" {
+                            if let Some(patch) =
+                                extract_model_name(self, message, entry_index_provider)
+                            {
+                                patches.push(patch);
+                            }
 
-                        if let Some(message_id) = message.id.clone() {
-                            self.streaming_messages.insert(
-                                message_id.clone(),
-                                StreamingMessageState::new(message.role.clone()),
-                            );
-                            self.streaming_message_id = Some(message_id);
+                            if let Some(message_id) = message.id.clone() {
+                                self.streaming_messages.insert(
+                                    message_id.clone(),
+                                    StreamingMessageState::new(message.role.clone()),
+                                );
+                                self.streaming_message_id = Some(message_id);
+                            } else {
+                                self.streaming_message_id = None;
+                            }
                         } else {
                             self.streaming_message_id = None;
                         }
-                    } else {
-                        self.streaming_message_id = None;
                     }
-                }
-                ClaudeStreamEvent::ContentBlockStart {
-                    index,
-                    content_block,
-                } => {
-                    if let Some(state) = self
-                        .streaming_message_id
-                        .as_ref()
-                        .and_then(|id| self.streaming_messages.get_mut(id))
-                    {
-                        state.content_block_start(*index, content_block.clone());
+                    ClaudeStreamEvent::ContentBlockStart {
+                        index,
+                        content_block,
+                    } => {
+                        if let Some(state) = self
+                            .streaming_message_id
+                            .as_ref()
+                            .and_then(|id| self.streaming_messages.get_mut(id))
+                        {
+                            state.content_block_start(*index, content_block.clone());
+                        }
                     }
-                }
-                ClaudeStreamEvent::ContentBlockDelta { index, delta } => {
-                    if let Some(state) = self
-                        .streaming_message_id
-                        .as_ref()
-                        .and_then(|id| self.streaming_messages.get_mut(id))
-                        && let Some(patch) = state.apply_content_block_delta(
-                            *index,
-                            delta,
-                            worktree_path,
-                            entry_index_provider,
-                            &mut self.last_assistant_message,
-                        )
-                    {
-                        patches.push(patch);
+                    ClaudeStreamEvent::ContentBlockDelta { index, delta } => {
+                        if let Some(state) = self
+                            .streaming_message_id
+                            .as_ref()
+                            .and_then(|id| self.streaming_messages.get_mut(id))
+                            && let Some(patch) = state.apply_content_block_delta(
+                                *index,
+                                delta,
+                                worktree_path,
+                                entry_index_provider,
+                                &mut self.last_assistant_message,
+                            )
+                        {
+                            patches.push(patch);
+                        }
                     }
-                }
-                ClaudeStreamEvent::ContentBlockStop { .. } => {}
-                ClaudeStreamEvent::MessageDelta { usage, .. } => {
-                    // do not report context token usage for subagents
-                    if parent_tool_use_id.is_none()
-                        && let Some(usage) = usage
-                    {
-                        let raw_input = usage.input_tokens.unwrap_or(0);
-                        let cache_creation = usage.cache_creation_input_tokens.unwrap_or(0);
-                        let cache_read = usage.cache_read_input_tokens.unwrap_or(0);
-                        let input_tokens = raw_input + cache_creation + cache_read;
-                        let output_tokens = usage.output_tokens.unwrap_or(0);
-                        let total_tokens = input_tokens + output_tokens;
-                        self.context_tokens_used = total_tokens as u32;
-                        self.session_input_tokens =
-                            self.session_input_tokens.saturating_add(raw_input as u32);
-                        self.session_output_tokens = self
-                            .session_output_tokens
-                            .saturating_add(output_tokens as u32);
-                        self.session_cache_read_tokens = self
-                            .session_cache_read_tokens
-                            .saturating_add(cache_read as u32);
-                        self.session_cache_creation_tokens = self
-                            .session_cache_creation_tokens
-                            .saturating_add(cache_creation as u32);
+                    ClaudeStreamEvent::ContentBlockStop { .. } => {}
+                    ClaudeStreamEvent::MessageDelta { usage, .. } => {
+                        // do not report context token usage for subagents
+                        if parent_tool_use_id.is_none()
+                            && let Some(usage) = usage
+                        {
+                            let raw_input = usage.input_tokens.unwrap_or(0);
+                            let cache_creation = usage.cache_creation_input_tokens.unwrap_or(0);
+                            let cache_read = usage.cache_read_input_tokens.unwrap_or(0);
+                            let input_tokens = raw_input + cache_creation + cache_read;
+                            let output_tokens = usage.output_tokens.unwrap_or(0);
+                            let total_tokens = input_tokens + output_tokens;
+                            self.context_tokens_used = total_tokens as u32;
+                            self.session_input_tokens =
+                                self.session_input_tokens.saturating_add(raw_input as u32);
+                            self.session_output_tokens = self
+                                .session_output_tokens
+                                .saturating_add(output_tokens as u32);
+                            self.session_cache_read_tokens = self
+                                .session_cache_read_tokens
+                                .saturating_add(cache_read as u32);
+                            self.session_cache_creation_tokens = self
+                                .session_cache_creation_tokens
+                                .saturating_add(cache_creation as u32);
 
-                        patches.push(self.add_token_usage_entry(entry_index_provider));
+                            patches.push(self.add_token_usage_entry(entry_index_provider));
+                        }
                     }
-                }
-                ClaudeStreamEvent::MessageStop => {
-                    if let Some(message_id) = self.streaming_message_id.take() {
-                        let _ = self.streaming_messages.remove(&message_id);
+                    ClaudeStreamEvent::MessageStop => {
+                        if let Some(message_id) = self.streaming_message_id.take() {
+                            let _ = self.streaming_messages.remove(&message_id);
+                        }
                     }
+                    ClaudeStreamEvent::Unknown => {}
                 }
-                ClaudeStreamEvent::Unknown => {}
-            },
+            }
             ClaudeJson::Result {
                 is_error,
                 model_usage,
@@ -2460,6 +2737,53 @@ impl ClaudeLogProcessor {
                     };
                     let idx = entry_index_provider.next();
                     patches.push(ConversationPatch::add_normalized_entry(idx, entry));
+                }
+
+                // Mark any still-running TaskCreate subagents as timed out when the turn ends with an error.
+                // On normal success, background subagents may legitimately still be running post-turn;
+                // any that never finish are finalized on LogMsg::Finished.
+                if is_error.unwrap_or(false)
+                    || subtype.as_deref().is_some_and(|s| s.starts_with("error"))
+                {
+                    let pending_tasks: Vec<(String, ClaudeToolCallInfo)> = self
+                        .tool_map
+                        .iter()
+                        .filter(|(id, info)| {
+                            matches!(info.tool_data, ClaudeToolData::Task { .. })
+                                && !self.completed_task_ids.contains(*id)
+                        })
+                        .map(|(id, info)| (id.clone(), info.clone()))
+                        .collect();
+                    for (task_id, info) in pending_tasks {
+                        self.completed_task_ids.insert(task_id.clone());
+                        if let Some(steps) = self.subagent_steps.get_mut(&task_id) {
+                            for step in steps.iter_mut() {
+                                if step.status.is_none()
+                                    || step.status.as_deref() == Some("running")
+                                {
+                                    step.status = Some("failed".to_string());
+                                }
+                            }
+                        }
+                        let subagent_type =
+                            if let ClaudeToolData::Task { subagent_type, .. } = &info.tool_data {
+                                subagent_type.clone()
+                            } else {
+                                None
+                            };
+                        let entry = Self::tool_use_entry(
+                            info.tool_name.clone(),
+                            ActionType::TaskCreate {
+                                description: info.content.clone(),
+                                subagent_type,
+                                result: None,
+                                steps: self.subagent_steps.get(&task_id).cloned(),
+                            },
+                            ToolStatus::TimedOut,
+                            info.content.clone(),
+                        );
+                        patches.push(ConversationPatch::replace(info.entry_index, entry));
+                    }
                 }
             }
             ClaudeJson::ApprovalRequested {
@@ -3011,12 +3335,16 @@ pub enum ClaudeJson {
         session_id: Option<String>,
         #[serde(default)]
         uuid: Option<String>,
+        #[serde(default)]
+        parent_tool_use_id: Option<String>,
     },
     User {
         message: ClaudeMessage,
         session_id: Option<String>,
         #[serde(default)]
         uuid: Option<String>,
+        #[serde(default)]
+        parent_tool_use_id: Option<String>,
         #[serde(default, rename = "isSynthetic")]
         is_synthetic: bool,
         #[serde(default, rename = "isReplay")]
@@ -3264,6 +3592,8 @@ pub enum ClaudeToolData {
         subagent_type: Option<String>,
         description: Option<String>,
         prompt: Option<String>,
+        #[serde(default)]
+        run_in_background: Option<bool>,
     },
     #[serde(rename = "Glob", alias = "glob")]
     Glob {
@@ -3289,6 +3619,8 @@ pub enum ClaudeToolData {
         command: String,
         #[serde(default)]
         description: Option<String>,
+        #[serde(default)]
+        run_in_background: Option<bool>,
     },
     #[serde(rename = "Grep", alias = "grep")]
     Grep {
@@ -3723,7 +4055,10 @@ mod tests {
             r#"{"type":"tool_progress","tool_use_id":"toolu_1-heartbeat-1","parent_tool_use_id":"toolu_1","tool_name":"Bash","elapsed_time_seconds":150.4,"heartbeat":true}"#,
         )
         .unwrap();
-        assert!(matches!(p2, ClaudeJson::ToolProgress { .. }), "p2 was {p2:?}");
+        assert!(
+            matches!(p2, ClaudeJson::ToolProgress { .. }),
+            "p2 was {p2:?}"
+        );
         let patches2 = processor.normalize_entries(&p2, "/repo", &provider);
         let (idx2, entry2) = extract_normalized_entry_from_patch(&patches2[0]).unwrap();
         let (idx1, _) = extract_normalized_entry_from_patch(&patches1[0]).unwrap();
@@ -4420,6 +4755,217 @@ mod tests {
         let control_request_json = r#"{"type":"control_request","request_id":"f559d907-b139-475b-addd-79c05591eb99","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"./gradlew :web:testApi","timeout":300000,"description":"Run API tests"},"permission_suggestions":[{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"./gradlew :web:testApi:"}],"behavior":"allow","destination":"localSettings"}],"tool_use_id":"toolu_014PR3WXsJfiftSCbjcjEbeM"}}"#;
         let parsed: ClaudeJson = serde_json::from_str(control_request_json).unwrap();
         assert!(matches!(parsed, ClaudeJson::ControlRequest { .. }));
+    }
+
+    #[tokio::test]
+    async fn test_background_subagent_hung_finalizes_to_timed_out_and_orders_stderr_last() {
+        use workspace_utils::msg_store::MsgStore;
+
+        let executor = ClaudeCode {
+            claude_code_router: Some(false),
+            plan: None,
+            approvals: None,
+            model: None,
+            effort: None,
+            agent: None,
+            append_prompt: AppendPrompt::default(),
+            dangerously_skip_permissions: None,
+            cmd: crate::command::CmdOverrides {
+                base_command_override: None,
+                additional_params: None,
+                env: None,
+            },
+            approvals_service: None,
+            disable_api_key: None,
+        };
+        let msg_store = Arc::new(MsgStore::new());
+        let current_dir = std::path::PathBuf::from("/tmp/test-worktree");
+
+        msg_store.push_stdout(format!(
+            "{}\n",
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"task_bg_1","name":"Task","input":{"subagent_type":"general-purpose","description":"Implement backup backend","prompt":"Implement backup","run_in_background":true}}]}}"#
+        ));
+        msg_store.push_stdout(format!(
+            "{}\n",
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"task_bg_1","content":"Async agent launched successfully.","is_error":false}]}}"#
+        ));
+        msg_store.push_stdout(format!(
+            "{}\n",
+            r#"{"type":"assistant","parent_tool_use_id":"task_bg_1","message":{"role":"assistant","content":[{"type":"tool_use","id":"child_bash_1","name":"Bash","input":{"command":"find / -iname '*mockup*'"}}]}}"#
+        ));
+        msg_store.push_stdout(format!(
+            "{}\n",
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"Main turn done."}"#
+        ));
+        msg_store.push(workspace_utils::log_msg::LogMsg::Stderr(
+            "Background tasks still running 10m after the last turn (subagent \"Implement backup backend\"); stopping the session.\n".to_string(),
+        ));
+        msg_store.push_finished();
+
+        for handle in executor.normalize_logs(msg_store.clone(), &current_dir) {
+            handle.await.unwrap();
+        }
+
+        let mut latest = std::collections::BTreeMap::new();
+        for msg in msg_store.get_history() {
+            if let workspace_utils::log_msg::LogMsg::JsonPatch(patch) = msg
+                && let Some((idx, entry)) =
+                    crate::logs::utils::patch::extract_normalized_entry_from_patch(&patch)
+            {
+                latest.insert(idx, entry);
+            }
+        }
+
+        let entries: Vec<NormalizedEntry> = latest.into_values().collect();
+        let task_pos = entries
+            .iter()
+            .position(|e| {
+                matches!(
+                    e.entry_type,
+                    NormalizedEntryType::ToolUse {
+                        action_type: ActionType::TaskCreate { .. },
+                        ..
+                    }
+                )
+            })
+            .expect("expected TaskCreate entry");
+        let err_pos = entries
+            .iter()
+            .position(|e| matches!(e.entry_type, NormalizedEntryType::ErrorMessage { .. }))
+            .expect("expected ErrorMessage entry");
+        assert!(
+            err_pos > task_pos,
+            "stderr error (pos {err_pos}) must appear after task entry (pos {task_pos})"
+        );
+
+        match &entries[task_pos].entry_type {
+            NormalizedEntryType::ToolUse {
+                status,
+                action_type: ActionType::TaskCreate { steps, .. },
+                ..
+            } => {
+                assert!(
+                    matches!(status, ToolStatus::TimedOut),
+                    "expected TimedOut, got {status:?}"
+                );
+                let steps = steps.as_ref().expect("expected child step");
+                assert_eq!(steps[0].status.as_deref(), Some("failed"));
+            }
+            other => panic!("unexpected entry: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_background_subagent_task_notification_success_and_stopped() {
+        let mut processor = ClaudeLogProcessor::new();
+        let provider = EntryIndexProvider::test_new();
+
+        let launch: ClaudeJson = serde_json::from_str(
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"task_bg_ok","name":"Task","input":{"subagent_type":"explore","description":"Scan crate","run_in_background":true}},{"type":"tool_use","id":"task_bg_stop","name":"Task","input":{"subagent_type":"explore","description":"Stopped task","run_in_background":true}}]}}"#,
+        )
+        .unwrap();
+        let _ = processor.normalize_entries(&launch, "/repo", &provider);
+
+        let bg_ack: ClaudeJson = serde_json::from_str(
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"task_bg_ok","content":"Async agent launched successfully.","is_error":false},{"type":"tool_result","tool_use_id":"task_bg_stop","content":"Async agent launched successfully.","is_error":false}]}}"#,
+        )
+        .unwrap();
+        let ack_entries =
+            patches_to_entries(&processor.normalize_entries(&bg_ack, "/repo", &provider));
+        assert!(ack_entries.iter().all(|e| matches!(
+            e.entry_type,
+            NormalizedEntryType::ToolUse {
+                status: ToolStatus::Created,
+                ..
+            }
+        )));
+
+        let notif_ok: ClaudeJson = serde_json::from_str(
+            r#"{"type":"system","subtype":"task_notification","tool_use_id":"task_bg_ok","status":"completed","summary":"Found 3 files"}"#,
+        )
+        .unwrap();
+        let ok_entries =
+            patches_to_entries(&processor.normalize_entries(&notif_ok, "/repo", &provider));
+        match &ok_entries[0].entry_type {
+            NormalizedEntryType::ToolUse {
+                status,
+                action_type:
+                    ActionType::TaskCreate {
+                        description,
+                        result: Some(res),
+                        ..
+                    },
+                ..
+            } => {
+                assert!(matches!(status, ToolStatus::Success));
+                assert_eq!(description, "Task: `Scan crate`");
+                assert_eq!(res.value.as_str(), Some("Found 3 files"));
+            }
+            other => panic!("expected TaskCreate success, got {other:?}"),
+        }
+
+        let notif_stop: ClaudeJson = serde_json::from_str(
+            r#"{"type":"system","subtype":"task_notification","tool_use_id":"task_bg_stop","status":"stopped","summary":"Timed out"}"#,
+        )
+        .unwrap();
+        let stop_entries =
+            patches_to_entries(&processor.normalize_entries(&notif_stop, "/repo", &provider));
+        assert!(matches!(
+            stop_entries[0].entry_type,
+            NormalizedEntryType::ToolUse {
+                status: ToolStatus::TimedOut,
+                ..
+            }
+        ));
+    }
+
+    #[tokio::test]
+    async fn test_bash_guard_hook_blocks_find_root_and_allows_scoped() {
+        let (_reader, writer) = tokio::io::duplex(64);
+        let client = ClaudeAgentClient::new(
+            LogWriter::new(writer),
+            None,
+            false,
+            crate::env::RepoContext::default(),
+            String::new(),
+            CancellationToken::new(),
+        );
+
+        let deny_res = client
+            .on_hook_callback(
+                BASH_GUARD_CALLBACK_ID.to_string(),
+                serde_json::json!({
+                    "tool_name": "Bash",
+                    "tool_input": { "command": "find / -iname '*mockup*' 2>/dev/null | head" }
+                }),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            deny_res
+                .pointer("/hookSpecificOutput/permissionDecision")
+                .and_then(|v| v.as_str()),
+            Some("deny")
+        );
+
+        let allow_res = client
+            .on_hook_callback(
+                BASH_GUARD_CALLBACK_ID.to_string(),
+                serde_json::json!({
+                    "tool_name": "Bash",
+                    "tool_input": { "command": "find . -iname '*mockup*'" }
+                }),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            allow_res
+                .pointer("/hookSpecificOutput/permissionDecision")
+                .and_then(|v| v.as_str()),
+            Some("allow")
+        );
     }
 }
 

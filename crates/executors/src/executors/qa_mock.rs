@@ -97,12 +97,12 @@ impl StandardCodingAgentExecutor for QaMockExecutor {
         // Reuse Claude's log processor since we output ClaudeJson format
         let entry_index_provider = EntryIndexProvider::start_from(&msg_store);
         let h1 = crate::executors::claude::ClaudeLogProcessor::process_logs(
-            msg_store,
+            msg_store.clone(),
             current_dir,
             entry_index_provider,
             crate::executors::claude::HistoryStrategy::Default,
         );
-        vec![h1]
+        crate::logs::wrap_normalizer_handles(msg_store, vec![h1])
     }
 
     fn default_mcp_config_path(&self) -> Option<std::path::PathBuf> {

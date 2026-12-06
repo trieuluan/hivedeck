@@ -61,7 +61,11 @@ async fn handle_preview_mcp(
     request: Request<Body>,
 ) -> Response {
     let Some(port) = deployment.client_info().get_server_addr().map(|a| a.port()) else {
-        return (StatusCode::SERVICE_UNAVAILABLE, "server address not known yet").into_response();
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "server address not known yet",
+        )
+            .into_response();
     };
     let service = StreamableHttpService::new(
         move || {

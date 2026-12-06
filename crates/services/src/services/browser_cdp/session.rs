@@ -266,11 +266,7 @@ impl CdpTransport {
             .map_err(|_| anyhow!("CDP call '{method}' response dropped"))?
     }
 
-    fn register_session(
-        &self,
-        session_id: String,
-        tx: mpsc::UnboundedSender<(String, Value)>,
-    ) {
+    fn register_session(&self, session_id: String, tx: mpsc::UnboundedSender<(String, Value)>) {
         self.session_listeners.insert(session_id, tx);
     }
 
@@ -304,7 +300,12 @@ async fn try_reuse_profile_browser(profile_dir: &std::path::Path) -> Option<Arc<
 }
 
 async fn remove_stale_singleton_files(profile_dir: &std::path::Path) {
-    for name in ["SingletonLock", "SingletonSocket", "SingletonCookie", "DevToolsActivePort"] {
+    for name in [
+        "SingletonLock",
+        "SingletonSocket",
+        "SingletonCookie",
+        "DevToolsActivePort",
+    ] {
         let _ = tokio::fs::remove_file(profile_dir.join(name)).await;
     }
 }
@@ -414,9 +415,7 @@ fn sanitize_key(raw: &str) -> String {
 pub fn parse_devtools_ws_url(line: &str) -> Option<String> {
     let idx = line.find("ws://")?;
     let rest = &line[idx..];
-    let end = rest
-        .find(|c: char| c.is_whitespace())
-        .unwrap_or(rest.len());
+    let end = rest.find(|c: char| c.is_whitespace()).unwrap_or(rest.len());
     Some(rest[..end].to_string())
 }
 
@@ -540,7 +539,10 @@ impl WorkspaceBrowserSession {
             "Network.enable",
             "Log.enable",
         ] {
-            let _ = browser.transport.call(Some(&session_id), method, json!({})).await;
+            let _ = browser
+                .transport
+                .call(Some(&session_id), method, json!({}))
+                .await;
         }
         let _ = browser
             .transport
@@ -632,7 +634,9 @@ impl WorkspaceBrowserSession {
                 };
                 let jpeg_bytes = bytes::Bytes::from(raw_bytes);
                 let meta_w = params["metadata"]["deviceWidth"].as_u64().map(|v| v as u32);
-                let meta_h = params["metadata"]["deviceHeight"].as_u64().map(|v| v as u32);
+                let meta_h = params["metadata"]["deviceHeight"]
+                    .as_u64()
+                    .map(|v| v as u32);
                 let (width, height) = {
                     let mut st = self.state.write().await;
                     let w = meta_w.unwrap_or(st.viewport_width);
@@ -684,7 +688,11 @@ impl WorkspaceBrowserSession {
                                             .map(str::to_string)
                                             .or_else(|| Some(v.to_string()))
                                     })
-                                    .or_else(|| a.get("description").and_then(|d| d.as_str()).map(str::to_string))
+                                    .or_else(|| {
+                                        a.get("description")
+                                            .and_then(|d| d.as_str())
+                                            .map(str::to_string)
+                                    })
                             })
                             .collect::<Vec<_>>()
                             .join(" ")
@@ -757,7 +765,10 @@ impl WorkspaceBrowserSession {
                         st.network_errors.pop_front();
                     }
                     st.network_errors.push_back(NetworkErrorEntry {
-                        url: params["documentURL"].as_str().unwrap_or_default().to_string(),
+                        url: params["documentURL"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_string(),
                         method: None,
                         status: None,
                         error_text,
@@ -775,7 +786,11 @@ impl WorkspaceBrowserSession {
         if let Ok(hist) = self
             .browser
             .transport
-            .call(Some(&self.session_id), "Page.getNavigationHistory", json!({}))
+            .call(
+                Some(&self.session_id),
+                "Page.getNavigationHistory",
+                json!({}),
+            )
             .await
             && let Some(idx) = hist["currentIndex"].as_i64()
             && let Some(entries) = hist["entries"].as_array()
@@ -824,7 +839,13 @@ impl WorkspaceBrowserSession {
         let _ = self.events_tx.send(BrowserUiEvent::State(snap));
     }
 
-    pub async fn subscribe_ui(&self) -> (broadcast::Receiver<BrowserUiEvent>, BrowserStateSnapshot, Option<ScreencastFrameData>) {
+    pub async fn subscribe_ui(
+        &self,
+    ) -> (
+        broadcast::Receiver<BrowserUiEvent>,
+        BrowserStateSnapshot,
+        Option<ScreencastFrameData>,
+    ) {
         let prev = self.subscriber_count.fetch_add(1, Ordering::SeqCst);
         if prev == 0 {
             let _ = self.ensure_screencast(true).await;
@@ -954,7 +975,11 @@ impl WorkspaceBrowserSession {
         let hist = self
             .browser
             .transport
-            .call(Some(&self.session_id), "Page.getNavigationHistory", json!({}))
+            .call(
+                Some(&self.session_id),
+                "Page.getNavigationHistory",
+                json!({}),
+            )
             .await?;
         if let Some(idx) = hist["currentIndex"].as_i64()
             && idx > 0
@@ -980,7 +1005,11 @@ impl WorkspaceBrowserSession {
         let hist = self
             .browser
             .transport
-            .call(Some(&self.session_id), "Page.getNavigationHistory", json!({}))
+            .call(
+                Some(&self.session_id),
+                "Page.getNavigationHistory",
+                json!({}),
+            )
             .await?;
         if let Some(idx) = hist["currentIndex"].as_i64()
             && let Some(entries) = hist["entries"].as_array()
@@ -1303,8 +1332,15 @@ impl WorkspaceBrowserSession {
             .await?;
         self.insert_text(text).await?;
         if submit {
-            self.dispatch_key("rawKeyDown", "Enter", Some("Enter"), Some("\r"), 0, Some(13))
-                .await?;
+            self.dispatch_key(
+                "rawKeyDown",
+                "Enter",
+                Some("Enter"),
+                Some("\r"),
+                0,
+                Some(13),
+            )
+            .await?;
             self.dispatch_key("keyUp", "Enter", Some("Enter"), None, 0, Some(13))
                 .await?;
         }
@@ -1334,7 +1370,9 @@ impl WorkspaceBrowserSession {
 
     pub async fn scroll(&self, delta_x: f64, delta_y: f64, target: Option<&str>) -> Result<()> {
         let (x, y) = if let Some(t) = target {
-            self.resolve_target_center(t).await.unwrap_or((400.0, 300.0))
+            self.resolve_target_center(t)
+                .await
+                .unwrap_or((400.0, 300.0))
         } else {
             let st = self.state.read().await;
             (
@@ -1452,8 +1490,10 @@ impl WorkspaceBrowserSession {
 
         self.navigate(&target_url).await?;
 
-        let ls_json = serde_json::to_string(&exported.local_storage).unwrap_or_else(|_| "[]".into());
-        let ss_json = serde_json::to_string(&exported.session_storage).unwrap_or_else(|_| "[]".into());
+        let ls_json =
+            serde_json::to_string(&exported.local_storage).unwrap_or_else(|_| "[]".into());
+        let ss_json =
+            serde_json::to_string(&exported.session_storage).unwrap_or_else(|_| "[]".into());
         let hydrate_js = format!(
             r#"(() => {{
                 try {{
@@ -1523,7 +1563,11 @@ impl BrowserCdpManager {
     }
 
     async fn reap_idle_browsers(&self) {
-        let keys: Vec<String> = self.project_browsers.iter().map(|r| r.key().clone()).collect();
+        let keys: Vec<String> = self
+            .project_browsers
+            .iter()
+            .map(|r| r.key().clone())
+            .collect();
         for key in keys {
             if let Some(lock) = self.project_browsers.get(&key) {
                 let mut slot = lock.lock().await;

@@ -30,7 +30,9 @@ pub fn normalize_logs(
     let h1 = normalize_stderr_logs(msg_store.clone(), entry_index_provider.clone());
 
     let worktree_path = worktree_path.to_path_buf();
+    let msg_store_stdout = msg_store.clone();
     let h2 = tokio::spawn(async move {
+        let msg_store = msg_store_stdout;
         let mut state = ToolCallStates::new(entry_index_provider.clone());
         let mut session_id_extracted = false;
         let mut sent_completion = false;
@@ -668,7 +670,7 @@ pub fn normalize_logs(
         }
     });
 
-    vec![h1, h2]
+    crate::logs::wrap_normalizer_handles(msg_store, vec![h1, h2])
 }
 
 fn normalize_stderr_logs(
@@ -1192,21 +1194,28 @@ struct GenericToolState {
 
 impl ToNormalizedEntry for GenericToolState {
     fn to_normalized_entry(&self) -> NormalizedEntry {
+        let result = self.result.clone().map(|value| {
+            if let Some(str) = value.as_str() {
+                ToolResult::markdown(str)
+            } else {
+                ToolResult::json(value)
+            }
+        });
+        let action_type = crate::logs::try_subagent_action_from_tool(
+            &self.name,
+            self.arguments.as_ref(),
+            result.clone(),
+        )
+        .unwrap_or_else(|| ActionType::Tool {
+            tool_name: self.name.clone(),
+            arguments: self.arguments.clone(),
+            result,
+        });
         NormalizedEntry {
             timestamp: None,
             entry_type: NormalizedEntryType::ToolUse {
                 tool_name: self.name.clone(),
-                action_type: ActionType::Tool {
-                    tool_name: self.name.clone(),
-                    arguments: self.arguments.clone(),
-                    result: self.result.clone().map(|value| {
-                        if let Some(str) = value.as_str() {
-                            ToolResult::markdown(str)
-                        } else {
-                            ToolResult::json(value)
-                        }
-                    }),
-                },
+                action_type,
                 status: self.status.clone(),
             },
             content: self.name.clone(),
