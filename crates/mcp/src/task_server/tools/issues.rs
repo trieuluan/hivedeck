@@ -26,7 +26,7 @@ struct McpCreateIssueRequest {
     #[schemars(description = "Optional description of the issue")]
     description: Option<String>,
     #[schemars(
-        description = "Optional priority of the issue. Allowed values: 'urgent', 'high', 'medium', 'low'."
+        description = "Priority of the issue ('urgent', 'high', 'medium', 'low'). Always set based on impact and dependency order; defaults to 'medium' when omitted."
     )]
     priority: Option<String>,
     #[schemars(description = "Optional parent issue ID to create a subissue")]
@@ -651,12 +651,12 @@ impl McpServer {
             Err(e) => return Ok(McpServer::tool_error(e)),
         };
 
-        let priority = match priority {
-            Some(p) => match Self::parse_issue_priority(&p) {
+        let priority = match priority.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(p) => match Self::parse_issue_priority(p) {
                 Ok(priority) => Some(priority),
                 Err(e) => return Ok(McpServer::tool_error(e)),
             },
-            None => None,
+            None => Some(IssuePriority::Medium),
         };
 
         let extension_metadata = if plan_first == Some(true) {
@@ -3376,7 +3376,9 @@ mod tests {
             .unwrap();
             let created = payload(&server.create_issue(Parameters(without_tags)).await.unwrap());
             assert_eq!(created["tags"], serde_json::json!([]));
-            assert_eq!(board.lock().unwrap().issues.len(), 2);
+            let guard = board.lock().unwrap();
+            assert_eq!(guard.issues.len(), 2);
+            assert_eq!(guard.issues[1]["priority"], serde_json::json!("medium"));
         }
 
         #[tokio::test]

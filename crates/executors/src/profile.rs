@@ -566,7 +566,11 @@ impl ExecutorConfigs {
 }
 
 fn parse_base_coding_agent_token(token: &str) -> Option<BaseCodingAgent> {
-    let normalized = token.trim().replace('-', "_").to_ascii_uppercase();
+    let normalized = token
+        .trim()
+        .replace("\\_", "_")
+        .replace('-', "_")
+        .to_ascii_uppercase();
     if normalized.is_empty() {
         return None;
     }
@@ -574,7 +578,11 @@ fn parse_base_coding_agent_token(token: &str) -> Option<BaseCodingAgent> {
 }
 
 fn strip_ascii_prefix_ignore_case<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
-    if s.len() >= prefix.len() && s[..prefix.len()].eq_ignore_ascii_case(prefix) {
+    debug_assert!(prefix.is_ascii());
+    let head = s.as_bytes().get(..prefix.len())?;
+    if head.eq_ignore_ascii_case(prefix.as_bytes()) {
+        // Matching an ASCII prefix guarantees bytes `0..prefix.len()` are ASCII,
+        // so `prefix.len()` is always a valid UTF-8 char boundary.
         Some(&s[prefix.len()..])
     } else {
         None
@@ -698,6 +706,10 @@ mod tests {
             parse_executor_and_variant("CLAUDE_CODE FAST"),
             Some((BaseCodingAgent::ClaudeCode, Some("FAST".to_string())))
         );
+        assert_eq!(
+            parse_executor_and_variant("CLAUDE\\_CODE FAST"),
+            Some((BaseCodingAgent::ClaudeCode, Some("FAST".to_string())))
+        );
         assert_eq!(parse_executor_and_variant(""), None);
         assert_eq!(parse_executor_and_variant("UNKNOWN_AGENT PLAN"), None);
         assert_eq!(parse_executor_and_variant("ANTIGRAVITY PLAN EXTRA"), None);
@@ -739,6 +751,20 @@ mod tests {
                 BaseCodingAgent::Antigravity
             ),
             None
+        );
+        assert_eq!(
+            infer_variant_from_card_text(
+                "Execution agent: CLAUDE\\_CODE\nTier: standard\n\nPhần 1/4 của tính năng \"chọn gắn sub khi Save\". Đọc trước (chỉ đọc):",
+                BaseCodingAgent::ClaudeCode
+            ),
+            None
+        );
+        assert_eq!(
+            infer_variant_from_card_text(
+                "Đọc kỹ hướng dẫn\nExecution agent: ANTIGRAVITY\nTier: design-plan",
+                BaseCodingAgent::Antigravity
+            ),
+            Some("PLAN".to_string())
         );
     }
 }
