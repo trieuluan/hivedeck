@@ -272,7 +272,7 @@ export type RegisterRepoRequest = { path: string, display_name: string | null, m
 
 export type InitRepoRequest = { parent_path: string, folder_name: string, init_git?: boolean, };
 
-export type RepoReleasePreflight = { repo_id: string, repo_name: string, is_direct_folder: boolean, has_remote: boolean, remote_name: string | null, remote_url: string | null, target_branch: string, head_oid: string | null, head_summary: string | null, commits_ahead: number, latest_tag: string | null, suggested_tag: string | null, detected_manifest_version: string | null, detected_manifest_source: string | null, existing_tags: Array<string>, unmerged_review_issues: Array<string>, };
+export type RepoReleasePreflight = { repo_id: string, repo_name: string, is_direct_folder: boolean, has_remote: boolean, remote_name: string | null, remote_url: string | null, target_branch: string, head_oid: string | null, head_summary: string | null, commits_ahead: number, commits_since_latest_tag: number | null, latest_tag: string | null, suggested_tag: string | null, ready_release_tag: string | null, detected_manifest_version: string | null, detected_manifest_source: string | null, existing_tags: Array<string>, unmerged_review_issues: Array<string>, };
 
 export type CreateReleaseTagRequest = { tag_name: string, message?: string, push_target_branch: boolean, await_approval: boolean, project_id?: string, expected_head_oid?: string, };
 

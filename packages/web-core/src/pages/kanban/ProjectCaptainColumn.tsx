@@ -339,7 +339,8 @@ export function ProjectCaptainColumn({
     queryKey: ['repo-release-preflight', activeGitRepo?.id ?? null, projectId],
     queryFn: () => repoApi.getReleasePreflight(activeGitRepo!.id, projectId),
     enabled: Boolean(activeGitRepo?.id) && mode !== 'dock',
-    staleTime: 30_000,
+    staleTime: 10_000,
+    refetchInterval: 20_000,
   });
 
   if (mode === 'dock') {
@@ -589,49 +590,46 @@ export function ProjectCaptainColumn({
         </div>
       )}
 
-      {activeGitRepo && !(repos && repos[0] && isDirectRepo(repos[0])) && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-primary/35 px-base py-half text-xs text-normal">
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-            <GitBranchIcon
-              className="size-icon-xs shrink-0 text-low"
-              weight="bold"
-            />
-            {gitRepos.length > 1 ? (
-              <select
-                value={activeGitRepo.id}
-                onChange={(e) => setSelectedGitRepoId(e.target.value)}
-                aria-label="Chọn repository để phát hành"
-                className="max-w-[140px] truncate rounded border border-border bg-secondary px-1.5 py-0.5 text-[11px] font-medium text-high focus:outline-none"
-              >
-                {gitRepos.map((repo) => (
-                  <option key={repo.id} value={repo.id}>
-                    {repo.display_name || repo.name}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <span className="max-w-[140px] truncate font-medium text-high">
-                {activeGitRepo.display_name || activeGitRepo.name}
-              </span>
-            )}
-            <span className="rounded bg-secondary px-1.5 py-0.5 font-mono text-[11px] text-normal">
-              {releasePreflight?.target_branch ??
-                activeGitRepo.default_target_branch ??
-                'main'}
-            </span>
-            {releasePreflight?.latest_tag && (
-              <span className="inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 font-mono text-[11px] text-low">
+      {activeGitRepo &&
+        !(repos && repos[0] && isDirectRepo(repos[0])) &&
+        releasePreflight?.has_remote &&
+        releasePreflight.ready_release_tag && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-brand/[0.06] px-base py-half text-xs text-normal">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+              <GitBranchIcon
+                className="size-icon-xs shrink-0 text-low"
+                weight="bold"
+              />
+              {gitRepos.length > 1 ? (
+                <select
+                  value={activeGitRepo.id}
+                  onChange={(e) => setSelectedGitRepoId(e.target.value)}
+                  aria-label="Chọn repository để phát hành"
+                  className="max-w-[140px] truncate rounded border border-border bg-secondary px-1.5 py-0.5 text-[11px] font-medium text-high focus:outline-none"
+                >
+                  {gitRepos.map((repo) => (
+                    <option key={repo.id} value={repo.id}>
+                      {repo.display_name || repo.name}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <span className="max-w-[140px] truncate font-medium text-high">
+                  {activeGitRepo.display_name || activeGitRepo.name}
+                </span>
+              )}
+              <span className="inline-flex items-center gap-1 rounded border border-emerald-500/35 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[11px] text-emerald-300">
                 <TagIcon className="size-3" />
-                {releasePreflight.latest_tag}
+                {releasePreflight.latest_tag
+                  ? `${releasePreflight.latest_tag} → ${releasePreflight.ready_release_tag}`
+                  : releasePreflight.ready_release_tag}
               </span>
-            )}
-            {(releasePreflight?.commits_ahead ?? 0) > 0 && (
-              <span className="rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[11px] text-sky-300">
-                ↑{releasePreflight?.commits_ahead} chưa push
-              </span>
-            )}
-          </div>
-          {releasePreflight?.has_remote !== false && (
+              {releasePreflight.commits_ahead > 0 && (
+                <span className="rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[11px] text-sky-300">
+                  ↑{releasePreflight.commits_ahead} chưa push
+                </span>
+              )}
+            </div>
             <button
               type="button"
               onClick={() =>
@@ -644,11 +642,10 @@ export function ProjectCaptainColumn({
               className="inline-flex shrink-0 items-center gap-1 rounded border border-brand/40 bg-brand/15 px-2 py-0.5 text-[11px] font-medium text-brand transition-colors hover:bg-brand/25"
             >
               <TagIcon className="size-3" weight="bold" />
-              Release…
+              {`Release ${releasePreflight.ready_release_tag}…`}
             </button>
-          )}
-        </div>
-      )}
+          </div>
+        )}
 
       <div className="flex min-h-0 flex-1 flex-col">
         {status?.workspace_id ? (

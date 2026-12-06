@@ -71,11 +71,51 @@ pub struct ReleaseBranchSnapshot {
     pub remote_name: Option<String>,
     pub remote_url: Option<String>,
     pub commits_ahead: usize,
+    pub commits_since_latest_tag: Option<usize>,
     pub latest_tag: Option<String>,
     pub suggested_tag: Option<String>,
+    pub ready_release_tag: Option<String>,
     pub detected_manifest_version: Option<String>,
     pub detected_manifest_source: Option<String>,
     pub existing_tags: Vec<String>,
+}
+
+fn normalize_version_str(raw: &str) -> &str {
+    raw.trim().strip_prefix(['v', 'V']).unwrap_or(raw.trim())
+}
+
+fn detect_manifest_version_in_tree(
+    repo: &Repository,
+    tree: &git2::Tree<'_>,
+) -> (Option<String>, Option<String>) {
+    for (path, is_toml) in [
+        ("desktop/src-tauri/tauri.conf.json", false),
+        ("src-tauri/tauri.conf.json", false),
+        ("Cargo.toml", true),
+        ("desktop/src-tauri/Cargo.toml", true),
+        ("package.json", false),
+        ("extension/manifest.json", false),
+        ("manifest.json", false),
+    ] {
+        let Ok(entry) = tree.get_path(Path::new(path)) else {
+            continue;
+        };
+        let Ok(blob) = repo.find_blob(entry.id()) else {
+            continue;
+        };
+        let Ok(text) = std::str::from_utf8(blob.content()) else {
+            continue;
+        };
+        let parsed = if is_toml {
+            extract_cargo_toml_version(text)
+        } else {
+            extract_json_top_level_version(text)
+        };
+        if let Some(version) = parsed {
+            return (Some(version), Some(path.to_string()));
+        }
+    }
+    (None, None)
 }
 
 /// Parse a top-level string field value from a JSON manifest without needing `serde_json`.
@@ -1733,37 +1773,78 @@ impl GitService {
         existing_tags.truncate(100);
 
         let tree = commit.tree()?;
-        let mut detected_manifest_version = None;
-        let mut detected_manifest_source = None;
-        for (path, is_toml) in [
-            ("desktop/src-tauri/tauri.conf.json", false),
-            ("src-tauri/tauri.conf.json", false),
-            ("Cargo.toml", true),
-            ("desktop/src-tauri/Cargo.toml", true),
-            ("package.json", false),
-            ("extension/manifest.json", false),
-            ("manifest.json", false),
-        ] {
-            let Ok(entry) = tree.get_path(Path::new(path)) else {
-                continue;
-            };
-            let Ok(blob) = repo.find_blob(entry.id()) else {
-                continue;
-            };
-            let Ok(text) = std::str::from_utf8(blob.content()) else {
-                continue;
-            };
-            let parsed = if is_toml {
-                extract_cargo_toml_version(text)
+        let (detected_manifest_version, detected_manifest_source) =
+            detect_manifest_version_in_tree(&repo, &tree);
+
+        let tag_commit = latest_tag.as_deref().and_then(|tag_name| {
+            repo.revparse_single(&format!("refs/tags/{tag_name}"))
+                .ok()
+                .and_then(|obj| obj.peel_to_commit().ok())
+        });
+        let commits_since_latest_tag = tag_commit.as_ref().and_then(|tc| {
+            if tc.id() == commit.id() {
+                Some(0)
             } else {
-                extract_json_top_level_version(text)
-            };
-            if let Some(version) = parsed {
-                detected_manifest_version = Some(version);
-                detected_manifest_source = Some(path.to_string());
-                break;
+                repo.graph_ahead_behind(commit.id(), tc.id())
+                    .ok()
+                    .map(|(ahead, _)| ahead)
             }
-        }
+        });
+
+        let ready_release_tag = if remote.is_some()
+            && let Some(ref current_ver) = detected_manifest_version
+        {
+            let bare_current = normalize_version_str(current_ver);
+            let tag_already_exists = existing_tags
+                .iter()
+                .any(|t| normalize_version_str(t) == bare_current);
+            if bare_current.is_empty() || tag_already_exists {
+                None
+            } else if let Some(ref prev_tag) = latest_tag {
+                let has_new_commits = commits_since_latest_tag.unwrap_or(0) > 0;
+                if !has_new_commits {
+                    None
+                } else {
+                    let prev_ver = tag_commit
+                        .as_ref()
+                        .and_then(|tc| tc.tree().ok())
+                        .and_then(|tt| detect_manifest_version_in_tree(&repo, &tt).0);
+                    let prev_bare = normalize_version_str(prev_ver.as_deref().unwrap_or(prev_tag));
+                    if prev_bare != bare_current {
+                        let prefix = if prev_tag.chars().next().is_some_and(|c| c.is_ascii_digit())
+                        {
+                            ""
+                        } else {
+                            "v"
+                        };
+                        Some(format!("{prefix}{bare_current}"))
+                    } else {
+                        None
+                    }
+                }
+            } else if commit.parent_count() > 0 {
+                let mut cursor = commit.clone();
+                for _ in 0..200 {
+                    match cursor.parent(0) {
+                        Ok(parent) => cursor = parent,
+                        Err(_) => break,
+                    }
+                }
+                let root_ver = cursor
+                    .tree()
+                    .ok()
+                    .and_then(|rt| detect_manifest_version_in_tree(&repo, &rt).0);
+                if root_ver.as_deref().map(normalize_version_str) != Some(bare_current) {
+                    Some(format!("v{bare_current}"))
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
 
         let suggested_tag = compute_suggested_tag(
             latest_tag.as_deref(),
@@ -1778,8 +1859,10 @@ impl GitService {
             remote_name,
             remote_url,
             commits_ahead,
+            commits_since_latest_tag,
             latest_tag,
             suggested_tag,
+            ready_release_tag,
             detected_manifest_version,
             detected_manifest_source,
             existing_tags,
@@ -2065,7 +2148,19 @@ mod commit_tests {
         git.create_and_push_release_tag(repo_path, "v1.2.9", &first_oid, "Release v1.2.9")
             .unwrap();
 
-        // Advance main to 1.3.0, then switch working checkout to another branch with a different version
+        // 1. Right after tagging v1.2.9: 0 new commits and no ready release tag
+        let snap_at_tag = git.inspect_release_branch(repo_path, Some("main")).unwrap();
+        assert_eq!(snap_at_tag.commits_since_latest_tag, Some(0));
+        assert_eq!(snap_at_tag.ready_release_tag, None);
+
+        // 2. Normal code commit without bumping version: still no ready release tag
+        fs::write(repo_path.join("README.md"), "# Demo\n").unwrap();
+        git.commit(repo_path, "docs: add readme").unwrap();
+        let snap_same_ver = git.inspect_release_branch(repo_path, Some("main")).unwrap();
+        assert_eq!(snap_same_ver.commits_since_latest_tag, Some(1));
+        assert_eq!(snap_same_ver.ready_release_tag, None);
+
+        // 3. Advance main to 1.3.0, then switch working checkout to another branch with a different version
         fs::write(
             repo_path.join("Cargo.toml"),
             "[package]\nname = \"demo\"\nversion = \"1.3.0\"\n",
@@ -2087,11 +2182,13 @@ mod commit_tests {
         let snap = git.inspect_release_branch(repo_path, Some("main")).unwrap();
         assert_eq!(snap.target_branch, "main");
         assert_eq!(snap.head_oid, main_oid);
-        assert_eq!(snap.commits_ahead, 1);
+        assert_eq!(snap.commits_ahead, 2);
+        assert_eq!(snap.commits_since_latest_tag, Some(2));
         assert_eq!(snap.latest_tag.as_deref(), Some("v1.2.9"));
         assert_eq!(snap.detected_manifest_version.as_deref(), Some("1.3.0"));
         assert_eq!(snap.detected_manifest_source.as_deref(), Some("Cargo.toml"));
         assert_eq!(snap.suggested_tag.as_deref(), Some("v1.3.0"));
+        assert_eq!(snap.ready_release_tag.as_deref(), Some("v1.3.0"));
 
         // Duplicate tag must be rejected
         assert!(
@@ -2099,7 +2196,7 @@ mod commit_tests {
                 .is_err()
         );
 
-        // Push main & tag v1.3.0 cleanly
+        // 4. Push main & tag v1.3.0 cleanly -> ready_release_tag disappears again
         git.push_branch_ref(repo_path, "main").unwrap();
         let rem = git
             .create_and_push_release_tag(repo_path, "v1.3.0", &main_oid, "Release v1.3.0")
@@ -2110,6 +2207,9 @@ mod commit_tests {
             cli.check_remote_tag_exists(repo_path, &remote_url, "v1.3.0")
                 .unwrap()
         );
+        let snap_after = git.inspect_release_branch(repo_path, Some("main")).unwrap();
+        assert_eq!(snap_after.commits_since_latest_tag, Some(0));
+        assert_eq!(snap_after.ready_release_tag, None);
 
         // Rollback local tag if remote push fails
         let r2 = git2::Repository::open(repo_path).unwrap();

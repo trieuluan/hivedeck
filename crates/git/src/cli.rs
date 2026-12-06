@@ -415,9 +415,13 @@ impl GitCli {
         }
     }
 
-    /// List tags sorted newest-first by committer/tagger creator date.
+    /// List tags sorted newest-first by committer/tagger creator date (with
+    /// descending version-refname tie-breaker for tags created in the same second).
     pub fn list_tags_by_creatordate(&self, repo_path: &Path) -> Result<Vec<String>, GitCliError> {
-        let out = self.git(repo_path, ["tag", "--list", "--sort=-creatordate"])?;
+        let out = self.git(
+            repo_path,
+            ["tag", "--list", "--sort=-v:refname", "--sort=-creatordate"],
+        )?;
         Ok(out
             .lines()
             .map(str::trim)
