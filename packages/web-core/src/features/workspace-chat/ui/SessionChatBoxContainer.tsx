@@ -1328,17 +1328,37 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
       }
       store.setPlanMode(workspaceId, false);
 
+      const nextPermissionPolicy =
+        executorConfig?.permission_policy === PermissionPolicy.PLAN
+          ? PermissionPolicy.AUTO
+          : executorConfig?.permission_policy;
+
+      const shouldRestoreVariant =
+        Boolean(executorConfig) &&
+        !executorSupportsNativePlanPolicy(effectiveExecutor) &&
+        executorConfig?.variant === 'PLAN';
+
+      const restoredVariant = shouldRestoreVariant
+        ? (store.previousVariantByWorkspace[workspaceId] ??
+          (variantOptions.includes('DEFAULT') ? 'DEFAULT' : null))
+        : executorConfig?.variant;
+
       const nextExecutorConfig: ExecutorConfig | null = executorConfig
-        ? {
-            ...executorConfig,
-            permission_policy:
-              executorConfig.permission_policy === PermissionPolicy.PLAN
-                ? PermissionPolicy.AUTO
-                : executorConfig.permission_policy,
-          }
+        ? shouldRestoreVariant
+          ? {
+              executor: executorConfig.executor,
+              variant: restoredVariant,
+              permission_policy: nextPermissionPolicy,
+            }
+          : {
+              ...executorConfig,
+              permission_policy: nextPermissionPolicy,
+            }
         : null;
 
-      if (executorConfig?.permission_policy === PermissionPolicy.PLAN) {
+      if (shouldRestoreVariant) {
+        setSelectedVariant(restoredVariant ?? null);
+      } else if (executorConfig?.permission_policy === PermissionPolicy.PLAN) {
         setExecutorOverrides({ permission_policy: PermissionPolicy.AUTO });
       }
 
@@ -1433,6 +1453,7 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     };
   }, [
     approveAsync,
+    effectiveExecutor,
     executorConfig,
     headedLive?.idle,
     headedLiveProcess,
@@ -1445,6 +1466,8 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     queryClient,
     sessionId,
     setExecutorOverrides,
+    setSelectedVariant,
+    variantOptions,
     workspaceId,
   ]);
 
@@ -1729,6 +1752,8 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
                 executor={effectiveExecutor}
                 executorConfig={executorConfig}
                 onOverrideChange={setExecutorOverrides}
+                variantOptions={variantOptions}
+                onVariantChange={setSelectedVariant}
                 disabled={isAttemptRunning}
               />
               <WorkspaceMcpSelector

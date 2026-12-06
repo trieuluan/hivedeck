@@ -56,7 +56,9 @@ const AGENT_ALIAS_MAP: Record<string, BaseCodingAgent> = {
   CURSOR: BaseCodingAgent.CURSOR_AGENT,
 };
 
-function parseBaseCodingAgent(raw: string | null | undefined): BaseCodingAgent | null {
+function parseBaseCodingAgent(
+  raw: string | null | undefined
+): BaseCodingAgent | null {
   const normalized = raw?.trim().toUpperCase();
   if (!normalized) return null;
   if (normalized in AGENT_ALIAS_MAP) {
@@ -66,25 +68,53 @@ function parseBaseCodingAgent(raw: string | null | undefined): BaseCodingAgent |
   return known.includes(normalized) ? (normalized as BaseCodingAgent) : null;
 }
 
+function normalizeVariantToken(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const cleaned = raw
+    .trim()
+    .replace(/^\(/, '')
+    .replace(/\)$/, '')
+    .trim()
+    .replace(/-/g, '_')
+    .toUpperCase();
+  if (!cleaned || cleaned === 'DEFAULT') return null;
+  return cleaned;
+}
+
+function inferTierVariant(description: string): string | null {
+  const tierMatch = description.match(/^[ \t]*Tier:[ \t]*([A-Za-z0-9_-]+)/im);
+  const tier = tierMatch?.[1]?.trim().toLowerCase();
+  if (tier === 'design-plan' || tier === 'plan') return 'PLAN';
+  if (tier === 'fast') return 'FAST';
+  return null;
+}
+
 /**
- * Resolve initial executor from an explicit card execution-agent tag
- * (`Execution agent: ...` or pipeline directive). Leaves `Tier:` to prompt/captain
- * policy and falls back to `null` (Settings default) when no agent is pinned.
+ * Resolve initial executor & variant from an explicit card execution-agent tag
+ * (`Execution agent: ...` or pipeline directive) and optional `Tier:` fallback
+ * when an agent is pinned. Leaves `Tier:`-only descriptions as `null` so Settings
+ * default executor still applies.
  */
 export function resolveExecutorConfigFromDescription(
   description: string | null | undefined
 ): ExecutorConfig | null {
   const desc = description ?? '';
-  const agentMatch =
-    desc.match(/^\s*Execution agent:\s*([A-Za-z0-9_-]+)/im) ??
-    desc.match(/^- Run this card with the \*\*([A-Za-z0-9_-]+)\*\* execution agent:/im);
+  const inlineMatch = desc.match(
+    /^[ \t]*Execution agent:[ \t]*([A-Za-z0-9_-]+)(?:(?:[ \t]+|[:/])[ \t]*\(?([A-Za-z0-9_-]+)\)?)?/im
+  );
+  const pipelineMatch = desc.match(
+    /^- Run this card with the \*\*([A-Za-z0-9_-]+)\*\* execution agent:/im
+  );
 
-  const executor = parseBaseCodingAgent(agentMatch?.[1]);
+  const executor = parseBaseCodingAgent(inlineMatch?.[1] ?? pipelineMatch?.[1]);
   if (!executor) return null;
+
+  const variant =
+    normalizeVariantToken(inlineMatch?.[2]) ?? inferTierVariant(desc);
 
   return {
     executor,
-    variant: null,
+    variant,
     model_id: null,
     agent_id: null,
     reasoning_id: null,

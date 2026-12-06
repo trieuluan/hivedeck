@@ -235,7 +235,9 @@ export function KanbanIssuePanel({
 
   const specInfo = useMemo(() => {
     const desc = formData.description ?? '';
-    const agentMatch = desc.match(/^\s*Execution agent:\s*([A-Za-z0-9_-]+)/im);
+    const agentMatch = desc.match(
+      /^[ \t]*Execution agent:[ \t]*([A-Za-z0-9_-]+(?:(?:[ \t]+|[:/])[A-Za-z0-9_-]+)?)/im
+    );
     const tierMatch = desc.match(/^\s*Tier:\s*([A-Za-z0-9_-]+)/im);
     const previewMatch = desc.match(
       /(?:Preview URL:\s*)?(https?:\/\/(?:localhost|127\.0\.0\.1)[^\s)<>"']+)/i

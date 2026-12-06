@@ -468,6 +468,14 @@ impl ExecutorConfigs {
         })
     }
 
+    pub fn has_variant(&self, executor: BaseCodingAgent, variant: &str) -> bool {
+        let canon = canonical_variant_key(variant);
+        self.executors
+            .get(&executor)
+            .and_then(|profile| profile.get_variant(&canon))
+            .is_some()
+    }
+
     pub fn get_coding_agent(&self, executor_profile_id: &ExecutorProfileId) -> Option<CodingAgent> {
         self.executors
             .get(&executor_profile_id.executor)
@@ -554,5 +562,183 @@ impl ExecutorConfigs {
         let selected = agents_with_info[0].0;
         tracing::info!("Recommended executor: {}", selected);
         Ok(ExecutorProfileId::new(selected))
+    }
+}
+
+fn parse_base_coding_agent_token(token: &str) -> Option<BaseCodingAgent> {
+    let normalized = token.trim().replace('-', "_").to_ascii_uppercase();
+    if normalized.is_empty() {
+        return None;
+    }
+    BaseCodingAgent::from_str(&normalized).ok()
+}
+
+fn strip_ascii_prefix_ignore_case<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    if s.len() >= prefix.len() && s[..prefix.len()].eq_ignore_ascii_case(prefix) {
+        Some(&s[prefix.len()..])
+    } else {
+        None
+    }
+}
+
+/// Parse an executor directive string such as `"ANTIGRAVITY"`, `"ANTIGRAVITY PLAN"`,
+/// `"agy:plan"`, `"ANTIGRAVITY/PLAN"`, or `"ANTIGRAVITY (PLAN)"`.
+/// Canonicalizes `"DEFAULT"` to `None`.
+pub fn parse_executor_and_variant(raw: &str) -> Option<(BaseCodingAgent, Option<String>)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    if let Some(agent) = parse_base_coding_agent_token(trimmed) {
+        return Some((agent, None));
+    }
+
+    let split_idx = trimmed.find(|c: char| c == ':' || c == '/' || c.is_ascii_whitespace())?;
+    let head = trimmed[..split_idx].trim();
+    let tail_raw = trimmed[split_idx + 1..].trim();
+
+    let agent = parse_base_coding_agent_token(head)?;
+    let tail = tail_raw
+        .strip_prefix('(')
+        .and_then(|s| s.strip_suffix(')'))
+        .unwrap_or(tail_raw)
+        .trim();
+    let tail = strip_ascii_prefix_ignore_case(tail, "variant:")
+        .unwrap_or(tail)
+        .trim();
+
+    if tail.is_empty()
+        || !tail
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return None;
+    }
+
+    let canon = canonical_variant_key(tail);
+    if canon == "DEFAULT" {
+        Some((agent, None))
+    } else {
+        Some((agent, Some(canon)))
+    }
+}
+
+/// Infer an executor profile variant (e.g. `"PLAN"`, `"FAST"`) from card metadata lines
+/// (`Execution agent: ...` first, then `Tier: ...`) for the given target executor.
+pub fn infer_variant_from_card_text(
+    text: &str,
+    target_executor: BaseCodingAgent,
+) -> Option<String> {
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = strip_ascii_prefix_ignore_case(trimmed, "execution agent:")
+            && let Some((agent, Some(variant))) = parse_executor_and_variant(rest)
+            && agent == target_executor
+        {
+            return Some(variant);
+        }
+    }
+
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = strip_ascii_prefix_ignore_case(trimmed, "tier:") {
+            let token = rest
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-')
+                .to_ascii_lowercase();
+            match token.as_str() {
+                "design-plan" | "plan" => return Some("PLAN".to_string()),
+                "fast" => return Some("FAST".to_string()),
+                _ => {}
+            }
+        }
+    }
+
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_executor_and_variant_supports_inline_syntaxes() {
+        assert_eq!(
+            parse_executor_and_variant("ANTIGRAVITY"),
+            Some((BaseCodingAgent::Antigravity, None))
+        );
+        assert_eq!(
+            parse_executor_and_variant("agy"),
+            Some((BaseCodingAgent::Antigravity, None))
+        );
+        assert_eq!(
+            parse_executor_and_variant("ANTIGRAVITY PLAN"),
+            Some((BaseCodingAgent::Antigravity, Some("PLAN".to_string())))
+        );
+        assert_eq!(
+            parse_executor_and_variant("agy:plan"),
+            Some((BaseCodingAgent::Antigravity, Some("PLAN".to_string())))
+        );
+        assert_eq!(
+            parse_executor_and_variant("ANTIGRAVITY/PLAN"),
+            Some((BaseCodingAgent::Antigravity, Some("PLAN".to_string())))
+        );
+        assert_eq!(
+            parse_executor_and_variant("ANTIGRAVITY (PLAN)"),
+            Some((BaseCodingAgent::Antigravity, Some("PLAN".to_string())))
+        );
+        assert_eq!(
+            parse_executor_and_variant("ANTIGRAVITY DEFAULT"),
+            Some((BaseCodingAgent::Antigravity, None))
+        );
+        assert_eq!(
+            parse_executor_and_variant("CLAUDE_CODE FAST"),
+            Some((BaseCodingAgent::ClaudeCode, Some("FAST".to_string())))
+        );
+        assert_eq!(parse_executor_and_variant(""), None);
+        assert_eq!(parse_executor_and_variant("UNKNOWN_AGENT PLAN"), None);
+        assert_eq!(parse_executor_and_variant("ANTIGRAVITY PLAN EXTRA"), None);
+    }
+
+    #[test]
+    fn infer_variant_from_card_text_checks_execution_agent_and_tier() {
+        assert_eq!(
+            infer_variant_from_card_text(
+                "Execution agent: ANTIGRAVITY PLAN\nTier: standard",
+                BaseCodingAgent::Antigravity
+            ),
+            Some("PLAN".to_string())
+        );
+        assert_eq!(
+            infer_variant_from_card_text(
+                "Execution agent: ANTIGRAVITY\nTier: design-plan",
+                BaseCodingAgent::Antigravity
+            ),
+            Some("PLAN".to_string())
+        );
+        assert_eq!(
+            infer_variant_from_card_text(
+                "Execution agent: CLAUDE_CODE\nTier: fast",
+                BaseCodingAgent::ClaudeCode
+            ),
+            Some("FAST".to_string())
+        );
+        assert_eq!(
+            infer_variant_from_card_text(
+                "Execution agent: CODEX\nTier: strong",
+                BaseCodingAgent::Codex
+            ),
+            None
+        );
+        assert_eq!(
+            infer_variant_from_card_text(
+                "Execution agent: CLAUDE_CODE FAST",
+                BaseCodingAgent::Antigravity
+            ),
+            None
+        );
     }
 }

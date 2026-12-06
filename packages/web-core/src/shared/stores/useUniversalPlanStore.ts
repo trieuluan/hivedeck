@@ -6,13 +6,19 @@ const MAX_APPROVED_KEYS_PER_WORKSPACE = 200;
 export interface UniversalPlanState {
   planModeByWorkspace: Record<string, boolean>;
   previousPolicyByWorkspace: Record<string, string>;
+  previousVariantByWorkspace: Record<string, string | null>;
   approvedPlanKeysByWorkspace: Record<string, string[]>;
   setPlanMode: (
     workspaceId: string,
     enabled: boolean,
-    previousPolicy?: string
+    previousPolicy?: string,
+    previousVariant?: string | null
   ) => void;
-  togglePlanMode: (workspaceId: string, currentPolicy?: string) => boolean;
+  togglePlanMode: (
+    workspaceId: string,
+    currentPolicy?: string,
+    currentVariant?: string | null
+  ) => boolean;
   markPlanApproved: (workspaceId: string, planKey: string) => void;
   isPlanApproved: (workspaceId: string, planKey: string) => boolean;
 }
@@ -22,9 +28,10 @@ export const useUniversalPlanStore = create<UniversalPlanState>()(
     (set, get) => ({
       planModeByWorkspace: {},
       previousPolicyByWorkspace: {},
+      previousVariantByWorkspace: {},
       approvedPlanKeysByWorkspace: {},
 
-      setPlanMode: (workspaceId, enabled, previousPolicy) => {
+      setPlanMode: (workspaceId, enabled, previousPolicy, previousVariant) => {
         if (!workspaceId) return;
         set((state) => ({
           planModeByWorkspace: {
@@ -38,14 +45,23 @@ export const useUniversalPlanStore = create<UniversalPlanState>()(
                   [workspaceId]: previousPolicy,
                 }
               : state.previousPolicyByWorkspace,
+          previousVariantByWorkspace:
+            enabled &&
+            previousVariant !== undefined &&
+            previousVariant !== 'PLAN'
+              ? {
+                  ...state.previousVariantByWorkspace,
+                  [workspaceId]: previousVariant,
+                }
+              : state.previousVariantByWorkspace,
         }));
       },
 
-      togglePlanMode: (workspaceId, currentPolicy) => {
+      togglePlanMode: (workspaceId, currentPolicy, currentVariant) => {
         if (!workspaceId) return false;
         const current = Boolean(get().planModeByWorkspace[workspaceId]);
         const next = !current;
-        get().setPlanMode(workspaceId, next, currentPolicy);
+        get().setPlanMode(workspaceId, next, currentPolicy, currentVariant);
         return next;
       },
 
@@ -78,6 +94,7 @@ export const useUniversalPlanStore = create<UniversalPlanState>()(
       partialize: (state) => ({
         planModeByWorkspace: state.planModeByWorkspace,
         previousPolicyByWorkspace: state.previousPolicyByWorkspace,
+        previousVariantByWorkspace: state.previousVariantByWorkspace,
         approvedPlanKeysByWorkspace: state.approvedPlanKeysByWorkspace,
       }),
     }

@@ -303,12 +303,24 @@ pub async fn create_and_start_workspace(
         );
     }
 
-    if let Some(issue) = &linked_local_issue {
-        apply_plan_first_to_kickoff(
-            &mut executor_config,
-            &mut workspace_prompt,
-            &issue.extension_metadata,
-        );
+    if kind != Some(WorkspaceKind::Orchestrator) {
+        let profiles = ExecutorConfigs::get_cached();
+        if let Some(issue) = &linked_local_issue {
+            apply_plan_first_to_kickoff_with_profiles(
+                &mut executor_config,
+                &mut workspace_prompt,
+                &issue.extension_metadata,
+                &profiles,
+            );
+        }
+        let card_text = match linked_local_issue
+            .as_ref()
+            .and_then(|issue| issue.description.as_deref())
+        {
+            Some(desc) if !desc.is_empty() => format!("{desc}\n{workspace_prompt}"),
+            _ => workspace_prompt.clone(),
+        };
+        apply_card_directive_variant_fallback(&mut executor_config, &card_text, &profiles);
     }
 
     let execution_process = deployment
@@ -326,10 +338,11 @@ pub async fn create_and_start_workspace(
 
 /// Applies single-card Plan-First workflow behavior when `extension_metadata.plan_workflow`
 /// is enabled and not yet approved.
-pub(crate) fn apply_plan_first_to_kickoff(
+pub(crate) fn apply_plan_first_to_kickoff_with_profiles(
     executor_config: &mut ExecutorConfig,
     prompt: &mut String,
     extension_metadata: &serde_json::Value,
+    profiles: &ExecutorConfigs,
 ) {
     let Some(plan_workflow) = extension_metadata.get("plan_workflow") else {
         return;
@@ -339,6 +352,13 @@ pub(crate) fn apply_plan_first_to_kickoff(
     }
     if plan_workflow.get("status").and_then(|v| v.as_str()) == Some("approved") {
         return;
+    }
+
+    if executor_config.variant.is_none()
+        && executor_config.model_id.is_none()
+        && profiles.has_variant(executor_config.executor, "PLAN")
+    {
+        executor_config.variant = Some("PLAN".to_string());
     }
 
     if matches!(
@@ -365,6 +385,45 @@ pub(crate) fn apply_plan_first_to_kickoff(
         } else {
             *prompt = format!("{block}\n\n{prompt}");
         }
+    }
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn apply_plan_first_to_kickoff(
+    executor_config: &mut ExecutorConfig,
+    prompt: &mut String,
+    extension_metadata: &serde_json::Value,
+) {
+    let profiles = ExecutorConfigs::get_cached();
+    apply_plan_first_to_kickoff_with_profiles(
+        executor_config,
+        prompt,
+        extension_metadata,
+        &profiles,
+    );
+}
+
+pub(crate) fn apply_card_directive_variant_fallback(
+    executor_config: &mut ExecutorConfig,
+    card_text: &str,
+    profiles: &ExecutorConfigs,
+) {
+    if executor_config.variant.is_some() || executor_config.model_id.is_some() {
+        return;
+    }
+
+    if card_text.contains("<!-- vk:plan-mode:start -->")
+        && profiles.has_variant(executor_config.executor, "PLAN")
+    {
+        executor_config.variant = Some("PLAN".to_string());
+        return;
+    }
+
+    if let Some(inferred) =
+        executors::profile::infer_variant_from_card_text(card_text, executor_config.executor)
+        && profiles.has_variant(executor_config.executor, &inferred)
+    {
+        executor_config.variant = Some(inferred);
     }
 }
 
@@ -1024,12 +1083,13 @@ mod tests {
 #[cfg(test)]
 mod captain_executor_tests {
     use super::{
-        CaptainExecutorStatus, apply_plan_first_to_kickoff, build_captain_executors,
+        CaptainExecutorStatus, apply_card_directive_variant_fallback, apply_plan_first_to_kickoff,
+        apply_plan_first_to_kickoff_with_profiles, build_captain_executors,
         orchestrator_executor_config, resolve_captain_executor,
     };
     use crate::error::ApiError;
     use db::models::requests::SpawnOrchestratorRequest;
-    use executors::profile::ExecutorConfig;
+    use executors::profile::{ExecutorConfig, ExecutorConfigs, ExecutorProfileId};
     use executors::{executors::BaseCodingAgent, model_selector::PermissionPolicy};
 
     #[test]
@@ -1159,6 +1219,26 @@ mod captain_executor_tests {
 
     #[test]
     fn apply_plan_first_to_kickoff_respects_executor_and_status() {
+        let mut profiles = ExecutorConfigs::from_defaults();
+        let agy_default = profiles
+            .get_coding_agent(&ExecutorProfileId::new(BaseCodingAgent::Antigravity))
+            .expect("ANTIGRAVITY default profile exists");
+        profiles
+            .executors
+            .get_mut(&BaseCodingAgent::Antigravity)
+            .expect("ANTIGRAVITY default profile exists")
+            .set_variant("PLAN".to_string(), agy_default)
+            .unwrap();
+        let claude_default = profiles
+            .get_coding_agent(&ExecutorProfileId::new(BaseCodingAgent::ClaudeCode))
+            .expect("CLAUDE_CODE default profile exists");
+        profiles
+            .executors
+            .get_mut(&BaseCodingAgent::ClaudeCode)
+            .expect("CLAUDE_CODE default profile exists")
+            .set_variant("FAST".to_string(), claude_default)
+            .unwrap();
+
         let pending_meta = serde_json::json!({
             "plan_workflow": { "enabled": true, "status": "planning" }
         });
@@ -1172,7 +1252,12 @@ mod captain_executor_tests {
             permission_policy: Some(PermissionPolicy::Auto),
         };
         let mut claude_prompt = "Implement feature X".to_string();
-        apply_plan_first_to_kickoff(&mut claude_cfg, &mut claude_prompt, &pending_meta);
+        apply_plan_first_to_kickoff_with_profiles(
+            &mut claude_cfg,
+            &mut claude_prompt,
+            &pending_meta,
+            &profiles,
+        );
         assert_eq!(claude_cfg.permission_policy, Some(PermissionPolicy::Plan));
         assert_eq!(claude_prompt, "Implement feature X");
 
@@ -1185,10 +1270,33 @@ mod captain_executor_tests {
             permission_policy: Some(PermissionPolicy::Auto),
         };
         let mut agy_prompt = "Redesign checkout".to_string();
-        apply_plan_first_to_kickoff(&mut agy_cfg, &mut agy_prompt, &pending_meta);
+        apply_plan_first_to_kickoff_with_profiles(
+            &mut agy_cfg,
+            &mut agy_prompt,
+            &pending_meta,
+            &profiles,
+        );
+        assert_eq!(agy_cfg.variant.as_deref(), Some("PLAN"));
         assert!(agy_prompt.starts_with("<!-- vk:plan-mode:start -->"));
         assert!(agy_prompt.contains("$HIVEDECK_ARTIFACTS_DIR/plan.md"));
         assert!(agy_prompt.ends_with("Redesign checkout"));
+
+        let mut explicit_model_cfg = ExecutorConfig {
+            executor: BaseCodingAgent::Antigravity,
+            variant: None,
+            model_id: Some("custom-model".to_string()),
+            agent_id: None,
+            reasoning_id: None,
+            permission_policy: Some(PermissionPolicy::Auto),
+        };
+        let mut explicit_model_prompt = "Custom".to_string();
+        apply_plan_first_to_kickoff_with_profiles(
+            &mut explicit_model_cfg,
+            &mut explicit_model_prompt,
+            &pending_meta,
+            &profiles,
+        );
+        assert_eq!(explicit_model_cfg.variant, None);
 
         let approved_meta = serde_json::json!({
             "plan_workflow": { "enabled": true, "status": "approved" }
@@ -1204,6 +1312,31 @@ mod captain_executor_tests {
         let mut approved_prompt = "Proceed".to_string();
         apply_plan_first_to_kickoff(&mut approved_cfg, &mut approved_prompt, &approved_meta);
         assert_eq!(approved_cfg.permission_policy, Some(PermissionPolicy::Auto));
+        assert_eq!(approved_cfg.variant, None);
         assert_eq!(approved_prompt, "Proceed");
+
+        let mut directive_agy = ExecutorConfig::new(BaseCodingAgent::Antigravity);
+        apply_card_directive_variant_fallback(
+            &mut directive_agy,
+            "Execution agent: ANTIGRAVITY PLAN\nTier: standard",
+            &profiles,
+        );
+        assert_eq!(directive_agy.variant.as_deref(), Some("PLAN"));
+
+        let mut tier_agy = ExecutorConfig::new(BaseCodingAgent::Antigravity);
+        apply_card_directive_variant_fallback(
+            &mut tier_agy,
+            "Execution agent: ANTIGRAVITY\nTier: design-plan",
+            &profiles,
+        );
+        assert_eq!(tier_agy.variant.as_deref(), Some("PLAN"));
+
+        let mut fast_claude = ExecutorConfig::new(BaseCodingAgent::ClaudeCode);
+        apply_card_directive_variant_fallback(&mut fast_claude, "Tier: fast", &profiles);
+        assert_eq!(fast_claude.variant.as_deref(), Some("FAST"));
+
+        let mut missing_variant_codex = ExecutorConfig::new(BaseCodingAgent::Codex);
+        apply_card_directive_variant_fallback(&mut missing_variant_codex, "Tier: fast", &profiles);
+        assert_eq!(missing_variant_codex.variant, None);
     }
 }

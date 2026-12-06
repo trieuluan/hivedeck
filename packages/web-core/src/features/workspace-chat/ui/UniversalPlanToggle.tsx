@@ -10,6 +10,8 @@ interface UniversalPlanToggleProps {
   executor: BaseCodingAgent | null;
   executorConfig: ExecutorConfig | null;
   onOverrideChange: (partial: Partial<ExecutorConfig>) => void;
+  variantOptions?: string[];
+  onVariantChange?: (variant: string | null) => void;
   disabled?: boolean;
 }
 
@@ -18,6 +20,8 @@ export function UniversalPlanToggle({
   executor,
   executorConfig,
   onOverrideChange,
+  variantOptions,
+  onVariantChange,
   disabled = false,
 }: UniversalPlanToggleProps) {
   const isStoredPlan = useUniversalPlanStore((s) =>
@@ -26,9 +30,14 @@ export function UniversalPlanToggle({
   const previousPolicy = useUniversalPlanStore(
     (s) => s.previousPolicyByWorkspace[workspaceId]
   );
+  const previousVariant = useUniversalPlanStore(
+    (s) => s.previousVariantByWorkspace[workspaceId]
+  );
   const setPlanMode = useUniversalPlanStore((s) => s.setPlanMode);
 
   const supportsNative = executorSupportsNativePlanPolicy(executor);
+  const supportsPlanVariant =
+    !supportsNative && Boolean(variantOptions?.includes('PLAN'));
   const isNativePlan =
     supportsNative &&
     executorConfig?.permission_policy === PermissionPolicy.PLAN;
@@ -45,11 +54,23 @@ export function UniversalPlanToggle({
             ? PermissionPolicy.SUPERVISED
             : PermissionPolicy.AUTO;
         onOverrideChange({ permission_policy: restored });
+      } else if (supportsPlanVariant && executorConfig?.variant === 'PLAN') {
+        const restoredVariant =
+          previousVariant ??
+          (variantOptions?.includes('DEFAULT') ? 'DEFAULT' : null);
+        onVariantChange?.(restoredVariant);
       }
     } else {
-      setPlanMode(workspaceId, true, currentPolicy ?? undefined);
+      setPlanMode(
+        workspaceId,
+        true,
+        currentPolicy ?? undefined,
+        executorConfig?.variant ?? null
+      );
       if (supportsNative) {
         onOverrideChange({ permission_policy: PermissionPolicy.PLAN });
+      } else if (supportsPlanVariant) {
+        onVariantChange?.('PLAN');
       }
     }
   };

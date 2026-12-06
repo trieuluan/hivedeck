@@ -6,6 +6,7 @@ describe('useUniversalPlanStore', () => {
     useUniversalPlanStore.setState({
       planModeByWorkspace: {},
       previousPolicyByWorkspace: {},
+      previousVariantByWorkspace: {},
       approvedPlanKeysByWorkspace: {},
     });
   });
@@ -40,5 +41,18 @@ describe('useUniversalPlanStore', () => {
     expect(
       useUniversalPlanStore.getState().approvedPlanKeysByWorkspace['ws-1']
     ).toEqual(['plan-v1', 'plan-v2']);
+  });
+
+  it('remembers previous variant when toggling plan mode without overwriting it on off', () => {
+    const store = useUniversalPlanStore.getState();
+    expect(store.togglePlanMode('ws-1', 'AUTO', 'DEFAULT')).toBe(true);
+    expect(
+      useUniversalPlanStore.getState().previousVariantByWorkspace['ws-1']
+    ).toBe('DEFAULT');
+
+    expect(store.togglePlanMode('ws-1', 'AUTO', 'PLAN')).toBe(false);
+    expect(
+      useUniversalPlanStore.getState().previousVariantByWorkspace['ws-1']
+    ).toBe('DEFAULT');
   });
 });

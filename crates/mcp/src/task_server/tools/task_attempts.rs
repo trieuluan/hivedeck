@@ -34,7 +34,9 @@ struct StartWorkspaceRequest {
         description = "The coding agent executor to run ('CLAUDE_CODE', 'AMP', 'GEMINI', 'CODEX', 'OPENCODE', 'CURSOR_AGENT', 'QWEN_CODE', 'COPILOT', 'DROID', 'ANTIGRAVITY')"
     )]
     executor: String,
-    #[schemars(description = "Optional executor variant, if needed")]
+    #[schemars(
+        description = "Optional executor profile variant (e.g. 'PLAN', 'FAST', 'DEFAULT'). Pass 'PLAN' for complex UX/UI architecture or plan-first Antigravity cards, 'FAST' for cheap small tasks."
+    )]
     variant: Option<String>,
     #[schemars(description = "Repository selection for the workspace")]
     repositories: Vec<McpWorkspaceRepoInput>,
@@ -147,24 +149,28 @@ impl McpServer {
             }
         });
 
-        let base_executor = match Self::parse_executor_agent(executor_trimmed) {
-            Ok(exec) => exec,
-            Err(_) => {
-                return Self::err(
-                    format!("Unknown executor '{executor_trimmed}'."),
-                    None::<String>,
-                );
-            }
-        };
+        let (base_executor, inline_variant) =
+            match executors::profile::parse_executor_and_variant(executor_trimmed) {
+                Some(parsed) => parsed,
+                None => {
+                    return Self::err(
+                        format!("Unknown executor '{executor_trimmed}'."),
+                        None::<String>,
+                    );
+                }
+            };
 
-        let variant = variant.and_then(|v| {
-            let trimmed = v.trim();
-            if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed.to_string())
-            }
-        });
+        let mut variant = variant
+            .and_then(|v| {
+                let trimmed = v.trim();
+                if trimmed.is_empty() {
+                    None
+                } else {
+                    let canon = executors::profile::canonical_variant_key(trimmed);
+                    (canon != "DEFAULT").then_some(canon)
+                }
+            })
+            .or(inline_variant);
 
         let workspace_repos: Vec<WorkspaceRepoInput> = repositories
             .into_iter()
@@ -271,6 +277,18 @@ impl McpServer {
                 ]
                 .join("\n");
                 workspace_prompt = format!("{block}\n\n{workspace_prompt}");
+            }
+        }
+
+        if variant.is_none() {
+            let profiles = executors::profile::ExecutorConfigs::get_cached();
+            if issue_plan_first && profiles.has_variant(base_executor, "PLAN") {
+                variant = Some("PLAN".to_string());
+            } else if let Some(inferred) =
+                executors::profile::infer_variant_from_card_text(&workspace_prompt, base_executor)
+                && profiles.has_variant(base_executor, &inferred)
+            {
+                variant = Some(inferred);
             }
         }
 
