@@ -415,6 +415,114 @@ impl GitCli {
         }
     }
 
+    /// List tags sorted newest-first by committer/tagger creator date.
+    pub fn list_tags_by_creatordate(&self, repo_path: &Path) -> Result<Vec<String>, GitCliError> {
+        let out = self.git(repo_path, ["tag", "--list", "--sort=-creatordate"])?;
+        Ok(out
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(ToString::to_string)
+            .collect())
+    }
+
+    /// Ensure `tag_name` is non-empty, safe, and a valid git tag reference name.
+    pub fn validate_tag_ref_name(
+        &self,
+        repo_path: &Path,
+        tag_name: &str,
+    ) -> Result<(), GitCliError> {
+        let trimmed = tag_name.trim();
+        if trimmed.is_empty() || trimmed.starts_with('-') {
+            return Err(GitCliError::CommandFailed(format!(
+                "Invalid release tag name '{tag_name}'"
+            )));
+        }
+        let full_ref = format!("refs/tags/{trimmed}");
+        self.git(repo_path, ["check-ref-format", &full_ref])?;
+        Ok(())
+    }
+
+    /// Check whether `refs/tags/<tag_name>` already exists in the local repository.
+    pub fn tag_exists_locally(
+        &self,
+        repo_path: &Path,
+        tag_name: &str,
+    ) -> Result<bool, GitCliError> {
+        let full_ref = format!("refs/tags/{}", tag_name.trim());
+        match self.git(repo_path, ["rev-parse", "-q", "--verify", &full_ref]) {
+            Ok(_) => Ok(true),
+            Err(GitCliError::CommandFailed(_)) => Ok(false),
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Check whether `refs/tags/<tag_name>` already exists on `remote_url`.
+    pub fn check_remote_tag_exists(
+        &self,
+        repo_path: &Path,
+        remote_url: &str,
+        tag_name: &str,
+    ) -> Result<bool, GitCliError> {
+        let envs = vec![(OsString::from("GIT_TERMINAL_PROMPT"), OsString::from("0"))];
+        let full_ref = format!("refs/tags/{}", tag_name.trim());
+        let args = [
+            OsString::from("ls-remote"),
+            OsString::from("--tags"),
+            OsString::from(remote_url),
+            OsString::from(full_ref),
+        ];
+
+        match self.git_with_env(repo_path, args, &envs) {
+            Ok(output) => Ok(!output.trim().is_empty()),
+            Err(GitCliError::CommandFailed(msg)) => Err(self.classify_cli_error(msg)),
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Create an annotated git tag pinned explicitly to `target_oid`.
+    pub fn create_annotated_tag(
+        &self,
+        repo_path: &Path,
+        tag_name: &str,
+        target_oid: &str,
+        message: &str,
+    ) -> Result<(), GitCliError> {
+        let trimmed = tag_name.trim();
+        self.validate_tag_ref_name(repo_path, trimmed)?;
+        self.git(repo_path, ["tag", "-a", trimmed, target_oid, "-m", message])?;
+        Ok(())
+    }
+
+    /// Delete a local tag by name (used for rollback when pushing a newly created tag fails).
+    pub fn delete_local_tag(&self, repo_path: &Path, tag_name: &str) -> Result<(), GitCliError> {
+        self.git(repo_path, ["tag", "-d", tag_name.trim()])?;
+        Ok(())
+    }
+
+    /// Push a single tag ref non-destructively to `remote_url`.
+    pub fn push_tag(
+        &self,
+        repo_path: &Path,
+        remote_url: &str,
+        tag_name: &str,
+    ) -> Result<(), GitCliError> {
+        let trimmed = tag_name.trim();
+        let refspec = format!("refs/tags/{trimmed}:refs/tags/{trimmed}");
+        let envs = vec![(OsString::from("GIT_TERMINAL_PROMPT"), OsString::from("0"))];
+        let args = [
+            OsString::from("push"),
+            OsString::from(remote_url),
+            OsString::from(refspec),
+        ];
+
+        match self.git_with_env(repo_path, args, &envs) {
+            Ok(_) => Ok(()),
+            Err(GitCliError::CommandFailed(msg)) => Err(self.classify_cli_error(msg)),
+            Err(err) => Err(err),
+        }
+    }
+
     /// Delete a local branch from the repository (force delete).
     pub fn delete_branch(&self, repo_path: &Path, branch_name: &str) -> Result<(), GitCliError> {
         self.ensure_available()?;

@@ -62,6 +62,172 @@ pub struct GitService {}
 // their contents omitted from the diff stream to avoid UI crashes.
 const MAX_INLINE_DIFF_BYTES: usize = 2 * 1024 * 1024; // ~2MB
 
+/// Summary + commit target inspected from a repository's canonical release branch.
+#[derive(Debug, Clone)]
+pub struct ReleaseBranchSnapshot {
+    pub target_branch: String,
+    pub head_oid: String,
+    pub head_summary: String,
+    pub remote_name: Option<String>,
+    pub remote_url: Option<String>,
+    pub commits_ahead: usize,
+    pub latest_tag: Option<String>,
+    pub suggested_tag: Option<String>,
+    pub detected_manifest_version: Option<String>,
+    pub detected_manifest_source: Option<String>,
+    pub existing_tags: Vec<String>,
+}
+
+/// Parse a top-level string field value from a JSON manifest without needing `serde_json`.
+fn extract_json_top_level_version(raw: &str) -> Option<String> {
+    let bytes = raw.as_bytes();
+    let mut depth = 0usize;
+    let mut i = 0usize;
+
+    let read_string = |start: usize| -> Option<(String, usize)> {
+        let mut idx = start + 1;
+        let mut out = String::new();
+        while idx < bytes.len() {
+            let b = bytes[idx];
+            if b == b'\\' {
+                idx += 2;
+                continue;
+            }
+            if b == b'"' {
+                return Some((out, idx + 1));
+            }
+            out.push(b as char);
+            idx += 1;
+        }
+        None
+    };
+
+    while i < bytes.len() {
+        match bytes[i] {
+            b'{' => {
+                depth += 1;
+                i += 1;
+            }
+            b'}' => {
+                depth = depth.saturating_sub(1);
+                i += 1;
+            }
+            b'"' => {
+                if let Some((s, next)) = read_string(i) {
+                    i = next;
+                    if depth == 1 && s == "version" {
+                        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                            i += 1;
+                        }
+                        if i < bytes.len() && bytes[i] == b':' {
+                            i += 1;
+                            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                                i += 1;
+                            }
+                            if i < bytes.len() && bytes[i] == b'"' {
+                                if let Some((ver, _)) = read_string(i) {
+                                    let trimmed = ver.trim();
+                                    if !trimmed.is_empty() {
+                                        return Some(trimmed.to_string());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    break;
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+/// Parse `version = "..."` from `[package]` or `[workspace.package]` in a `Cargo.toml`.
+fn extract_cargo_toml_version(raw: &str) -> Option<String> {
+    let mut section = String::new();
+    for line in raw.lines() {
+        let no_comment = line.split('#').next().unwrap_or("").trim();
+        if no_comment.is_empty() {
+            continue;
+        }
+        if no_comment.starts_with('[') && no_comment.ends_with(']') {
+            section = no_comment
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .trim()
+                .to_string();
+            continue;
+        }
+        if matches!(section.as_str(), "package" | "workspace.package")
+            && let Some((key, val)) = no_comment.split_once('=')
+            && key.trim() == "version"
+        {
+            let trimmed = val.trim();
+            if let Some(stripped) = trimmed
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .or_else(|| {
+                    trimmed
+                        .strip_prefix('\'')
+                        .and_then(|s| s.strip_suffix('\''))
+                })
+            {
+                let v = stripped.trim();
+                if !v.is_empty() {
+                    return Some(v.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn bump_semver_patch(raw: &str, prefix: &str) -> Option<String> {
+    let core = raw.trim().strip_prefix(['v', 'V']).unwrap_or(raw.trim());
+    let base = core.split(['-', '+']).next().unwrap_or(core);
+    let mut parts = base.split('.');
+    let major: u64 = parts.next()?.parse().ok()?;
+    let minor: u64 = parts.next()?.parse().ok()?;
+    let patch: u64 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(format!("{prefix}{major}.{minor}.{}", patch + 1))
+}
+
+fn compute_suggested_tag(
+    latest_tag: Option<&str>,
+    detected_manifest_version: Option<&str>,
+    existing_tags: &[String],
+) -> Option<String> {
+    let prefix = match latest_tag {
+        Some(tag) if tag.chars().next().is_some_and(|c| c.is_ascii_digit()) => "",
+        _ => "v",
+    };
+
+    if let Some(ver) = detected_manifest_version {
+        let bare = ver.trim().strip_prefix(['v', 'V']).unwrap_or(ver.trim());
+        let candidate = format!("{prefix}{bare}");
+        if !existing_tags.iter().any(|t| t == &candidate) {
+            return Some(candidate);
+        }
+        if let Some(bumped) = bump_semver_patch(bare, prefix) {
+            return Some(bumped);
+        }
+        return Some(candidate);
+    }
+
+    if let Some(latest) = latest_tag
+        && let Some(bumped) = bump_semver_patch(latest, prefix)
+    {
+        return Some(bumped);
+    }
+
+    Some("v0.1.0".to_string())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 #[ts(rename_all = "snake_case")]
@@ -1511,6 +1677,177 @@ impl GitService {
         Ok(())
     }
 
+    /// Inspect the canonical release branch commit tree (independent of checked-out HEAD).
+    pub fn inspect_release_branch(
+        &self,
+        repo_path: &Path,
+        preferred_branch: Option<&str>,
+    ) -> Result<ReleaseBranchSnapshot, GitServiceError> {
+        let repo = self.open_repo(repo_path)?;
+        let candidate_branch = preferred_branch
+            .map(str::trim)
+            .filter(|b| !b.is_empty())
+            .and_then(|b| {
+                repo.find_branch(b, BranchType::Local)
+                    .ok()
+                    .map(|_| b.to_string())
+            })
+            .or_else(|| {
+                ["main", "master"].into_iter().find_map(|b| {
+                    repo.find_branch(b, BranchType::Local)
+                        .ok()
+                        .map(|_| b.to_string())
+                })
+            })
+            .or_else(|| {
+                repo.head()
+                    .ok()
+                    .filter(|h| h.is_branch())
+                    .and_then(|h| h.shorthand().map(ToString::to_string))
+            })
+            .ok_or_else(|| {
+                GitServiceError::BranchNotFound(preferred_branch.unwrap_or("main").to_string())
+            })?;
+
+        let branch_ref = Self::find_branch(&repo, &candidate_branch)?;
+        let commit = branch_ref.get().peel_to_commit()?;
+        let head_oid = commit.id().to_string();
+        let head_summary = commit.summary().unwrap_or_default().to_string();
+
+        let remote = self.default_remote(&repo, repo_path).ok();
+        let (remote_name, remote_url, commits_ahead) = if let Some(ref rem) = remote {
+            let remote_ref_name = format!("refs/remotes/{}/{}", rem.name, candidate_branch);
+            let ahead = match repo.refname_to_id(&remote_ref_name) {
+                Ok(remote_oid) => repo.graph_ahead_behind(commit.id(), remote_oid)?.0,
+                Err(_) => 1,
+            };
+            (Some(rem.name.clone()), Some(rem.url.clone()), ahead)
+        } else {
+            (None, None, 0)
+        };
+
+        let mut existing_tags = GitCli::new()
+            .list_tags_by_creatordate(repo_path)
+            .unwrap_or_default();
+        let latest_tag = existing_tags.first().cloned();
+        existing_tags.truncate(100);
+
+        let tree = commit.tree()?;
+        let mut detected_manifest_version = None;
+        let mut detected_manifest_source = None;
+        for (path, is_toml) in [
+            ("desktop/src-tauri/tauri.conf.json", false),
+            ("src-tauri/tauri.conf.json", false),
+            ("Cargo.toml", true),
+            ("desktop/src-tauri/Cargo.toml", true),
+            ("package.json", false),
+            ("extension/manifest.json", false),
+            ("manifest.json", false),
+        ] {
+            let Ok(entry) = tree.get_path(Path::new(path)) else {
+                continue;
+            };
+            let Ok(blob) = repo.find_blob(entry.id()) else {
+                continue;
+            };
+            let Ok(text) = std::str::from_utf8(blob.content()) else {
+                continue;
+            };
+            let parsed = if is_toml {
+                extract_cargo_toml_version(text)
+            } else {
+                extract_json_top_level_version(text)
+            };
+            if let Some(version) = parsed {
+                detected_manifest_version = Some(version);
+                detected_manifest_source = Some(path.to_string());
+                break;
+            }
+        }
+
+        let suggested_tag = compute_suggested_tag(
+            latest_tag.as_deref(),
+            detected_manifest_version.as_deref(),
+            &existing_tags,
+        );
+
+        Ok(ReleaseBranchSnapshot {
+            target_branch: candidate_branch,
+            head_oid,
+            head_summary,
+            remote_name,
+            remote_url,
+            commits_ahead,
+            latest_tag,
+            suggested_tag,
+            detected_manifest_version,
+            detected_manifest_source,
+            existing_tags,
+        })
+    }
+
+    /// Push a local branch ref (`refs/heads/<branch_name>`) to the default remote
+    /// without checking working tree dirtiness outside committed history.
+    pub fn push_branch_ref(
+        &self,
+        repo_path: &Path,
+        branch_name: &str,
+    ) -> Result<String, GitServiceError> {
+        let repo = self.open_repo(repo_path)?;
+        let remote = self.default_remote(&repo, repo_path)?;
+
+        GitCli::new()
+            .push(repo_path, &remote.url, branch_name, false)
+            .map_err(|e| {
+                tracing::error!("Push branch ref '{}' failed: {}", branch_name, e);
+                GitServiceError::from(e)
+            })?;
+
+        let branch = Self::find_branch(&repo, branch_name)?;
+        if let Some(branch_target) = branch.get().target() {
+            let remote_ref = format!("refs/remotes/{}/{branch_name}", remote.name);
+            repo.reference(
+                &remote_ref,
+                branch_target,
+                true,
+                "update remote tracking branch",
+            )?;
+        }
+
+        Ok(remote.name)
+    }
+
+    /// Create an annotated tag at `target_oid` and push it to the default remote,
+    /// rolling back the local tag if the remote push fails.
+    pub fn create_and_push_release_tag(
+        &self,
+        repo_path: &Path,
+        tag_name: &str,
+        target_oid: &str,
+        message: &str,
+    ) -> Result<String, GitServiceError> {
+        let repo = self.open_repo(repo_path)?;
+        let remote = self.default_remote(&repo, repo_path)?;
+        let git_cli = GitCli::new();
+        let trimmed_tag = tag_name.trim();
+
+        if git_cli.tag_exists_locally(repo_path, trimmed_tag)?
+            || git_cli.check_remote_tag_exists(repo_path, &remote.url, trimmed_tag)?
+        {
+            return Err(GitServiceError::InvalidRepository(format!(
+                "Tag '{trimmed_tag}' already exists"
+            )));
+        }
+
+        git_cli.create_annotated_tag(repo_path, trimmed_tag, target_oid, message)?;
+        if let Err(err) = git_cli.push_tag(repo_path, &remote.url, trimmed_tag) {
+            let _ = git_cli.delete_local_tag(repo_path, trimmed_tag);
+            return Err(err.into());
+        }
+
+        Ok(remote.name)
+    }
+
     /// Fetch from remote repository using native git authentication
     fn fetch_from_remote(
         &self,
@@ -1698,5 +2035,90 @@ mod commit_tests {
         // Worktree clean again after commit: no further commit.
         assert!(!git.commit(repo_path, "noop again").unwrap());
         assert_eq!(git.get_head_info(repo_path).unwrap().oid, head_after);
+    }
+
+    #[test]
+    fn release_branch_inspection_and_tag_push_with_rollback() {
+        let git = GitService::new();
+        let remote_dir = TempDir::new().unwrap();
+        let local_dir = TempDir::new().unwrap();
+        let repo_path = local_dir.path();
+
+        // Bare remote repository
+        git2::Repository::init_bare(remote_dir.path()).unwrap();
+
+        // Initialize local repo on main with a Cargo.toml manifest
+        git.initialize_repo_with_main_branch(repo_path).unwrap();
+        let remote_url = format!("file://{}", remote_dir.path().display());
+        let local_repo = git2::Repository::open(repo_path).unwrap();
+        local_repo.remote("origin", &remote_url).unwrap();
+        drop(local_repo);
+
+        fs::write(
+            repo_path.join("Cargo.toml"),
+            "[package]\nname = \"demo\"\nversion = \"1.2.9\"\n",
+        )
+        .unwrap();
+        git.commit(repo_path, "chore: release 1.2.9").unwrap();
+        let first_oid = git.get_head_info(repo_path).unwrap().oid;
+        git.push_branch_ref(repo_path, "main").unwrap();
+        git.create_and_push_release_tag(repo_path, "v1.2.9", &first_oid, "Release v1.2.9")
+            .unwrap();
+
+        // Advance main to 1.3.0, then switch working checkout to another branch with a different version
+        fs::write(
+            repo_path.join("Cargo.toml"),
+            "[package]\nname = \"demo\"\nversion = \"1.3.0\"\n",
+        )
+        .unwrap();
+        git.commit(repo_path, "chore: release 1.3.0").unwrap();
+        let main_oid = git.get_head_info(repo_path).unwrap().oid;
+
+        let cli = GitCli::new();
+        cli.git(repo_path, ["checkout", "-b", "feature/wip"])
+            .unwrap();
+        fs::write(
+            repo_path.join("Cargo.toml"),
+            "[package]\nname = \"demo\"\nversion = \"9.9.9\"\n",
+        )
+        .unwrap();
+
+        // Inspect must read Cargo.toml from `main` commit tree, ignoring checked-out WIP branch
+        let snap = git.inspect_release_branch(repo_path, Some("main")).unwrap();
+        assert_eq!(snap.target_branch, "main");
+        assert_eq!(snap.head_oid, main_oid);
+        assert_eq!(snap.commits_ahead, 1);
+        assert_eq!(snap.latest_tag.as_deref(), Some("v1.2.9"));
+        assert_eq!(snap.detected_manifest_version.as_deref(), Some("1.3.0"));
+        assert_eq!(snap.detected_manifest_source.as_deref(), Some("Cargo.toml"));
+        assert_eq!(snap.suggested_tag.as_deref(), Some("v1.3.0"));
+
+        // Duplicate tag must be rejected
+        assert!(
+            git.create_and_push_release_tag(repo_path, "v1.2.9", &main_oid, "dup")
+                .is_err()
+        );
+
+        // Push main & tag v1.3.0 cleanly
+        git.push_branch_ref(repo_path, "main").unwrap();
+        let rem = git
+            .create_and_push_release_tag(repo_path, "v1.3.0", &main_oid, "Release v1.3.0")
+            .unwrap();
+        assert_eq!(rem, "origin");
+        assert!(cli.tag_exists_locally(repo_path, "v1.3.0").unwrap());
+        assert!(
+            cli.check_remote_tag_exists(repo_path, &remote_url, "v1.3.0")
+                .unwrap()
+        );
+
+        // Rollback local tag if remote push fails
+        let r2 = git2::Repository::open(repo_path).unwrap();
+        r2.remote_set_url("origin", "file:///nonexistent-remote-path-for-test")
+            .unwrap();
+        drop(r2);
+        let err =
+            git.create_and_push_release_tag(repo_path, "v1.3.1", &main_oid, "should rollback");
+        assert!(err.is_err());
+        assert!(!cli.tag_exists_locally(repo_path, "v1.3.1").unwrap());
     }
 }

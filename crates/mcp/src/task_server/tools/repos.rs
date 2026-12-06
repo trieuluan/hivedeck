@@ -72,6 +72,38 @@ struct UpdateRepoScriptResponse {
     field: String,
 }
 
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct InspectReleaseTagRequest {
+    #[schemars(description = "The ID of the repository to inspect")]
+    repo_id: Uuid,
+    #[schemars(
+        description = "Optional project ID to also check for unmerged cards waiting in review"
+    )]
+    #[serde(default)]
+    project_id: Option<Uuid>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct CreateReleaseTagRequest {
+    #[schemars(description = "The ID of the repository to tag and push")]
+    repo_id: Uuid,
+    #[schemars(description = "Release tag name to create on the target branch (e.g. 'v1.3.0')")]
+    tag_name: String,
+    #[schemars(description = "Optional annotated tag message")]
+    #[serde(default)]
+    message: Option<String>,
+    #[schemars(
+        description = "Push unpushed commits on the target branch before pushing the tag (default: true)"
+    )]
+    #[serde(default)]
+    push_target_branch: Option<bool>,
+    #[schemars(
+        description = "Optional project ID for owner approval routing and preflight warnings"
+    )]
+    #[serde(default)]
+    project_id: Option<Uuid>,
+}
+
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 struct ListReposResponse {
     repos: Vec<McpRepoSummary>,
@@ -211,5 +243,55 @@ impl McpServer {
             repo_id: repo_id.to_string(),
             field: "dev_server_script".to_string(),
         })
+    }
+
+    #[tool(
+        description = "Inspect a repository's canonical target branch (e.g. main), latest tag, suggested next tag, manifest version, and unpushed commits before creating a release tag."
+    )]
+    async fn inspect_release_tag(
+        &self,
+        Parameters(InspectReleaseTagRequest {
+            repo_id,
+            project_id,
+        }): Parameters<InspectReleaseTagRequest>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let mut url = self.url(&format!("/api/repos/{}/release-preflight", repo_id));
+        if let Some(pid) = project_id {
+            url.push_str(&format!("?project_id={}", pid));
+        }
+        let preflight: serde_json::Value = match self.send_json(self.client.get(&url)).await {
+            Ok(v) => v,
+            Err(e) => return Ok(Self::tool_error(e)),
+        };
+        McpServer::success(&preflight)
+    }
+
+    #[tool(
+        description = "Create an annotated git tag on a repository's target branch (never HEAD), optionally push pending target-branch commits first, and push the tag to remote. Always opens an inline owner confirmation card in chat first."
+    )]
+    async fn create_release_tag(
+        &self,
+        Parameters(CreateReleaseTagRequest {
+            repo_id,
+            tag_name,
+            message,
+            push_target_branch,
+            project_id,
+        }): Parameters<CreateReleaseTagRequest>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let url = self.url(&format!("/api/repos/{}/release-tag", repo_id));
+        let payload = serde_json::json!({
+            "tag_name": tag_name,
+            "message": message,
+            "push_target_branch": push_target_branch.unwrap_or(true),
+            "await_approval": true,
+            "project_id": project_id,
+        });
+        let result: serde_json::Value =
+            match self.send_json(self.client.post(&url).json(&payload)).await {
+                Ok(v) => v,
+                Err(e) => return Ok(Self::tool_error(e)),
+            };
+        McpServer::success(&result)
     }
 }

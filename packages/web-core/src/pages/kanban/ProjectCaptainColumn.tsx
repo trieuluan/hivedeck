@@ -10,16 +10,18 @@ import {
   GitBranchIcon,
   LighthouseIcon,
   PushPinIcon,
+  TagIcon,
 } from '@phosphor-icons/react';
 import { BaseCodingAgent } from 'shared/types';
 import { cn } from '@/shared/lib/utils';
-import { projectsApi, workspacesApi } from '@/shared/lib/api';
+import { projectsApi, repoApi, workspacesApi } from '@/shared/lib/api';
 import { isDirectRepo } from '@/shared/lib/directFolder';
 import {
   SpawnOrchestratorDialog,
   orchestratorStatusKey,
 } from '@/shared/dialogs/orchestrator/SpawnOrchestratorDialog';
 import { ProjectReposDialog } from '@/shared/dialogs/ProjectReposDialog';
+import { ReleaseTagDialog } from '@/shared/dialogs/ReleaseTagDialog';
 import { WorkspaceSessionPanel } from './ProjectRightSidebarContainer';
 import { useProjectContext } from '@/shared/hooks/useProjectContext';
 import { useWorkspaceContext } from '@/shared/hooks/useWorkspaceContext';
@@ -321,6 +323,24 @@ export function ProjectCaptainColumn({
   const agent = status?.executor ? AGENT_LABEL[status.executor] : undefined;
   const hasRepo = (repos?.length ?? 0) > 0;
   const projectRepoIds = useMemo(() => repos?.map((r) => r.id) ?? [], [repos]);
+  const [selectedGitRepoId, setSelectedGitRepoId] = useState<string | null>(
+    null
+  );
+  const gitRepos = useMemo(
+    () => (repos ?? []).filter((r) => !isDirectRepo(r)),
+    [repos]
+  );
+  const activeGitRepo = useMemo(() => {
+    if (gitRepos.length === 0) return null;
+    return gitRepos.find((r) => r.id === selectedGitRepoId) ?? gitRepos[0];
+  }, [gitRepos, selectedGitRepoId]);
+
+  const { data: releasePreflight } = useQuery({
+    queryKey: ['repo-release-preflight', activeGitRepo?.id ?? null, projectId],
+    queryFn: () => repoApi.getReleasePreflight(activeGitRepo!.id, projectId),
+    enabled: Boolean(activeGitRepo?.id) && mode !== 'dock',
+    staleTime: 30_000,
+  });
 
   if (mode === 'dock') {
     return (
@@ -548,9 +568,14 @@ export function ProjectCaptainColumn({
 
       {repos && repos.length > 0 && isDirectRepo(repos[0]) && (
         <div className="flex items-center gap-2 border-b border-border bg-sky-500/10 px-base py-half text-xs text-sky-200">
-          <FolderOpenIcon className="size-icon-sm shrink-0 text-sky-400" weight="bold" />
+          <FolderOpenIcon
+            className="size-icon-sm shrink-0 text-sky-400"
+            weight="bold"
+          />
           <span className="flex-1 truncate">
-            Folder trực tiếp: <strong>{repos[0].display_name || repos[0].name}</strong> · Chạy tuần tự 1 Card/lần
+            Folder trực tiếp:{' '}
+            <strong>{repos[0].display_name || repos[0].name}</strong> · Chạy
+            tuần tự 1 Card/lần
           </span>
           <button
             type="button"
@@ -561,6 +586,67 @@ export function ProjectCaptainColumn({
           >
             Đổi
           </button>
+        </div>
+      )}
+
+      {activeGitRepo && !(repos && repos[0] && isDirectRepo(repos[0])) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-primary/35 px-base py-half text-xs text-normal">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+            <GitBranchIcon
+              className="size-icon-xs shrink-0 text-low"
+              weight="bold"
+            />
+            {gitRepos.length > 1 ? (
+              <select
+                value={activeGitRepo.id}
+                onChange={(e) => setSelectedGitRepoId(e.target.value)}
+                aria-label="Chọn repository để phát hành"
+                className="max-w-[140px] truncate rounded border border-border bg-secondary px-1.5 py-0.5 text-[11px] font-medium text-high focus:outline-none"
+              >
+                {gitRepos.map((repo) => (
+                  <option key={repo.id} value={repo.id}>
+                    {repo.display_name || repo.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="max-w-[140px] truncate font-medium text-high">
+                {activeGitRepo.display_name || activeGitRepo.name}
+              </span>
+            )}
+            <span className="rounded bg-secondary px-1.5 py-0.5 font-mono text-[11px] text-normal">
+              {releasePreflight?.target_branch ??
+                activeGitRepo.default_target_branch ??
+                'main'}
+            </span>
+            {releasePreflight?.latest_tag && (
+              <span className="inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 font-mono text-[11px] text-low">
+                <TagIcon className="size-3" />
+                {releasePreflight.latest_tag}
+              </span>
+            )}
+            {(releasePreflight?.commits_ahead ?? 0) > 0 && (
+              <span className="rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[11px] text-sky-300">
+                ↑{releasePreflight?.commits_ahead} chưa push
+              </span>
+            )}
+          </div>
+          {releasePreflight?.has_remote !== false && (
+            <button
+              type="button"
+              onClick={() =>
+                void ReleaseTagDialog.show({
+                  repoId: activeGitRepo.id,
+                  repoName: activeGitRepo.display_name || activeGitRepo.name,
+                  projectId,
+                })
+              }
+              className="inline-flex shrink-0 items-center gap-1 rounded border border-brand/40 bg-brand/15 px-2 py-0.5 text-[11px] font-medium text-brand transition-colors hover:bg-brand/25"
+            >
+              <TagIcon className="size-3" weight="bold" />
+              Release…
+            </button>
+          )}
         </div>
       )}
 

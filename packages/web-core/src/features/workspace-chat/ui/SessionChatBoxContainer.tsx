@@ -509,7 +509,8 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
         let gitAction: GitActionApprovalInfo | undefined;
         if (
           (info.tool_name === 'merge_issue' ||
-            info.tool_name === 'push_issue') &&
+            info.tool_name === 'push_issue' ||
+            info.tool_name === 'create_release_tag') &&
           info.plan_content
         ) {
           try {
@@ -523,8 +524,29 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
               destination?: string;
               head_sha?: string | null;
               push_after?: boolean;
+              repo_name?: string;
+              tag_name?: string;
+              latest_tag?: string | null;
+              commits_ahead?: number;
+              warning?: string | null;
             };
-            if (parsed.issue_id && parsed.branch && parsed.destination) {
+            if (
+              info.tool_name === 'create_release_tag' &&
+              parsed.tag_name &&
+              parsed.destination
+            ) {
+              gitAction = {
+                action: parsed.action ?? 'release_tag',
+                destination: parsed.destination,
+                headSha: parsed.head_sha ?? null,
+                pushAfter: Boolean(parsed.push_after),
+                repoName: parsed.repo_name,
+                tagName: parsed.tag_name,
+                latestTag: parsed.latest_tag ?? null,
+                commitsAhead: parsed.commits_ahead ?? 0,
+                warning: parsed.warning ?? null,
+              };
+            } else if (parsed.issue_id && parsed.branch && parsed.destination) {
               gitAction = {
                 action: parsed.action ?? 'merge',
                 issueId: parsed.issue_id,
@@ -1266,8 +1288,9 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
         executionProcessId: pendingApproval.executionProcessId,
       });
 
-      // Invalidate workspace summary cache to update sidebar
+      // Invalidate workspace summary cache to update sidebar & release preflight
       queryClient.invalidateQueries({ queryKey: workspaceSummaryKeys.all });
+      queryClient.invalidateQueries({ queryKey: ['repo-release-preflight'] });
       onScrollToBottom();
     } catch {
       // Error is handled by mutation
@@ -1439,8 +1462,9 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
       setLocalMessage('');
       await clearDraft();
 
-      // Invalidate workspace summary cache to update sidebar
+      // Invalidate workspace summary cache to update sidebar & release preflight
       queryClient.invalidateQueries({ queryKey: workspaceSummaryKeys.all });
+      queryClient.invalidateQueries({ queryKey: ['repo-release-preflight'] });
       onScrollToBottom();
     } catch {
       // Error is handled by mutation
@@ -1804,18 +1828,22 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
                 onDenyGitAction: pendingApproval.gitAction
                   ? handleDenyGitAction
                   : undefined,
-                onViewGitDiff: pendingApproval.gitAction?.workspaceId
-                  ? () => {
-                      const ga = pendingApproval.gitAction!;
-                      setGitDiffTarget({
-                        issueId: ga.issueId,
-                        issueKey: ga.issueKey,
-                        issueTitle: `${ga.branch} → ${ga.destination}`,
-                        workspaceId: ga.workspaceId,
-                        workspaceName: ga.branch,
-                      });
-                    }
-                  : undefined,
+                onViewGitDiff:
+                  pendingApproval.gitAction?.workspaceId &&
+                  pendingApproval.gitAction?.issueId
+                    ? () => {
+                        const ga = pendingApproval.gitAction!;
+                        if (!ga.issueId || !ga.workspaceId) return;
+                        const branch = ga.branch ?? ga.destination;
+                        setGitDiffTarget({
+                          issueId: ga.issueId,
+                          issueKey: ga.issueKey ?? 'ISSUE',
+                          issueTitle: `${branch} → ${ga.destination}`,
+                          workspaceId: ga.workspaceId,
+                          workspaceName: branch,
+                        });
+                      }
+                    : undefined,
                 gitAction: pendingApproval.gitAction,
                 isSubmitting: isApproving || isDenying,
                 isTimedOut: isApprovalTimedOut,

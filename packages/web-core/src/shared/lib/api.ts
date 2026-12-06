@@ -69,6 +69,9 @@ import {
   StartReviewRequest,
   ReviewError,
   GitRemote,
+  RepoReleasePreflight,
+  CreateReleaseTagRequest,
+  CreateReleaseTagResponse,
   ListPrsError,
   PullRequestDetail,
   AttachExistingPrRequest,
@@ -1171,6 +1174,37 @@ export const repoApi = {
       hostId
     );
     return handleApiResponse<GitBranch[]>(response);
+  },
+
+  getReleasePreflight: async (
+    repoId: string,
+    projectId?: string | null,
+    hostId?: string | null
+  ): Promise<RepoReleasePreflight> => {
+    const query = projectId
+      ? `?project_id=${encodeURIComponent(projectId)}`
+      : '';
+    const response = await makeHostAwareRequest(
+      `/api/repos/${repoId}/release-preflight${query}`,
+      hostId
+    );
+    return handleApiResponse<RepoReleasePreflight>(response);
+  },
+
+  createReleaseTag: async (
+    repoId: string,
+    data: CreateReleaseTagRequest,
+    hostId?: string | null
+  ): Promise<CreateReleaseTagResponse> => {
+    const response = await makeHostAwareRequest(
+      `/api/repos/${repoId}/release-tag`,
+      hostId,
+      {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }
+    );
+    return handleApiResponse<CreateReleaseTagResponse>(response);
   },
 
   init: async (

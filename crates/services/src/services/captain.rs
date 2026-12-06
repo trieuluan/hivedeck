@@ -111,6 +111,8 @@ mod tests {
             "update_issue",
             "update_issue_status",
             "approve_issue",
+            "inspect_release_tag",
+            "create_release_tag",
             "get_orchestrator_prompt",
             "start_workspace",
             "run_session_prompt",
