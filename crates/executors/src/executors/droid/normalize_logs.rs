@@ -16,7 +16,7 @@ use crate::logs::{
     NormalizedEntryError, NormalizedEntryType, TodoItem, ToolResult, ToolStatus,
     plain_text_processor::PlainTextLogProcessor,
     utils::{
-        EntryIndexProvider,
+        EntryIndexProvider, HeartbeatTracker, is_heartbeat_json,
         patch::{add_normalized_entry, replace_normalized_entry},
         shell_command_parsing::CommandCategory,
     },
@@ -36,6 +36,7 @@ pub fn normalize_logs(
         let mut state = ToolCallStates::new(entry_index_provider.clone());
         let mut session_id_extracted = false;
         let mut sent_completion = false;
+        let mut heartbeat = HeartbeatTracker::default();
 
         let worktree_path_str = worktree_path.to_string_lossy();
 
@@ -60,6 +61,13 @@ pub fn normalize_logs(
                             metadata: None,
                         };
                         add_normalized_entry(&msg_store, &entry_index_provider, entry);
+                        continue;
+                    }
+                    if serde_json::from_str::<serde_json::Value>(trimmed)
+                        .ok()
+                        .is_some_and(|v| is_heartbeat_json(&v))
+                    {
+                        heartbeat.emit(&msg_store, &entry_index_provider);
                         continue;
                     }
                     // Handle non-JSON output as raw system message

@@ -1299,6 +1299,16 @@ async fn process_event_stream(
             continue;
         };
 
+        if crate::logs::utils::is_heartbeat_record_type(event_type) {
+            let _ = ctx
+                .log_writer
+                .log_event(&OpencodeExecutorEvent::SdkEvent {
+                    event: data.clone(),
+                })
+                .await;
+            continue;
+        }
+
         if !event_matches_session(event_type, &data, ctx.session_id) {
             continue;
         }

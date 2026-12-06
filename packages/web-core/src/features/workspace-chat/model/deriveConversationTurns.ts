@@ -29,7 +29,7 @@ export function isHeadedTurnIdle(
     const entry = rawEntries[i];
     if (entry.type !== 'NORMALIZED_ENTRY') continue;
     const entryType = entry.content.entry_type.type;
-    if (entryType === 'token_usage_info') continue;
+    if (entryType === 'token_usage_info' || entryType === 'heartbeat') continue;
     return entryType === 'turn_complete';
   }
   return false;

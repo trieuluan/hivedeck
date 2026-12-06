@@ -375,6 +375,7 @@ struct AgyLogState {
     session_cache_read_tokens: u32,
     active_text_steps: HashMap<u64, (usize, String)>,
     active_tool_steps: HashMap<u64, usize>,
+    heartbeat: crate::logs::utils::HeartbeatTracker,
 }
 
 fn agy_context_window(model: Option<&str>) -> u32 {
@@ -436,6 +437,12 @@ impl AgyLogState {
             return;
         }
         let Ok(event) = serde_json::from_str::<AgyEvent>(trimmed) else {
+            if serde_json::from_str::<serde_json::Value>(trimmed)
+                .ok()
+                .is_some_and(|v| crate::logs::utils::is_heartbeat_json(&v))
+            {
+                self.heartbeat.emit(msg_store, index_provider);
+            }
             return;
         };
 

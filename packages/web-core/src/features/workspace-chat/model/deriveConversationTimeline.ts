@@ -29,7 +29,12 @@ function isRenderableConversationEntry(entry: DisplayEntry): boolean {
     ) {
       return false;
     }
-    return entryType !== 'next_action' && entryType !== 'token_usage_info';
+    return (
+      entryType !== 'next_action' &&
+      entryType !== 'token_usage_info' &&
+      entryType !== 'turn_complete' &&
+      entryType !== 'heartbeat'
+    );
   }
 
   return (
@@ -73,7 +78,10 @@ function extractLiveBackgroundWaitMessage(
       continue;
     }
     const { entry_type, content } = entry.content;
-    if (entry_type.type === 'user_message' || entry_type.type === 'assistant_message') {
+    if (
+      entry_type.type === 'user_message' ||
+      entry_type.type === 'assistant_message'
+    ) {
       break;
     }
     if (

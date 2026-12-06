@@ -194,7 +194,7 @@ fn project_normalized(entry: &Value) -> Option<Line> {
             text
         }),
         // Bookkeeping entries that add no transcript value.
-        "next_action" | "token_usage_info" => return None,
+        "next_action" | "token_usage_info" | "turn_complete" | "heartbeat" => return None,
         "tool_use" => {
             let name = et
                 .get("tool_name")

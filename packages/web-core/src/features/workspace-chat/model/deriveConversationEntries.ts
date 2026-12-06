@@ -21,6 +21,7 @@ export interface DerivedConversationEntriesResult {
   readonly runningActivity: {
     startedAt: number;
     lastEntryAt: number | null;
+    heartbeatCount: number;
   } | null;
 }
 
@@ -152,15 +153,21 @@ function isAgentTurn(turn: ConversationTurn): turn is ConversationAgentTurn {
 
 function extractRunningAgentActivity(
   process: ConversationAgentTurn['process']
-): { startedAt: number; lastEntryAt: number | null } | null {
+): {
+  startedAt: number;
+  lastEntryAt: number | null;
+  heartbeatCount: number;
+} | null {
   const procStart = Date.parse(
-    process.liveExecutionProcess?.started_at ?? process.executionProcess.created_at
+    process.liveExecutionProcess?.started_at ??
+      process.executionProcess.created_at
   );
   const rawEntries = process.rawEntries;
 
   let lastTurnCompleteIdx = -1;
   let maxEntryTs: number | null = null;
   let firstCurrentTurnEntryTs: number | null = null;
+  let heartbeatCount = 0;
 
   for (let i = rawEntries.length - 1; i >= 0; i -= 1) {
     const entry = rawEntries[i];
@@ -173,18 +180,29 @@ function extractRunningAgentActivity(
 
   for (let i = 0; i < rawEntries.length; i += 1) {
     const entry = rawEntries[i];
-    if (entry.type !== 'NORMALIZED_ENTRY' || !entry.content.timestamp) continue;
+    if (entry.type !== 'NORMALIZED_ENTRY') continue;
+    const entryType = entry.content.entry_type;
+    if (entryType.type === 'heartbeat') {
+      heartbeatCount = Math.max(heartbeatCount, entryType.count);
+    }
+    if (!entry.content.timestamp) continue;
     const ts = Date.parse(entry.content.timestamp);
     if (Number.isNaN(ts)) continue;
     maxEntryTs = maxEntryTs === null ? ts : Math.max(maxEntryTs, ts);
-    if (i > lastTurnCompleteIdx && firstCurrentTurnEntryTs === null) {
+    if (
+      i > lastTurnCompleteIdx &&
+      entryType.type !== 'heartbeat' &&
+      entryType.type !== 'token_usage_info' &&
+      firstCurrentTurnEntryTs === null
+    ) {
       firstCurrentTurnEntryTs = ts;
     }
   }
 
   const startedAt =
     lastTurnCompleteIdx >= 0
-      ? (firstCurrentTurnEntryTs ?? (!Number.isNaN(procStart) ? procStart : null))
+      ? (firstCurrentTurnEntryTs ??
+        (!Number.isNaN(procStart) ? procStart : null))
       : !Number.isNaN(procStart)
         ? procStart
         : firstCurrentTurnEntryTs;
@@ -196,6 +214,7 @@ function extractRunningAgentActivity(
   return {
     startedAt,
     lastEntryAt: maxEntryTs,
+    heartbeatCount,
   };
 }
 
@@ -218,6 +237,7 @@ export function deriveConversationEntries({
   let runningActivity: {
     startedAt: number;
     lastEntryAt: number | null;
+    heartbeatCount: number;
   } | null = null;
 
   const entries = conversationTurns.turns.flatMap((turn, index) => {
@@ -258,7 +278,9 @@ export function deriveConversationEntries({
       hasCleanupScriptRun = true;
     }
 
-    const runningScript = turn.processes.find((process) => process.process.isRunning);
+    const runningScript = turn.processes.find(
+      (process) => process.process.isRunning
+    );
     if (runningScript) {
       hasRunningProcess = true;
       if (runningActivity === null) {
@@ -270,6 +292,7 @@ export function deriveConversationEntries({
           runningActivity = {
             startedAt: scriptStart,
             lastEntryAt: null,
+            heartbeatCount: 0,
           };
         }
       }

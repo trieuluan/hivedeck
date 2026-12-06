@@ -97,9 +97,10 @@ export function deriveConversationSemanticTimeline(
           entry.type !== 'NORMALIZED_ENTRY' ||
           (entry.content.entry_type.type !== 'user_message' &&
             entry.content.entry_type.type !== 'token_usage_info' &&
-            // Non-visible per-turn marker; kept in rawEntries for the spinner
-            // derivation (see deriveConversationTurns) but never rendered.
-            entry.content.entry_type.type !== 'turn_complete')
+            // Non-visible per-turn/heartbeat markers; kept in rawEntries for
+            // spinner/activity derivation but never rendered.
+            entry.content.entry_type.type !== 'turn_complete' &&
+            entry.content.entry_type.type !== 'heartbeat')
       );
 
       const hasPendingApprovalEntry = visibleEntries.some((entry) => {

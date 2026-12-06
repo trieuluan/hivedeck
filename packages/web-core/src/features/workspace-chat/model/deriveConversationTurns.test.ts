@@ -24,12 +24,19 @@ describe('isHeadedTurnIdle', () => {
     ).toBe(true);
   });
 
-  it('ignores trailing token_usage_info after the marker', () => {
+  it('ignores trailing token_usage_info and heartbeat after the marker', () => {
     expect(
       isHeadedTurnIdle([
         entry('assistant_message'),
         entry('turn_complete'),
         entry('token_usage_info'),
+      ])
+    ).toBe(true);
+    expect(
+      isHeadedTurnIdle([
+        entry('assistant_message'),
+        entry('turn_complete'),
+        entry('heartbeat'),
       ])
     ).toBe(true);
   });

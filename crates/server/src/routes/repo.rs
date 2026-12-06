@@ -43,8 +43,10 @@ pub struct RegisterRepoRequest {
     pub path: String,
     pub display_name: Option<String>,
     #[serde(default)]
+    #[ts(optional)]
     pub mode: Option<RegisterRepoMode>,
     #[serde(default)]
+    #[ts(optional)]
     pub default_target_branch: Option<String>,
 }
 
@@ -53,6 +55,7 @@ pub struct InitRepoRequest {
     pub parent_path: String,
     pub folder_name: String,
     #[serde(default)]
+    #[ts(optional)]
     pub init_git: Option<bool>,
 }
 

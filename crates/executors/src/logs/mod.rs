@@ -93,6 +93,12 @@ pub enum NormalizedEntryType {
     /// from the transcript instead of the process status. Filtered out of the
     /// rendered timeline; never shown to the user.
     TurnComplete,
+    /// Non-visible stream heartbeat / keep-alive counter updated in-place at a
+    /// single entry slot per process run. Refreshes UI `lastActivityAt` and
+    /// pulses the status-bar beacon without rendering in the chat timeline.
+    Heartbeat {
+        count: u32,
+    },
     NextAction {
         failed: bool,
         execution_processes: usize,
@@ -250,6 +256,7 @@ pub enum ActionType {
         #[serde(default)]
         result: Option<ToolResult>,
         #[serde(default)]
+        #[ts(optional)]
         steps: Option<Vec<SubagentStep>>,
     },
     PlanPresentation {

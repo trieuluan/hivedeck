@@ -439,6 +439,7 @@ struct LogState {
     plans: HashMap<String, PlanState>,
     review: Option<ReviewState>,
     model_params: ModelParamsState,
+    heartbeat: crate::logs::utils::HeartbeatTracker,
 }
 
 struct ModelParamsState {
@@ -471,6 +472,7 @@ impl LogState {
                 model: None,
                 reasoning_effort: None,
             },
+            heartbeat: crate::logs::utils::HeartbeatTracker::default(),
         }
     }
 
@@ -1412,10 +1414,13 @@ fn handle_direct_notification(
             }
             true
         }
+        ServerNotification::McpToolCallProgress(McpToolCallProgressNotification { .. })
+        | ServerNotification::ThreadStatusChanged(..) => {
+            state.heartbeat.emit(msg_store, entry_index);
+            true
+        }
         ServerNotification::FileChangeOutputDelta(FileChangeOutputDeltaNotification { .. })
-        | ServerNotification::McpToolCallProgress(McpToolCallProgressNotification { .. })
         | ServerNotification::ReasoningTextDelta(..)
-        | ServerNotification::ThreadStatusChanged(..)
         | ServerNotification::TurnCompleted(..)
         | ServerNotification::TurnStarted(..) => true,
         ServerNotification::ItemStarted(notification) => {
@@ -1655,6 +1660,11 @@ pub fn normalize_logs(
                 Ok(value) => value,
                 Err(_) => continue,
             };
+
+            if crate::logs::utils::is_heartbeat_record_type(&notification.method) {
+                state.heartbeat.emit(&msg_store, &entry_index);
+                continue;
+            }
 
             if !notification.method.starts_with("codex/event") {
                 continue;

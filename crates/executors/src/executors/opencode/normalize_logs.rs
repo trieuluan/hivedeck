@@ -25,7 +25,7 @@ use crate::{
         NormalizedEntryType, TodoItem, TokenUsageInfo, ToolResult, ToolStatus,
         stderr_processor::normalize_stderr_logs,
         utils::{
-            EntryIndexProvider,
+            EntryIndexProvider, HeartbeatTracker, is_heartbeat_record_type,
             patch::{add_normalized_entry, replace_normalized_entry, upsert_normalized_entry},
             shell_command_parsing::CommandCategory,
         },
@@ -236,6 +236,7 @@ struct LogState {
     todo_update_entry: Option<usize>,
     todo_update_fingerprint: Option<String>,
     retry_status_fingerprint: Option<String>,
+    heartbeat: HeartbeatTracker,
 }
 
 impl LogState {
@@ -254,6 +255,7 @@ impl LogState {
             todo_update_entry: None,
             todo_update_fingerprint: None,
             retry_status_fingerprint: None,
+            heartbeat: HeartbeatTracker::default(),
         }
     }
 
@@ -338,7 +340,9 @@ impl LogState {
                 );
             }
             SdkEvent::Unknown { type_, properties } => {
-                if type_.starts_with("session.inbox.")
+                if is_heartbeat_record_type(&type_) {
+                    self.heartbeat.emit(msg_store, &self.entry_index);
+                } else if type_.starts_with("session.inbox.")
                     || type_.starts_with("session.receipt.")
                     || type_.starts_with("metrics.")
                     || type_.starts_with("writer.")

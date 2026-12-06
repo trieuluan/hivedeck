@@ -340,6 +340,7 @@ impl StandardCodingAgentExecutor for CursorAgent {
             use std::collections::HashMap;
             // Track tool call_id -> entry index
             let mut call_index_map: HashMap<String, usize> = HashMap::new();
+            let mut heartbeat = crate::logs::utils::HeartbeatTracker::default();
 
             while let Some(Ok(line)) = lines.next().await {
                 // Parse line as CursorJson
@@ -599,14 +600,22 @@ impl StandardCodingAgentExecutor for CursorAgent {
                     }
 
                     CursorJson::Unknown => {
-                        let entry = NormalizedEntry {
-                            timestamp: None,
-                            entry_type: NormalizedEntryType::SystemMessage,
-                            content: line,
-                            metadata: None,
-                        };
-                        let id = entry_index_provider.next();
-                        msg_store.push_patch(ConversationPatch::add_normalized_entry(id, entry));
+                        if serde_json::from_str::<serde_json::Value>(line.trim())
+                            .ok()
+                            .is_some_and(|v| crate::logs::utils::is_heartbeat_json(&v))
+                        {
+                            heartbeat.emit(&msg_store, &entry_index_provider);
+                        } else {
+                            let entry = NormalizedEntry {
+                                timestamp: None,
+                                entry_type: NormalizedEntryType::SystemMessage,
+                                content: line,
+                                metadata: None,
+                            };
+                            let id = entry_index_provider.next();
+                            msg_store
+                                .push_patch(ConversationPatch::add_normalized_entry(id, entry));
+                        }
                     }
                 }
             }

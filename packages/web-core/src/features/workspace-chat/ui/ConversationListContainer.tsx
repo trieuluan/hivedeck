@@ -58,8 +58,10 @@ import type { WorkspaceWithSession } from '@/shared/types/attempt';
 import type { RepoWithTargetBranch } from 'shared/types';
 import {
   AgentActivityIndicator,
+  isStale,
   type AgentActivity,
 } from '@vibe/ui/components/AgentActivityIndicator';
+import { HexBeaconIndicator } from '@vibe/ui/components/HexBeaconIndicator';
 import { ChatScriptPlaceholder } from '@vibe/ui/components/ChatScriptPlaceholder';
 import { ScriptFixerDialog } from '@/shared/dialogs/scripts/ScriptFixerDialog';
 
@@ -248,6 +250,7 @@ export const ConversationList = forwardRef<
   const [runningActivityBase, setRunningActivityBase] = useState<{
     startedAt: number;
     lastEntryAt: number | null;
+    heartbeatCount: number;
   } | null>(null);
   const [observedActivityAt, setObservedActivityAt] = useState<number | null>(
     null
@@ -1133,42 +1136,35 @@ export const ConversationList = forwardRef<
               className="flex h-10 items-center gap-1.5 px-double text-[13px] text-low"
               role="status"
             >
-              {hasRunningProcess &&
-                (toolRunning ? (
-                  <div className="flex min-w-0 max-w-full items-center gap-1.5">
-                    <span
-                      aria-hidden="true"
-                      className="size-1.5 shrink-0 rounded-full bg-brand motion-safe:animate-pulse"
-                    />
-                    {activeTurnFocus && (
-                      <span className="hidden max-w-[220px] truncate text-normal/85 md:inline">
-                        {activeTurnFocus} ·
+              {hasRunningProcess && (
+                <div className="flex min-w-0 max-w-full items-center gap-1.5">
+                  <HexBeaconIndicator
+                    heartbeatCount={runningActivityBase?.heartbeatCount ?? 0}
+                    stale={
+                      runningActivity
+                        ? isStale(runningActivity, Date.now())
+                        : false
+                    }
+                  />
+                  {toolRunning ? (
+                    <>
+                      {activeTurnFocus && (
+                        <span className="hidden max-w-[220px] truncate text-normal/85 md:inline">
+                          {activeTurnFocus} ·
+                        </span>
+                      )}
+                      <span className="shrink-0">
+                        {runningToolLabel
+                          ? t('tasks:conversation.runningCommandInline')
+                          : t('tasks:conversation.runningCommand')}
                       </span>
-                    )}
-                    <span className="shrink-0">
-                      {runningToolLabel
-                        ? t('tasks:conversation.runningCommandInline')
-                        : t('tasks:conversation.runningCommand')}
-                    </span>
-                    {runningToolLabel && (
-                      <code className="max-w-[240px] truncate rounded border border-white/[0.08] bg-white/[0.06] px-1.5 py-0.5 font-ibm-plex-mono text-xs text-normal sm:max-w-[360px]">
-                        {runningToolLabel}
-                      </code>
-                    )}
-                    {runningActivity && (
-                      <AgentActivityIndicator
-                        activity={runningActivity}
-                        compact
-                        className="shrink-0"
-                      />
-                    )}
-                  </div>
-                ) : backgroundWaitMessage ? (
-                  <div className="flex min-w-0 max-w-full items-center gap-1.5">
-                    <span
-                      aria-hidden="true"
-                      className="size-1.5 shrink-0 rounded-full bg-brand motion-safe:animate-pulse"
-                    />
+                      {runningToolLabel && (
+                        <code className="max-w-[240px] truncate rounded border border-white/[0.08] bg-white/[0.06] px-1.5 py-0.5 font-ibm-plex-mono text-xs text-normal sm:max-w-[360px]">
+                          {runningToolLabel}
+                        </code>
+                      )}
+                    </>
+                  ) : backgroundWaitMessage ? (
                     <span className="truncate">
                       {backgroundWaitCount !== null
                         ? t('tasks:conversation.waitingBackgroundTasks', {
@@ -1176,49 +1172,35 @@ export const ConversationList = forwardRef<
                           })
                         : backgroundWaitMessage}
                     </span>
-                    {runningActivity && (
-                      <AgentActivityIndicator
-                        activity={runningActivity}
-                        compact
-                        className="shrink-0"
-                      />
-                    )}
-                  </div>
-                ) : (
-                  <div className="flex min-w-0 max-w-full items-center gap-1.5">
-                    <span
-                      aria-hidden="true"
-                      className="size-1.5 shrink-0 rounded-full bg-brand motion-safe:animate-pulse"
-                    />
-                    {activeTurnFocus ? (
-                      <>
-                        <span className="truncate font-medium text-normal/90">
-                          {activeTurnFocus}
-                        </span>
-                        {isWaitingForModel && (
-                          <span className="hidden shrink-0 text-low sm:inline">
-                            · {t('tasks:conversation.waitingForModel')}
-                          </span>
-                        )}
-                      </>
-                    ) : (
-                      <span className="truncate">
-                        {isWaitingForModel
-                          ? t('tasks:conversation.waitingForModel')
-                          : attempt.kind === 'orchestrator'
-                            ? t('tasks:captain.listening')
-                            : t('tasks:conversation.agentWorking')}
+                  ) : activeTurnFocus ? (
+                    <>
+                      <span className="truncate font-medium text-normal/90">
+                        {activeTurnFocus}
                       </span>
-                    )}
-                    {runningActivity && (
-                      <AgentActivityIndicator
-                        activity={runningActivity}
-                        compact
-                        className="shrink-0"
-                      />
-                    )}
-                  </div>
-                ))}
+                      {isWaitingForModel && (
+                        <span className="hidden shrink-0 text-low sm:inline">
+                          · {t('tasks:conversation.waitingForModel')}
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <span className="truncate">
+                      {isWaitingForModel
+                        ? t('tasks:conversation.waitingForModel')
+                        : attempt.kind === 'orchestrator'
+                          ? t('tasks:captain.listening')
+                          : t('tasks:conversation.agentWorking')}
+                    </span>
+                  )}
+                  {runningActivity && (
+                    <AgentActivityIndicator
+                      activity={runningActivity}
+                      compact
+                      className="shrink-0"
+                    />
+                  )}
+                </div>
+              )}
             </div>
           )}
 

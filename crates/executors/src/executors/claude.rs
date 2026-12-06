@@ -1238,6 +1238,7 @@ pub struct ClaudeLogProcessor {
     todo_tasks: std::collections::BTreeMap<usize, TodoItem>,
     todo_task_active_forms: std::collections::BTreeMap<usize, String>,
     next_todo_task_id: usize,
+    heartbeat: crate::logs::utils::HeartbeatTracker,
 }
 
 impl ClaudeLogProcessor {
@@ -1402,6 +1403,7 @@ impl ClaudeLogProcessor {
             todo_tasks: std::collections::BTreeMap::new(),
             todo_task_active_forms: std::collections::BTreeMap::new(),
             next_todo_task_id: 1,
+            heartbeat: crate::logs::utils::HeartbeatTracker::default(),
         }
     }
 
@@ -3124,6 +3126,10 @@ impl ClaudeLogProcessor {
                 }
             }
             ClaudeJson::Unknown { data } => {
+                if crate::logs::utils::is_heartbeat_map(data) {
+                    patches.push(self.heartbeat.next_patch(entry_index_provider));
+                    return patches;
+                }
                 // Interactive-mode transcripts (~/.claude/projects/.../<uuid>.jsonl)
                 // contain bookkeeping record types that never appear in the
                 // headless stream-json protocol. They carry no user-facing
@@ -3198,11 +3204,14 @@ impl ClaudeLogProcessor {
                     );
                     patches.push(ConversationPatch::add_normalized_entry(idx, entry));
                 }
+                patches.push(self.heartbeat.next_patch(entry_index_provider));
             }
             ClaudeJson::ControlRequest { .. }
             | ClaudeJson::ControlResponse { .. }
-            | ClaudeJson::ControlCancelRequest { .. }
-            | ClaudeJson::RateLimitEvent { .. } => {}
+            | ClaudeJson::ControlCancelRequest { .. } => {}
+            ClaudeJson::RateLimitEvent { .. } => {
+                patches.push(self.heartbeat.next_patch(entry_index_provider));
+            }
         }
         patches
     }
@@ -4296,6 +4305,35 @@ mod tests {
             );
         }
 
+        // Headless stream-json heartbeat frames update a single non-visible
+        // Heartbeat slot in-place rather than rendering Unrecognized JSON message.
+        for heartbeat in ["keep_alive", "keep-alive", "ping"] {
+            assert!(
+                !is_transcript_only_record_type(heartbeat),
+                "{heartbeat} should route to HeartbeatTracker instead of silent skip"
+            );
+            assert!(
+                crate::logs::utils::is_heartbeat_record_type(heartbeat),
+                "{heartbeat} must be recognized as a heartbeat"
+            );
+        }
+        let ka_json: ClaudeJson = serde_json::from_str(r#"{"type":"keep_alive"}"#).unwrap();
+        let mut p_ka = ClaudeLogProcessor::new();
+        let ka_idx = EntryIndexProvider::test_new();
+        let ka_patches_1 = p_ka.normalize_entries(&ka_json, "/repo", &ka_idx);
+        let ka_entries_1 = patches_to_entries(&ka_patches_1);
+        assert_eq!(ka_entries_1.len(), 1);
+        assert!(matches!(
+            ka_entries_1[0].entry_type,
+            NormalizedEntryType::Heartbeat { count: 1 }
+        ));
+        let ka_patches_2 = p_ka.normalize_entries(&ka_json, "/repo", &ka_idx);
+        let ka_entries_2 = patches_to_entries(&ka_patches_2);
+        assert!(matches!(
+            ka_entries_2[0].entry_type,
+            NormalizedEntryType::Heartbeat { count: 2 }
+        ));
+
         // Regression: a genuinely unknown type still renders one "Unrecognized
         // JSON message" entry.
         assert!(!is_transcript_only_record_type("totally-made-up"));
@@ -4336,8 +4374,12 @@ mod tests {
         .unwrap();
         let patches1 = processor.normalize_entries(&p1, "/repo", &provider);
         let entries1 = patches_to_entries(&patches1);
-        assert_eq!(entries1.len(), 1);
+        assert_eq!(entries1.len(), 2);
         assert_eq!(entries1[0].content, "Bash running (90s)...");
+        assert!(matches!(
+            entries1[1].entry_type,
+            NormalizedEntryType::Heartbeat { count: 1 }
+        ));
         assert_eq!(
             ClaudeLogProcessor::extract_session_id(&p1),
             Some("sess_1".to_string())
@@ -4352,10 +4394,18 @@ mod tests {
             "p2 was {p2:?}"
         );
         let patches2 = processor.normalize_entries(&p2, "/repo", &provider);
+        assert_eq!(patches2.len(), 2);
         let (idx2, entry2) = extract_normalized_entry_from_patch(&patches2[0]).unwrap();
         let (idx1, _) = extract_normalized_entry_from_patch(&patches1[0]).unwrap();
         assert_eq!(idx2, idx1);
         assert_eq!(entry2.content, "Bash running (150s)...");
+        let (hb_idx1, _) = extract_normalized_entry_from_patch(&patches1[1]).unwrap();
+        let (hb_idx2, hb_entry2) = extract_normalized_entry_from_patch(&patches2[1]).unwrap();
+        assert_eq!(hb_idx2, hb_idx1);
+        assert!(matches!(
+            hb_entry2.entry_type,
+            NormalizedEntryType::Heartbeat { count: 2 }
+        ));
 
         let tool_result: ClaudeJson = serde_json::from_str(
             r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok","is_error":false}]}}"#,

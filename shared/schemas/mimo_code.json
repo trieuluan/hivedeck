@@ -17,6 +17,12 @@
         "null"
       ]
     },
+    "variant": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "agent": {
       "type": [
         "string",

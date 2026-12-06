@@ -20,7 +20,10 @@ use crate::{
         TodoItem, ToolResult, ToolResultValueType, ToolStatus as LogToolStatus,
         plain_text_processor::PlainTextLogProcessor,
         stderr_processor::normalize_stderr_logs,
-        utils::{ConversationPatch, EntryIndexProvider, shell_command_parsing::CommandCategory},
+        utils::{
+            ConversationPatch, EntryIndexProvider, HeartbeatTracker, is_heartbeat_json,
+            shell_command_parsing::CommandCategory,
+        },
     },
 };
 
@@ -62,6 +65,7 @@ pub fn normalize_logs_with_suppressed_stderr_patterns(
         let mut stored_session_id = false;
         let mut streaming: StreamingState = StreamingState::default();
         let mut tool_states: ToolStates = HashMap::new();
+        let mut heartbeat = HeartbeatTracker::default();
 
         let mut stdout_lines = msg_store.stdout_lines_stream();
         while let Some(Ok(line)) = stdout_lines.next().await {
@@ -324,8 +328,16 @@ pub fn normalize_logs_with_suppressed_stderr_patterns(
                                 .push_patch(ConversationPatch::add_normalized_entry(idx, entry));
                         }
                     }
-                    AcpEvent::User(_) | AcpEvent::Other(_) => (),
+                    AcpEvent::User(_) => (),
+                    AcpEvent::Other(_) => {
+                        heartbeat.emit(&msg_store, &entry_index);
+                    }
                 }
+            } else if serde_json::from_str::<serde_json::Value>(line.trim())
+                .ok()
+                .is_some_and(|v| is_heartbeat_json(&v))
+            {
+                heartbeat.emit(&msg_store, &entry_index);
             }
         }
 

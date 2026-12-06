@@ -266,9 +266,11 @@ export type DiffChangeKind = "added" | "deleted" | "modified" | "renamed" | "cop
 
 export type ApiResponse<T, E = T> = { success: boolean, data: T | null, error_data: E | null, message: string | null, };
 
-export type RegisterRepoRequest = { path: string, display_name: string | null, };
+export type RegisterRepoMode = "git" | "direct" | "init_git";
 
-export type InitRepoRequest = { parent_path: string, folder_name: string, };
+export type RegisterRepoRequest = { path: string, display_name: string | null, mode?: RegisterRepoMode, default_target_branch?: string, };
+
+export type InitRepoRequest = { parent_path: string, folder_name: string, init_git?: boolean, };
 
 export type TagSearchParams = { search: string | null, };
 
@@ -678,7 +680,9 @@ export type CommitWorkspaceResponse = {
  */
 committed: boolean, };
 
-export type PushWorkspaceRequest = { repo_id: string, await_approval: boolean, };
+export type PushTarget = "workspace" | "target_branch";
+
+export type PushWorkspaceRequest = { repo_id: string, await_approval: boolean, target: PushTarget, };
 
 export type RenameBranchRequest = { new_branch_name: string, };
 
@@ -1381,7 +1385,7 @@ export type Droid = { append_prompt: AppendPrompt, autonomy: Autonomy, model?: s
 
 export type Antigravity = { append_prompt: AppendPrompt, model?: string | null, effort?: string | null, dangerously_skip_permissions?: boolean | null, base_command_override?: string | null, additional_params?: Array<string> | null, env?: { [key in string]?: string } | null, };
 
-export type MimoCode = { append_prompt: AppendPrompt, model?: string | null, agent?: string | null, yolo?: boolean | null, base_command_override?: string | null, additional_params?: Array<string> | null, env?: { [key in string]?: string } | null, };
+export type MimoCode = { append_prompt: AppendPrompt, model?: string | null, variant?: string | null, agent?: string | null, yolo?: boolean | null, base_command_override?: string | null, additional_params?: Array<string> | null, env?: { [key in string]?: string } | null, };
 
 export type Autonomy = "normal" | "low" | "medium" | "high" | "skip-permissions-unsafe";
 
@@ -1460,7 +1464,7 @@ export type CommandCategory = "read" | "search" | "edit" | "fetch" | "other";
 
 export type NormalizedEntry = { timestamp: string | null, entry_type: NormalizedEntryType, content: string, };
 
-export type NormalizedEntryType = { "type": "user_message" } | { "type": "user_feedback", denied_tool: string, } | { "type": "assistant_message" } | { "type": "tool_use", tool_name: string, action_type: ActionType, status: ToolStatus, } | { "type": "system_message" } | { "type": "error_message", error_type: NormalizedEntryError, } | { "type": "thinking" } | { "type": "loading" } | { "type": "turn_complete" } | { "type": "next_action", failed: boolean, execution_processes: number, needs_setup: boolean, } | { "type": "token_usage_info" } & TokenUsageInfo | { "type": "user_answered_questions", answers: Array<AnsweredQuestion>, };
+export type NormalizedEntryType = { "type": "user_message" } | { "type": "user_feedback", denied_tool: string, } | { "type": "assistant_message" } | { "type": "tool_use", tool_name: string, action_type: ActionType, status: ToolStatus, } | { "type": "system_message" } | { "type": "error_message", error_type: NormalizedEntryError, } | { "type": "thinking" } | { "type": "loading" } | { "type": "turn_complete" } | { "type": "heartbeat", count: number, } | { "type": "next_action", failed: boolean, execution_processes: number, needs_setup: boolean, } | { "type": "token_usage_info" } & TokenUsageInfo | { "type": "user_answered_questions", answers: Array<AnsweredQuestion>, };
 
 export type ContextCategoryMetric = { key: string, tokens: number, count?: number | null, };
 
@@ -1480,7 +1484,7 @@ has_line_numbers: boolean, };
 
 export type SubagentStep = { id: string, kind: string, label: string, target: string | null, status: string | null, };
 
-export type ActionType = { "action": "file_read", path: string, } | { "action": "file_edit", path: string, changes: Array<FileChange>, } | { "action": "command_run", command: string, result: CommandRunResult | null, category: CommandCategory, } | { "action": "search", query: string, } | { "action": "web_fetch", url: string, } | { "action": "tool", tool_name: string, arguments: JsonValue | null, result: ToolResult | null, } | { "action": "task_create", description: string, subagent_type: string | null, result: ToolResult | null, steps?: Array<SubagentStep> | null, } | { "action": "plan_presentation", plan: string, } | { "action": "todo_management", todos: Array<TodoItem>, operation: string, } | { "action": "ask_user_question", questions: Array<AskUserQuestionItem>, } | { "action": "other", description: string, };
+export type ActionType = { "action": "file_read", path: string, } | { "action": "file_edit", path: string, changes: Array<FileChange>, } | { "action": "command_run", command: string, result: CommandRunResult | null, category: CommandCategory, } | { "action": "search", query: string, } | { "action": "web_fetch", url: string, } | { "action": "tool", tool_name: string, arguments: JsonValue | null, result: ToolResult | null, } | { "action": "task_create", description: string, subagent_type: string | null, result: ToolResult | null, steps?: Array<SubagentStep>, } | { "action": "plan_presentation", plan: string, } | { "action": "todo_management", todos: Array<TodoItem>, operation: string, } | { "action": "ask_user_question", questions: Array<AskUserQuestionItem>, } | { "action": "other", description: string, };
 
 export type AnsweredQuestion = { question: string, answer: Array<string>, };
 

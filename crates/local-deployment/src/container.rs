@@ -131,9 +131,10 @@ fn inspect_progress_snapshot(history: &[utils::log_msg::LogMsg]) -> (usize, bool
         if let utils::log_msg::LogMsg::JsonPatch(patch) = msg
             && let Some((idx, entry)) = extract_normalized_entry_from_patch(patch)
         {
-            let is_heartbeat = matches!(entry.entry_type, NormalizedEntryType::SystemMessage)
-                && entry.content.contains(" running (")
-                && entry.content.ends_with("s)...");
+            let is_heartbeat = matches!(entry.entry_type, NormalizedEntryType::Heartbeat { .. })
+                || (matches!(entry.entry_type, NormalizedEntryType::SystemMessage)
+                    && entry.content.contains(" running (")
+                    && entry.content.ends_with("s)..."));
             if !is_heartbeat {
                 non_heartbeat_count += 1;
             }
