@@ -765,23 +765,59 @@ fn build_agy_tool_action(
                         .find_map(|k| map.get(*k).cloned())
                 })
                 .or(params);
-            (
-                ActionType::Tool {
-                    tool_name: formatted_name.clone(),
-                    arguments,
-                    result: output.map(ToolResult::markdown),
-                },
-                formatted_name,
+            if let Some((action, label)) = crate::logs::try_plan_action_from_tool(
+                &formatted_name,
+                arguments.as_ref(),
+                output.as_deref(),
             )
+            .or_else(|| crate::logs::try_todo_action_from_tool(&formatted_name, arguments.as_ref()))
+            .or_else(|| {
+                crate::logs::try_mode_or_focus_action_from_tool(&formatted_name, arguments.as_ref())
+            })
+            .or_else(|| {
+                crate::logs::try_background_task_action_from_tool(
+                    &formatted_name,
+                    arguments.as_ref(),
+                    output.clone().map(ToolResult::markdown),
+                )
+            }) {
+                (action, label)
+            } else {
+                (
+                    ActionType::Tool {
+                        tool_name: formatted_name.clone(),
+                        arguments,
+                        result: output.map(ToolResult::markdown),
+                    },
+                    formatted_name,
+                )
+            }
         }
-        _ => (
-            ActionType::Tool {
-                tool_name: tool_name.to_string(),
-                arguments: params,
-                result: output.map(ToolResult::markdown),
-            },
-            tool_name.to_string(),
-        ),
+        _ => {
+            if let Some((action, label)) =
+                crate::logs::try_plan_action_from_tool(tool_name, p_ref, output.as_deref())
+                    .or_else(|| crate::logs::try_todo_action_from_tool(tool_name, p_ref))
+                    .or_else(|| crate::logs::try_mode_or_focus_action_from_tool(tool_name, p_ref))
+                    .or_else(|| {
+                        crate::logs::try_background_task_action_from_tool(
+                            tool_name,
+                            p_ref,
+                            output.clone().map(ToolResult::markdown),
+                        )
+                    })
+            {
+                (action, label)
+            } else {
+                (
+                    ActionType::Tool {
+                        tool_name: tool_name.to_string(),
+                        arguments: params,
+                        result: output.map(ToolResult::markdown),
+                    },
+                    tool_name.to_string(),
+                )
+            }
+        }
     }
 }
 
@@ -1065,6 +1101,83 @@ mod tests {
         assert_eq!(
             parsed["mcpServers"]["hivedeck"]["serverUrl"],
             "http://127.0.0.1:3001/mcp"
+        );
+    }
+
+    #[test]
+    fn test_agy_exit_plan_mode_update_steps_and_focus() {
+        let plan_params = serde_json::json!({
+            "plan": "## Kế hoạch\n\n- Đọc `lib.rs`\n- Sửa UI"
+        });
+        let (plan_action, plan_content) =
+            build_agy_tool_action("exit_plan_mode", Some(plan_params), None, "/repo");
+        assert_eq!(plan_content, "Plan");
+        assert!(
+            matches!(plan_action, ActionType::PlanPresentation { plan } if plan.contains("## Kế hoạch"))
+        );
+
+        let steps_params = serde_json::json!({
+            "steps": [
+                { "title": "Bước 1", "status": "done" },
+                { "title": "Bước 2", "status": "in_progress" },
+                { "title": "Bước 3", "status": "skipped" },
+                { "title": "Bước 4", "status": "failed" },
+                { "title": "Bước 5", "status": "pending" }
+            ]
+        });
+        let (todo_action, _) =
+            build_agy_tool_action("update_steps", Some(steps_params), None, "/repo");
+        match todo_action {
+            ActionType::TodoManagement { todos, .. } => {
+                assert_eq!(todos.len(), 5);
+                assert_eq!(todos[0].status, "completed");
+                assert_eq!(todos[1].status, "in_progress");
+                assert_eq!(todos[2].status, "cancelled");
+                assert_eq!(todos[3].status, "failed");
+                assert_eq!(todos[4].status, "pending");
+            }
+            other => panic!("expected TodoManagement, got {other:?}"),
+        }
+
+        let focus_params = serde_json::json!({ "focus": "Kiểm tra IPC" });
+        let (focus_action, focus_content) =
+            build_agy_tool_action("update_focus", Some(focus_params), None, "/repo");
+        assert_eq!(focus_content, "Focus: Kiểm tra IPC");
+        assert!(
+            matches!(focus_action, ActionType::Other { description } if description == "Focus: Kiểm tra IPC")
+        );
+
+        let enter_params = serde_json::json!({ "reason": "Tạo plan trước" });
+        let (enter_action, enter_content) =
+            build_agy_tool_action("enter_plan_mode", Some(enter_params), None, "/repo");
+        assert_eq!(enter_content, "Enter plan mode: Tạo plan trước");
+        assert!(
+            matches!(enter_action, ActionType::Other { description } if description == "Enter plan mode: Tạo plan trước")
+        );
+
+        let rich_enter_params = serde_json::json!({
+            "reason": "Status report at plan review cadence:\n- Done:\n  - Added YTCS_DATA_DIR override\n- Remaining:\n  - Fix .bak-pill-btn"
+        });
+        let (rich_action, rich_content) =
+            build_agy_tool_action("enter_plan_mode", Some(rich_enter_params), None, "/repo");
+        assert_eq!(rich_content, "Plan checkpoint");
+        assert!(
+            matches!(rich_action, ActionType::PlanPresentation { plan } if plan.contains("plan review cadence"))
+        );
+
+        let bg_params = serde_json::json!({
+            "Action": "status",
+            "TaskId": "conv-1/task-714"
+        });
+        let (bg_action, bg_content) = build_agy_tool_action(
+            "manage_task",
+            Some(bg_params),
+            Some("Status: DONE\ntest result: ok".to_string()),
+            "/repo",
+        );
+        assert_eq!(bg_content, "Check background task #task-714");
+        assert!(
+            matches!(bg_action, ActionType::Tool { arguments: Some(ref a), .. } if a["__bg_task"]["short_id"] == "task-714")
         );
     }
 }

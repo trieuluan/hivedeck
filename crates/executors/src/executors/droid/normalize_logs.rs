@@ -359,7 +359,9 @@ pub fn normalize_logs(
                                     .into_iter()
                                     .map(|item| TodoItem {
                                         content: item.content,
-                                        status: item.status,
+                                        status: crate::logs::normalize_todo_status_str(
+                                            &item.status,
+                                        ),
                                         priority: item.priority,
                                     })
                                     .collect();
@@ -423,17 +425,29 @@ pub fn normalize_logs(
                                 tool_state.index = Some(index);
                             }
 
-                            DroidToolData::ExitSpecMode { .. } => {
-                                let tool_state = TodoManagementState {
+                            DroidToolData::ExitSpecMode {
+                                plan,
+                                spec,
+                                markdown,
+                                content,
+                                reason,
+                            } => {
+                                let plan_text = [plan, spec, markdown, content, reason]
+                                    .into_iter()
+                                    .flatten()
+                                    .map(|s| s.trim().to_string())
+                                    .find(|s| !s.is_empty())
+                                    .unwrap_or_default();
+                                let tool_state = PlanPresentationState {
                                     index: None,
-                                    todos: vec![],
+                                    plan: plan_text,
                                     status: ToolStatus::Created,
                                 };
-                                state.todo_updates.insert(id.clone(), tool_state);
-                                state.pending_fifo.push_back(PendingToolCall::Todo {
+                                state.plans.insert(id.clone(), tool_state);
+                                state.pending_fifo.push_back(PendingToolCall::Plan {
                                     tool_call_id: id.clone(),
                                 });
-                                let tool_state = state.todo_updates.get_mut(&id).unwrap();
+                                let tool_state = state.plans.get_mut(&id).unwrap();
                                 let index = add_normalized_entry(
                                     &msg_store,
                                     &entry_index_provider,
@@ -581,6 +595,39 @@ pub fn normalize_logs(
                                     replace_normalized_entry(
                                         &msg_store,
                                         state.index.unwrap(),
+                                        entry,
+                                    );
+                                }
+                            }
+                            PendingToolCall::Plan { tool_call_id } => {
+                                if let Some(mut plan_state) = state.plans.remove(&tool_call_id) {
+                                    plan_state.status = if is_error {
+                                        ToolStatus::Failed
+                                    } else {
+                                        ToolStatus::Success
+                                    };
+                                    if plan_state.plan.trim().is_empty()
+                                        && let ToolResultPayload::Value { value } = payload
+                                    {
+                                        let extracted =
+                                            value.as_str().map(str::to_string).or_else(|| {
+                                                ["plan", "spec", "markdown", "content", "reason"]
+                                                    .iter()
+                                                    .find_map(|k| {
+                                                        value.get(*k).and_then(|v| v.as_str())
+                                                    })
+                                                    .map(str::to_string)
+                                            });
+                                        if let Some(text) =
+                                            extracted.filter(|s| !s.trim().is_empty())
+                                        {
+                                            plan_state.plan = text;
+                                        }
+                                    }
+                                    let entry = plan_state.to_normalized_entry();
+                                    replace_normalized_entry(
+                                        &msg_store,
+                                        plan_state.index.unwrap(),
                                         entry,
                                     );
                                 }
@@ -975,7 +1022,20 @@ pub enum DroidToolData {
         #[serde(default)]
         method: Option<String>,
     },
+    #[serde(
+        alias = "exit_spec_mode",
+        alias = "ExitPlanMode",
+        alias = "exit_plan_mode"
+    )]
     ExitSpecMode {
+        #[serde(default)]
+        plan: Option<String>,
+        #[serde(default)]
+        spec: Option<String>,
+        #[serde(default)]
+        markdown: Option<String>,
+        #[serde(default)]
+        content: Option<String>,
         #[serde(default)]
         reason: Option<String>,
     },
@@ -1184,6 +1244,30 @@ impl ToNormalizedEntry for WebFetchState {
 }
 
 #[derive(Debug, Clone)]
+struct PlanPresentationState {
+    index: Option<usize>,
+    plan: String,
+    status: ToolStatus,
+}
+
+impl ToNormalizedEntry for PlanPresentationState {
+    fn to_normalized_entry(&self) -> NormalizedEntry {
+        NormalizedEntry {
+            timestamp: None,
+            entry_type: NormalizedEntryType::ToolUse {
+                tool_name: "ExitSpecMode".to_string(),
+                action_type: ActionType::PlanPresentation {
+                    plan: self.plan.clone(),
+                },
+                status: self.status.clone(),
+            },
+            content: "Plan".to_string(),
+            metadata: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
 struct GenericToolState {
     index: Option<usize>,
     name: String,
@@ -1201,16 +1285,51 @@ impl ToNormalizedEntry for GenericToolState {
                 ToolResult::json(value)
             }
         });
-        let action_type = crate::logs::try_subagent_action_from_tool(
+        let result_text = self.result.as_ref().and_then(|v| {
+            v.as_str().map(str::to_string).or_else(|| {
+                ["plan", "spec", "markdown", "content"]
+                    .iter()
+                    .find_map(|k| v.get(*k).and_then(|s| s.as_str()))
+                    .map(str::to_string)
+            })
+        });
+        let (action_type, content) = if let Some(task_action) =
+            crate::logs::try_subagent_action_from_tool(
+                &self.name,
+                self.arguments.as_ref(),
+                result.clone(),
+            ) {
+            (task_action, self.name.clone())
+        } else if let Some((plan_action, label)) = crate::logs::try_plan_action_from_tool(
+            &self.name,
+            self.arguments.as_ref(),
+            result_text.as_deref(),
+        ) {
+            (plan_action, label)
+        } else if let Some((todo_action, label)) =
+            crate::logs::try_todo_action_from_tool(&self.name, self.arguments.as_ref())
+        {
+            (todo_action, label)
+        } else if let Some((mode_action, label)) =
+            crate::logs::try_mode_or_focus_action_from_tool(&self.name, self.arguments.as_ref())
+        {
+            (mode_action, label)
+        } else if let Some((bg_action, label)) = crate::logs::try_background_task_action_from_tool(
             &self.name,
             self.arguments.as_ref(),
             result.clone(),
-        )
-        .unwrap_or_else(|| ActionType::Tool {
-            tool_name: self.name.clone(),
-            arguments: self.arguments.clone(),
-            result,
-        });
+        ) {
+            (bg_action, label)
+        } else {
+            (
+                ActionType::Tool {
+                    tool_name: self.name.clone(),
+                    arguments: self.arguments.clone(),
+                    result,
+                },
+                self.name.clone(),
+            )
+        };
         NormalizedEntry {
             timestamp: None,
             entry_type: NormalizedEntryType::ToolUse {
@@ -1218,7 +1337,7 @@ impl ToNormalizedEntry for GenericToolState {
                 action_type,
                 status: self.status.clone(),
             },
-            content: self.name.clone(),
+            content,
             metadata: None,
         }
     }
@@ -1232,6 +1351,7 @@ enum PendingToolCall {
     FileEdit { tool_call_id: ToolCallId },
     CommandRun { tool_call_id: ToolCallId },
     Todo { tool_call_id: ToolCallId },
+    Plan { tool_call_id: ToolCallId },
     Search { tool_call_id: ToolCallId },
     Fetch { tool_call_id: ToolCallId },
     Generic { tool_call_id: ToolCallId },
@@ -1245,6 +1365,7 @@ struct ToolCallStates {
     file_edits: HashMap<String, FileEditState>,
     command_runs: HashMap<String, CommandRunState>,
     todo_updates: HashMap<String, TodoManagementState>,
+    plans: HashMap<String, PlanPresentationState>,
     searches: HashMap<String, SearchState>,
     web_fetches: HashMap<String, WebFetchState>,
     generic_tools: HashMap<String, GenericToolState>,
@@ -1260,11 +1381,63 @@ impl ToolCallStates {
             file_edits: HashMap::new(),
             command_runs: HashMap::new(),
             todo_updates: HashMap::new(),
+            plans: HashMap::new(),
             searches: HashMap::new(),
             web_fetches: HashMap::new(),
             generic_tools: HashMap::new(),
             pending_fifo: VecDeque::new(),
             model_reported: false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::logs::utils::patch::extract_normalized_entry_from_patch;
+
+    #[tokio::test]
+    async fn test_droid_todo_write_and_exit_spec_mode_preserves_todos_and_emits_plan() {
+        let msg_store = Arc::new(MsgStore::new());
+        let entry_index = EntryIndexProvider::start_from(&msg_store);
+        let handles = normalize_logs(msg_store.clone(), Path::new("/repo"), entry_index);
+
+        msg_store.push_stdout(
+            r###"{"type":"tool_call","id":"call_todo","messageId":"m1","toolId":"TodoWrite","toolName":"TodoWrite","parameters":{"todos":[{"content":"Audit CLI","status":"in_progress"}]},"timestamp":1,"session_id":"s1"}
+{"type":"tool_result","id":"res_todo","messageId":"m1","toolId":"TodoWrite","isError":false,"value":"ok","timestamp":2,"session_id":"s1"}
+{"type":"tool_call","id":"call_spec","messageId":"m2","toolId":"ExitSpecMode","toolName":"ExitSpecMode","parameters":{"plan":"## Droid Spec\n- Build feature"},"timestamp":3,"session_id":"s1"}
+{"type":"tool_result","id":"res_spec","messageId":"m2","toolId":"ExitSpecMode","isError":false,"value":"approved","timestamp":4,"session_id":"s1"}
+"###,
+        );
+        msg_store.push_finished();
+        for h in handles {
+            let _ = h.await;
+        }
+
+        let mut entries: std::collections::BTreeMap<usize, NormalizedEntry> =
+            std::collections::BTreeMap::new();
+        for msg in msg_store.get_history() {
+            if let workspace_utils::log_msg::LogMsg::JsonPatch(p) = msg
+                && let Some((idx, e)) = extract_normalized_entry_from_patch(&p)
+            {
+                entries.insert(idx, e);
+            }
+        }
+        let values: Vec<_> = entries.into_values().collect();
+        assert_eq!(values.len(), 2);
+        assert!(matches!(
+            values[0].entry_type,
+            NormalizedEntryType::ToolUse {
+                action_type: ActionType::TodoManagement { ref todos, .. },
+                ..
+            } if todos.len() == 1 && todos[0].content == "Audit CLI"
+        ));
+        assert!(matches!(
+            values[1].entry_type,
+            NormalizedEntryType::ToolUse {
+                action_type: ActionType::PlanPresentation { ref plan },
+                ..
+            } if plan.contains("Droid Spec")
+        ));
     }
 }

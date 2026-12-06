@@ -34,6 +34,8 @@ import {
   workspaceImageUrl,
 } from '@/shared/lib/imagePath';
 import { useMessageEditContext } from '../model/contexts/MessageEditContext';
+import { useEntriesOptional } from '../model/contexts/EntriesContext';
+import { extractTodoSnapshots } from '../model/hooks/useTodos';
 import type { UseResetProcessResult } from '../model/hooks/useResetProcess';
 import { useChangesViewActions } from '@/shared/hooks/useChangesView';
 import { useLogsPanelActions } from '@/shared/hooks/useLogsPanel';
@@ -103,13 +105,30 @@ import type {
   AggregatedThinkingGroup,
 } from '@/shared/hooks/useConversationHistory/types';
 import {
+  ArrowsLeftRightIcon,
   CaretDownIcon,
+  CheckCircleIcon,
+  CompassIcon,
   FlowArrowIcon,
   FileTextIcon,
   ListMagnifyingGlassIcon,
   GlobeIcon,
+  PaperPlaneTiltIcon,
   PencilSimpleIcon,
+  StopIcon,
+  TerminalWindowIcon,
+  WarningCircleIcon,
 } from '@phosphor-icons/react';
+import {
+  classifySinglePlanMilestone,
+  extractPlanMilestones,
+} from '@/shared/lib/planMilestones';
+import {
+  extractBackgroundTaskGroups,
+  parseBackgroundTaskToolUse,
+  type ParsedBackgroundTaskAction,
+} from '@/shared/lib/backgroundTasks';
+import { parseFocusToolUse } from '@/shared/lib/focusStatus';
 
 type Props = {
   expansionKey: string;
@@ -155,6 +174,8 @@ function getToolSummary(
       });
     case 'tool':
       return tool_name || t('conversation.tool');
+    case 'other':
+      return action_type.description || tool_name || t('conversation.tool');
     default:
       return tool_name || t('conversation.tool');
   }
@@ -369,6 +390,7 @@ function renderToolUseEntry(
     return (
       <PlanEntry
         plan={action_type.plan}
+        toolName={entryType.tool_name}
         expansionKey={expansionKey}
         workspaceId={workspaceWithSession?.id}
         sessionId={sessionId}
@@ -383,6 +405,8 @@ function renderToolUseEntry(
       <TodoManagementEntry
         todos={action_type.todos}
         expansionKey={expansionKey}
+        workspaceId={workspaceWithSession?.id}
+        sessionId={sessionId}
       />
     );
   }
@@ -448,6 +472,43 @@ function renderToolUseEntry(
         workspaceId={workspaceWithSession?.id}
         sessionId={sessionId}
         status={status}
+      />
+    );
+  }
+
+  // Simple EnterPlanMode / plan_enter without long report -> compact pill (never raw Tasks pane)
+  if (
+    action_type.action === 'other' &&
+    /^Enter plan mode/i.test(action_type.description)
+  ) {
+    return (
+      <SimpleEnterPlanPill
+        description={action_type.description}
+        expansionKey={expansionKey}
+        workspaceId={workspaceWithSession?.id}
+        sessionId={sessionId}
+      />
+    );
+  }
+
+  // Explicit phase focus breadcrumb (update_focus, Copilot report_intent, set_status, etc.)
+  const focusInfo = parseFocusToolUse(entryType, entry.content);
+  if (focusInfo) {
+    if (!focusInfo.focus) {
+      return null;
+    }
+    return <FocusEntryPill focus={focusInfo.focus} status={status} />;
+  }
+
+  // Background task / process management (manage_task, BashOutput, KillShell, write_stdin, etc.)
+  const bgTask = parseBackgroundTaskToolUse(entryType, entry.content);
+  if (bgTask) {
+    return (
+      <BackgroundTaskEntry
+        parsed={bgTask}
+        expansionKey={expansionKey}
+        workspaceId={workspaceWithSession?.id}
+        sessionId={sessionId}
       />
     );
   }
@@ -852,17 +913,104 @@ function FileEditEntry({
   );
 }
 
+function FocusEntryPill({
+  focus,
+  status,
+}: {
+  focus: string;
+  status: ToolStatus;
+}) {
+  const isRunning = status.status === 'created';
+  return (
+    <div className="my-0.5 inline-flex max-w-full items-center gap-1.5 rounded-md border border-white/[0.06] bg-secondary/25 px-2 py-0.5 text-xs text-low">
+      <span
+        aria-hidden="true"
+        className="flex size-3 shrink-0 items-center justify-center rounded-full border border-brand/70"
+      >
+        <span
+          className={cn(
+            'size-1 rounded-full bg-brand',
+            isRunning && 'motion-safe:animate-pulse'
+          )}
+        />
+      </span>
+      <span className="truncate font-medium text-normal/85">{focus}</span>
+    </div>
+  );
+}
+
+function SimpleEnterPlanPill({
+  description,
+  expansionKey,
+  workspaceId,
+  sessionId,
+}: {
+  description: string;
+  expansionKey: string;
+  workspaceId: string | undefined;
+  sessionId: string | undefined;
+}) {
+  const entriesCtx = useEntriesOptional();
+  const milestones = useMemo(
+    () => (entriesCtx ? extractPlanMilestones(entriesCtx.entries) : []),
+    [entriesCtx]
+  );
+  const reason = description.replace(/^Enter plan mode:\s*/i, '').trim();
+  const isBare = !reason || /^enter plan mode$/i.test(description.trim());
+  const label = isBare
+    ? 'Chuyển sang chế độ Lên kế hoạch (Read-only)'
+    : `Chuyển sang chế độ Lên kế hoạch · ${reason}`;
+
+  const canOpen = Boolean(workspaceId && milestones.length > 0);
+  const handleClick = () => {
+    if (!workspaceId || milestones.length === 0) return;
+    const planFlowTabId = `plan-flow:${sessionId ?? workspaceId}`;
+    openInWorkbench(workspaceId, {
+      type: 'plan',
+      id: planFlowTabId,
+      title:
+        milestones.length > 1
+          ? `Kế hoạch & Điều phối (${milestones.length})`
+          : 'Kế hoạch',
+      path: 'inline-plan-flow.md',
+      sessionId,
+      inlineContent: label,
+      planMilestones: milestones,
+      activeMilestoneKey: expansionKey,
+      planStatus: 'handed_off',
+    });
+  };
+
+  return (
+    <button
+      type="button"
+      disabled={!canOpen}
+      onClick={handleClick}
+      className={cn(
+        'my-1 inline-flex max-w-full items-center gap-2 rounded-md border border-border bg-secondary/30 px-2.5 py-1 text-xs text-low transition-colors text-left',
+        canOpen && 'hover:border-amber-500/40 hover:text-high cursor-pointer',
+        !canOpen && 'cursor-default'
+      )}
+    >
+      <CompassIcon className="size-3.5 shrink-0 text-amber-300" />
+      <span className="truncate">{label}</span>
+    </button>
+  );
+}
+
 /**
- * Plan entry with expandable content
+ * Plan & Orchestrator-Executor Handoff entry with expandable content + unified Workbench view
  */
 function PlanEntry({
   plan,
+  toolName,
   expansionKey,
   workspaceId,
   sessionId,
   status,
 }: {
   plan: string;
+  toolName: string;
   expansionKey: string;
   workspaceId: string | undefined;
   sessionId: string | undefined;
@@ -877,29 +1025,235 @@ function PlanEntry({
   const isApprovedLocally = useUniversalPlanStore((s) =>
     workspaceId ? s.isPlanApproved(workspaceId, planKey) : false
   );
+  const entriesCtx = useEntriesOptional();
+  const milestones = useMemo(
+    () =>
+      entriesCtx
+        ? extractPlanMilestones(entriesCtx.entries, isApprovedLocally)
+        : [],
+    [entriesCtx, isApprovedLocally]
+  );
+
+  const currentMilestone = useMemo(
+    () =>
+      milestones.find((m) => m.key === expansionKey) ??
+      classifySinglePlanMilestone({
+        key: expansionKey,
+        toolName,
+        plan,
+        status,
+        isApprovedLocally,
+      }),
+    [expansionKey, isApprovedLocally, milestones, plan, status, toolName]
+  );
+
   const pendingApproval = status.status === 'pending_approval';
+  const isAutoHandedOff =
+    currentMilestone.semanticKind === 'exit_handoff' ||
+    currentMilestone.semanticKind === 'exit_resume';
   const isApproved =
-    status.status === 'success' || (!pendingApproval && isApprovedLocally);
+    currentMilestone.semanticKind === 'exit_approval' &&
+    (status.status === 'success' || (!pendingApproval && isApprovedLocally));
+  const resolvedPlanStatus: 'pending_approval' | 'approved' | 'handed_off' =
+    pendingApproval
+      ? 'pending_approval'
+      : isAutoHandedOff
+        ? 'handed_off'
+        : isApproved
+          ? 'approved'
+          : 'pending_approval';
 
-  // Extract title from plan content (first line or default)
-  const title = useMemo(() => {
-    const firstLine = plan.split('\n')[0];
-    // Remove markdown heading markers
-    const cleanTitle = firstLine.replace(/^#+\s*/, '').trim();
-    return cleanTitle || t('conversation.plan');
-  }, [plan, t]);
-
+  const title = currentMilestone.title || t('conversation.plan');
   const sectionCount = useMemo(
     () => (plan.match(/^#{2,3}\s+/gm) ?? []).length,
     [plan]
   );
 
+  const allMilestones = useMemo(
+    () => (milestones.length > 0 ? milestones : [currentMilestone]),
+    [currentMilestone, milestones]
+  );
+  const planFlowTabId = `plan-flow:${sessionId ?? workspaceId ?? expansionKey}`;
+  const unifiedTabTitle =
+    allMilestones.length > 1
+      ? `Kế hoạch & Điều phối (${allMilestones.length})`
+      : title.length > 34
+        ? `${title.slice(0, 34)}…`
+        : title;
+
+  useEffect(() => {
+    if (!workspaceId) return;
+    const tabs =
+      useWorkbenchInspectorStore.getState().tabsByWorkspace[workspaceId];
+    if (!tabs?.some((tab) => tab.id === planFlowTabId)) return;
+    useWorkbenchInspectorStore
+      .getState()
+      .updateInspectorTab(workspaceId, planFlowTabId, {
+        title: unifiedTabTitle,
+        inlineContent: plan,
+        planStatus: resolvedPlanStatus,
+        planMilestones: allMilestones,
+      });
+  }, [
+    allMilestones,
+    plan,
+    planFlowTabId,
+    resolvedPlanStatus,
+    unifiedTabTitle,
+    workspaceId,
+  ]);
+
   if (workspaceId) {
+    const handleOpenInWorkbench = () =>
+      openInWorkbench(workspaceId, {
+        type: 'plan',
+        id: planFlowTabId,
+        title: unifiedTabTitle,
+        path: 'inline-plan-flow.md',
+        sessionId,
+        inlineContent: plan,
+        planApprovalId: pendingApproval ? status.approval_id : undefined,
+        planStatus: resolvedPlanStatus,
+        planMilestones: allMilestones,
+        activeMilestoneKey: expansionKey,
+      });
+
+    // Cadence checkpoint & Re-plan escalation cards (enter_plan_mode)
+    if (
+      currentMilestone.semanticKind === 'enter_cadence' ||
+      currentMilestone.semanticKind === 'enter_replan'
+    ) {
+      const isCadence = currentMilestone.semanticKind === 'enter_cadence';
+      return (
+        <div
+          className={cn(
+            'my-2 rounded-md border px-3 py-2.5 text-xs',
+            isCadence
+              ? 'border-indigo-500/35 bg-indigo-500/10'
+              : 'border-amber-500/40 bg-amber-500/10'
+          )}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2 font-semibold text-high">
+                {isCadence ? (
+                  <ArrowsLeftRightIcon className="size-4 shrink-0 text-indigo-300" />
+                ) : (
+                  <WarningCircleIcon className="size-4 shrink-0 text-amber-300" />
+                )}
+                <span className="truncate">{currentMilestone.title}</span>
+                <span
+                  className={cn(
+                    'shrink-0 rounded-full border px-2 py-0.5 font-ibm-plex-mono text-[10px] font-semibold',
+                    isCadence
+                      ? 'border-indigo-500/35 bg-indigo-500/20 text-indigo-200'
+                      : 'border-amber-500/35 bg-amber-500/20 text-amber-200'
+                  )}
+                >
+                  {currentMilestone.directionLabel}
+                </span>
+              </div>
+              {!expanded && (
+                <div className="mt-1 line-clamp-2 text-[11.5px] text-normal">
+                  {currentMilestone.summary}
+                </div>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleOpenInWorkbench}
+                className={cn(
+                  'rounded border px-2.5 py-1 text-[11px] font-medium transition-colors',
+                  isCadence
+                    ? 'border-indigo-500/40 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25'
+                    : 'border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                )}
+              >
+                Xem trên Workbench →
+              </button>
+              <button
+                type="button"
+                onClick={() => toggle()}
+                className="rounded border border-border bg-primary px-2 py-1 text-[11px] text-low hover:text-normal transition-colors"
+              >
+                {expanded ? 'Thu gọn' : 'Xem nhanh'}
+              </button>
+            </div>
+          </div>
+          {expanded && (
+            <div className="mt-2 border-t border-border/70 pt-2">
+              <AppChatMarkdown
+                content={plan}
+                workspaceId={workspaceId}
+                sessionId={sessionId}
+                className={undefined}
+                maxWidth={undefined}
+              />
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    // Compact confirmation pill when Orchestrator resumes execution after a checkpoint
+    if (currentMilestone.semanticKind === 'exit_resume') {
+      return (
+        <div className="my-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <CheckCircleIcon
+                className="size-4 shrink-0 text-emerald-400"
+                weight="fill"
+              />
+              <span className="font-semibold text-high shrink-0">
+                Orchestrator xác nhận đúng hướng
+              </span>
+              <span className="truncate text-normal">
+                · {currentMilestone.summary}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleOpenInWorkbench}
+                className="rounded border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-200 hover:bg-emerald-500/25 transition-colors"
+              >
+                Workbench →
+              </button>
+              <button
+                type="button"
+                onClick={() => toggle()}
+                className="rounded border border-border bg-primary px-2 py-0.5 text-[11px] text-low hover:text-normal transition-colors"
+              >
+                {expanded ? 'Thu gọn' : 'Xem nhanh'}
+              </button>
+            </div>
+          </div>
+          {expanded && (
+            <div className="mt-2 border-t border-emerald-500/20 pt-2">
+              <AppChatMarkdown
+                content={plan}
+                workspaceId={workspaceId}
+                sessionId={sessionId}
+                className={undefined}
+                maxWidth={undefined}
+              />
+            </div>
+          )}
+        </div>
+      );
+    }
+
     return (
       <div
         className={cn(
           'my-2 rounded-md border bg-secondary/40 px-3 py-2.5 text-xs',
-          isApproved ? 'border-emerald-500/40' : 'border-amber-500/40'
+          isAutoHandedOff
+            ? 'border-sky-500/40'
+            : isApproved
+              ? 'border-emerald-500/40'
+              : 'border-amber-500/40'
         )}
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -909,12 +1263,18 @@ function PlanEntry({
               <span
                 className={cn(
                   'shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold',
-                  isApproved
-                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                    : 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                  isAutoHandedOff
+                    ? 'border-sky-500/40 bg-sky-500/15 text-sky-200'
+                    : isApproved
+                      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                      : 'border-amber-500/40 bg-amber-500/15 text-amber-300'
                 )}
               >
-                {isApproved ? 'Đã duyệt' : 'Chờ duyệt'}
+                {isAutoHandedOff
+                  ? 'Đã bàn giao thực thi'
+                  : isApproved
+                    ? 'Đã duyệt'
+                    : 'Chờ duyệt'}
               </span>
             </div>
             <div className="mt-1 font-ibm-plex-mono text-[11px] text-low">
@@ -925,23 +1285,12 @@ function PlanEntry({
           <div className="flex flex-wrap items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={() =>
-                openInWorkbench(workspaceId, {
-                  type: 'plan',
-                  title: 'plan.md',
-                  path: 'plan.md',
-                  sessionId,
-                  inlineContent: plan,
-                  planApprovalId: pendingApproval
-                    ? status.approval_id
-                    : undefined,
-                })
-              }
+              onClick={handleOpenInWorkbench}
               className="rounded border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25 transition-colors"
             >
               Xem trên Workbench →
             </button>
-            {!isApproved && (
+            {!isApproved && !isAutoHandedOff && (
               <button
                 type="button"
                 onClick={() =>
@@ -1317,6 +1666,245 @@ function LoadingEntry() {
   return null;
 }
 
+function BackgroundTaskEntry({
+  parsed,
+  expansionKey,
+  workspaceId,
+  sessionId,
+}: {
+  parsed: ParsedBackgroundTaskAction;
+  expansionKey: string;
+  workspaceId: string | undefined;
+  sessionId: string | undefined;
+}) {
+  const [expanded, toggle] = usePersistedExpanded(
+    `tool:bg-task:${expansionKey}`,
+    false
+  );
+  const entriesCtx = useEntriesOptional();
+  const group = useMemo(() => {
+    if (!entriesCtx) return null;
+    return (
+      extractBackgroundTaskGroups(entriesCtx.entries).get(parsed.taskKey) ??
+      null
+    );
+  }, [entriesCtx, parsed.taskKey]);
+
+  const tabId = `bg-task:${sessionId ?? workspaceId ?? parsed.taskKey}:${parsed.taskKey}`;
+  useEffect(() => {
+    if (!workspaceId || !group) return;
+    const tabs =
+      useWorkbenchInspectorStore.getState().tabsByWorkspace[workspaceId];
+    if (!tabs?.some((t) => t.id === tabId)) return;
+    useWorkbenchInspectorStore
+      .getState()
+      .updateInspectorTab(workspaceId, tabId, {
+        title: group.shortId
+          ? `⚡ Tiến trình #${group.shortId}`
+          : '⚡ Tiến trình nền',
+        bgTask: group,
+      });
+  }, [group, tabId, workspaceId]);
+
+  const effectiveGroup = group ?? {
+    taskKey: parsed.taskKey,
+    shortId: parsed.shortId,
+    targetKind: parsed.targetKind,
+    sourceTool: parsed.sourceTool,
+    latestState: parsed.taskState,
+    pollCount:
+      parsed.operation === 'status' || parsed.operation === 'list' ? 1 : 0,
+    logPath: parsed.logPath,
+    latestSummary: parsed.summaryLine,
+    events: [
+      {
+        key: expansionKey,
+        index: 0,
+        chipLabel:
+          parsed.operation === 'kill'
+            ? '① Dừng tiến trình'
+            : parsed.operation === 'send_input'
+              ? '① Gửi input'
+              : `① Poll #1 (${parsed.taskState.toUpperCase()})`,
+        operation: parsed.operation,
+        taskState: parsed.taskState,
+        sourceTool: parsed.sourceTool,
+        input: parsed.input,
+        summaryLine: parsed.summaryLine,
+        cleanOutput: parsed.cleanOutput,
+        logPath: parsed.logPath,
+      },
+    ],
+  };
+
+  const handleOpenWorkbench = workspaceId
+    ? () => {
+        openInWorkbench(workspaceId, {
+          type: 'bg_task',
+          payload: effectiveGroup,
+          activeEventKey: expansionKey,
+          sessionId,
+        });
+      }
+    : undefined;
+
+  if (parsed.operation === 'kill') {
+    const label = parsed.shortId
+      ? parsed.targetKind === 'subagent'
+        ? `Đã dừng Subagent nền #${parsed.shortId}`
+        : `Đã dừng tiến trình nền #${parsed.shortId}`
+      : 'Đã dừng tiến trình nền';
+    return (
+      <div className="my-1.5 rounded-md border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <StopIcon
+              className="size-3.5 shrink-0 text-amber-300"
+              weight="fill"
+            />
+            <span className="font-semibold text-high truncate">{label}</span>
+            <span className="font-ibm-plex-mono text-[10px] text-amber-200/80 shrink-0">
+              {parsed.sourceTool}
+            </span>
+          </div>
+          {handleOpenWorkbench && (
+            <button
+              type="button"
+              onClick={handleOpenWorkbench}
+              className="rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25 transition-colors shrink-0"
+            >
+              Vòng đời →
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (parsed.operation === 'send_input') {
+    return (
+      <div className="my-1.5 rounded-md border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <PaperPlaneTiltIcon className="size-3.5 shrink-0 text-sky-300" />
+            <span className="text-high font-medium truncate">
+              Gửi input tới <code>#{parsed.shortId || 'task'}</code>:{' '}
+              <code className="rounded bg-primary/70 px-1 py-0.5 font-ibm-plex-mono text-[11px] text-sky-200">
+                {JSON.stringify(parsed.input ?? '')}
+              </code>
+            </span>
+          </div>
+          {handleOpenWorkbench && (
+            <button
+              type="button"
+              onClick={handleOpenWorkbench}
+              className="rounded border border-sky-500/35 bg-sky-500/15 px-2 py-0.5 text-[11px] font-medium text-sky-200 hover:bg-sky-500/25 transition-colors shrink-0"
+            >
+              Xem log →
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const isDone = parsed.taskState === 'done';
+  const isKilled = parsed.taskState === 'killed';
+  const isFailed = parsed.taskState === 'failed';
+  const pollCount = effectiveGroup.pollCount;
+
+  return (
+    <div
+      className={cn(
+        'my-1.5 rounded-md border px-3 py-2 text-xs',
+        isDone
+          ? 'border-emerald-500/35 bg-emerald-500/10'
+          : isFailed
+            ? 'border-error/40 bg-error/10'
+            : isKilled
+              ? 'border-amber-500/35 bg-amber-500/10'
+              : 'border-sky-500/35 bg-sky-500/10'
+      )}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
+          <TerminalWindowIcon
+            className={cn(
+              'size-4 shrink-0',
+              isDone
+                ? 'text-emerald-400'
+                : isFailed
+                  ? 'text-error'
+                  : isKilled
+                    ? 'text-amber-300'
+                    : 'text-sky-400'
+            )}
+          />
+          <span className="font-semibold text-high truncate">
+            {parsed.operation === 'list'
+              ? 'Danh sách tiến trình nền'
+              : parsed.shortId
+                ? `${parsed.targetKind === 'subagent' ? 'Subagent nền' : 'Tiến trình nền'} #${parsed.shortId}`
+                : 'Tiến trình chạy nền'}
+          </span>
+          <span
+            className={cn(
+              'shrink-0 rounded-full border px-2 py-0.5 font-ibm-plex-mono text-[10px] font-medium',
+              isDone
+                ? 'border-emerald-500/35 bg-emerald-500/20 text-emerald-300'
+                : isFailed
+                  ? 'border-error/40 bg-error/20 text-error'
+                  : isKilled
+                    ? 'border-amber-500/35 bg-amber-500/20 text-amber-200'
+                    : 'border-sky-500/35 bg-sky-500/20 text-sky-200'
+            )}
+          >
+            {isDone
+              ? 'Hoàn tất'
+              : isFailed
+                ? 'Thất bại'
+                : isKilled
+                  ? 'Đã dừng'
+                  : 'Đang chạy'}
+            {pollCount > 1 ? ` · Kiểm tra ×${pollCount}` : ''}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {handleOpenWorkbench && (
+            <button
+              type="button"
+              onClick={handleOpenWorkbench}
+              className="rounded border border-border bg-primary px-2 py-0.5 text-[11px] font-medium text-normal hover:text-high transition-colors"
+            >
+              Console Log →
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => toggle()}
+            className="rounded border border-border bg-primary px-2 py-0.5 text-[11px] text-low hover:text-normal transition-colors"
+          >
+            {expanded ? 'Thu gọn' : 'Xem nhanh'}
+          </button>
+        </div>
+      </div>
+
+      {!expanded && parsed.summaryLine && (
+        <div className="mt-1 truncate font-ibm-plex-mono text-[11px] text-normal">
+          {parsed.summaryLine}
+        </div>
+      )}
+
+      {expanded && (
+        <pre className="mt-2 max-h-64 overflow-auto rounded border border-border/70 bg-primary/70 p-2 font-ibm-plex-mono text-[11px] leading-relaxed text-normal whitespace-pre-wrap break-words">
+          {parsed.cleanOutput || parsed.summaryLine || '(Chưa có log output)'}
+        </pre>
+      )}
+    </div>
+  );
+}
+
 /**
  * Assistant message entry with expandable content
  */
@@ -1441,16 +2029,72 @@ function ToolSummaryEntry({
 function TodoManagementEntry({
   todos,
   expansionKey,
+  workspaceId,
+  sessionId,
 }: {
   todos: TodoItem[];
   expansionKey: string;
+  workspaceId?: string;
+  sessionId?: string;
 }) {
   const [expanded, toggle] = usePersistedExpanded(
     `todo:${expansionKey}`,
-    false
+    todos.length <= 8
+  );
+  const entriesCtx = useEntriesOptional();
+  const snapshots = useMemo(
+    () => (entriesCtx ? extractTodoSnapshots(entriesCtx.entries) : []),
+    [entriesCtx]
   );
 
-  return <ChatTodoList todos={todos} expanded={expanded} onToggle={toggle} />;
+  useEffect(() => {
+    if (!workspaceId) return;
+    const tabId = `todos:${sessionId ?? workspaceId}`;
+    const tabs =
+      useWorkbenchInspectorStore.getState().tabsByWorkspace[workspaceId];
+    if (!tabs?.some((t) => t.id === tabId)) return;
+    const total = todos.length;
+    const completed = todos.filter((t) => {
+      const s = t.status.toLowerCase();
+      return s === 'completed' || s === 'done';
+    }).length;
+    useWorkbenchInspectorStore
+      .getState()
+      .updateInspectorTab(workspaceId, tabId, {
+        title:
+          total > 0 ? `Tiến độ (${completed}/${total})` : 'Tiến độ các bước',
+        todos: {
+          expansionKey,
+          todos,
+          snapshots,
+          sessionId,
+        },
+      });
+  }, [expansionKey, sessionId, snapshots, todos, workspaceId]);
+
+  const handleOpenWorkbench = workspaceId
+    ? () => {
+        openInWorkbench(workspaceId, {
+          type: 'todos',
+          payload: {
+            expansionKey,
+            todos,
+            snapshots,
+            sessionId,
+          },
+        });
+      }
+    : undefined;
+
+  return (
+    <ChatTodoList
+      todos={todos}
+      expanded={expanded}
+      onToggle={toggle}
+      updateCount={snapshots.length}
+      onOpenWorkbench={handleOpenWorkbench}
+    />
+  );
 }
 
 /**

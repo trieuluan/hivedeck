@@ -279,6 +279,74 @@ pub struct SubagentStep {
     pub status: Option<String>,
 }
 
+/// Normalize varied CLI todo/step status strings into canonical HiveDeck statuses:
+/// `"completed"`, `"in_progress"`, `"cancelled"`, `"failed"`, or `"pending"`.
+pub fn normalize_todo_status_str(raw: &str) -> String {
+    let trimmed = raw.trim().trim_matches('"').to_ascii_lowercase();
+    match trimmed.as_str() {
+        "done" | "completed" | "complete" | "finished" | "todo_status_completed" => {
+            "completed".to_string()
+        }
+        "in_progress"
+        | "in-progress"
+        | "active"
+        | "running"
+        | "working"
+        | "todo_status_in_progress" => "in_progress".to_string(),
+        "skipped"
+        | "cancelled"
+        | "canceled"
+        | "deleted"
+        | "todo_status_cancelled"
+        | "todo_status_canceled" => "cancelled".to_string(),
+        "failed" | "error" | "todo_status_failed" => "failed".to_string(),
+        _ => "pending".to_string(),
+    }
+}
+
+fn canonical_tool_leaf(tool_name: &str) -> String {
+    let trimmed = tool_name.trim();
+    let after_colon = trimmed.rsplit(':').next().unwrap_or(trimmed);
+    let leaf = after_colon.rsplit("__").next().unwrap_or(after_colon);
+    leaf.to_ascii_lowercase()
+}
+
+fn collect_arg_objects(
+    arguments: Option<&serde_json::Value>,
+) -> Vec<&serde_json::Map<String, serde_json::Value>> {
+    let mut objects = Vec::new();
+    let Some(val) = arguments else {
+        return objects;
+    };
+    let Some(outer) = val.as_object() else {
+        return objects;
+    };
+    objects.push(outer);
+    for key in ["args", "input", "parameters", "arguments"] {
+        if let Some(inner) = outer.get(key).and_then(|v| v.as_object()) {
+            objects.push(inner);
+        }
+    }
+    objects
+}
+
+fn extract_str_from_objects(
+    objects: &[&serde_json::Map<String, serde_json::Value>],
+    keys: &[&str],
+) -> Option<String> {
+    for obj in objects {
+        for key in keys {
+            if let Some(val) = obj.get(*key).and_then(|v| v.as_str()) {
+                let trimmed = val.trim();
+                if !trimmed.is_empty() {
+                    return Some(trimmed.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Maps generic tool calls representing subagent delegation across CLIs into `ActionType::TaskCreate`.
 pub fn try_subagent_action_from_tool(
     tool_name: &str,
@@ -330,6 +398,530 @@ pub fn try_subagent_action_from_tool(
         result,
         steps: None,
     })
+}
+
+/// Maps plan handoff / plan presentation / rich review-checkpoint tools across CLIs into `ActionType::PlanPresentation`.
+pub fn try_plan_action_from_tool(
+    tool_name: &str,
+    arguments: Option<&serde_json::Value>,
+    result_text: Option<&str>,
+) -> Option<(ActionType, String)> {
+    let leaf = canonical_tool_leaf(tool_name);
+    let compact = leaf.replace(['_', '-'], "");
+    let is_exit_plan_tool = matches!(
+        compact.as_str(),
+        "exitplanmode"
+            | "exitplanmodetoolcall"
+            | "exitspecmode"
+            | "exitspecmodetoolcall"
+            | "planexit"
+            | "presentplan"
+            | "createplan"
+            | "createplantoolcall"
+            | "saveplan"
+    );
+    let is_enter_plan_tool = matches!(
+        compact.as_str(),
+        "enterplanmode" | "enterplanmodetoolcall" | "planenter" | "enterspecmode"
+    );
+    if !is_exit_plan_tool && !is_enter_plan_tool {
+        return None;
+    }
+
+    let objects = collect_arg_objects(arguments);
+    if is_enter_plan_tool {
+        let report = extract_str_from_objects(
+            &objects,
+            &[
+                "reason", "report", "status", "summary", "plan", "markdown", "content", "body",
+            ],
+        )
+        .or_else(|| {
+            result_text
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        })?;
+        if report.contains('\n') || report.chars().count() >= 80 {
+            return Some((
+                ActionType::PlanPresentation { plan: report },
+                "Plan checkpoint".to_string(),
+            ));
+        }
+        return None;
+    }
+
+    let mut plan = extract_str_from_objects(
+        &objects,
+        &[
+            "plan",
+            "spec",
+            "markdown",
+            "planMarkdown",
+            "plan_markdown",
+            "content",
+            "body",
+            "summary",
+        ],
+    );
+
+    if plan.is_none() {
+        for obj in &objects {
+            if let Some(steps) = obj.get("steps").and_then(|v| v.as_array()) {
+                let mut lines = Vec::new();
+                if let Some(title) = obj
+                    .get("title")
+                    .or_else(|| obj.get("name"))
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    lines.push(format!("# {title}"));
+                    lines.push(String::new());
+                }
+                for step in steps {
+                    if let Some(s) = step.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                        lines.push(format!("- {s}"));
+                    } else if let Some(step_obj) = step.as_object() {
+                        let text = ["title", "content", "step", "description"]
+                            .iter()
+                            .find_map(|k| step_obj.get(*k).and_then(|v| v.as_str()))
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty());
+                        if let Some(text) = text {
+                            lines.push(format!("- {text}"));
+                        }
+                    }
+                }
+                if !lines.is_empty() {
+                    plan = Some(lines.join("\n"));
+                    break;
+                }
+            }
+        }
+    }
+
+    if plan.is_none() {
+        plan = extract_str_from_objects(&objects, &["reason"]);
+    }
+    if plan.is_none() {
+        plan = result_text
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+    }
+
+    let plan_body = plan.unwrap_or_default();
+    Some((
+        ActionType::PlanPresentation { plan: plan_body },
+        "Plan".to_string(),
+    ))
+}
+
+/// Maps checklist / todo update tools across CLIs into `ActionType::TodoManagement`.
+pub fn try_todo_action_from_tool(
+    tool_name: &str,
+    arguments: Option<&serde_json::Value>,
+) -> Option<(ActionType, String)> {
+    let leaf = canonical_tool_leaf(tool_name);
+    let compact = leaf.replace(['_', '-'], "");
+    let is_todo_tool = matches!(
+        compact.as_str(),
+        "updatesteps"
+            | "todowrite"
+            | "writetodos"
+            | "updatetodos"
+            | "updatetodostoolcall"
+            | "todotoolcall"
+            | "updateplan"
+            | "managetodolist"
+    );
+    if !is_todo_tool {
+        return None;
+    }
+
+    let array_items: Option<&Vec<serde_json::Value>> =
+        arguments.and_then(|v| v.as_array()).or_else(|| {
+            let objects = collect_arg_objects(arguments);
+            for obj in objects {
+                for key in ["steps", "todos", "items", "tasks", "plan"] {
+                    if let Some(arr) = obj.get(key).and_then(|v| v.as_array()) {
+                        return Some(arr);
+                    }
+                }
+            }
+            None
+        });
+
+    let mut todos = Vec::new();
+    let mut active_focus: Option<String> = None;
+    if let Some(items) = array_items {
+        for item in items {
+            let Some(obj) = item.as_object() else {
+                continue;
+            };
+            let content = [
+                "title",
+                "content",
+                "step",
+                "description",
+                "subject",
+                "label",
+                "text",
+            ]
+            .iter()
+            .find_map(|k| obj.get(*k).and_then(|v| v.as_str()))
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+            let Some(content) = content else {
+                continue;
+            };
+
+            let status = if let Some(s) = obj
+                .get("status")
+                .or_else(|| obj.get("state"))
+                .and_then(|v| v.as_str())
+            {
+                normalize_todo_status_str(s)
+            } else if let Some(done) = obj
+                .get("completed")
+                .or_else(|| obj.get("done"))
+                .and_then(|v| v.as_bool())
+            {
+                if done {
+                    "completed".to_string()
+                } else {
+                    "pending".to_string()
+                }
+            } else {
+                "pending".to_string()
+            };
+
+            if status == "in_progress" && active_focus.is_none() {
+                active_focus = obj
+                    .get("activeForm")
+                    .or_else(|| obj.get("active_form"))
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+            }
+
+            let priority = obj
+                .get("priority")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+
+            todos.push(TodoItem {
+                content: content.to_string(),
+                status,
+                priority,
+            });
+        }
+    }
+
+    if active_focus.is_none() {
+        let objects = collect_arg_objects(arguments);
+        active_focus = extract_str_from_objects(&objects, &["explanation"]);
+    }
+
+    let summary = if let Some(focus) = active_focus {
+        format!("Focus: {focus}")
+    } else if todos.is_empty() {
+        "TODO list updated".to_string()
+    } else {
+        let done = todos.iter().filter(|t| t.status == "completed").count();
+        format!("TODO list updated ({done}/{})", todos.len())
+    };
+
+    Some((
+        ActionType::TodoManagement {
+            todos,
+            operation: "update".to_string(),
+        },
+        summary,
+    ))
+}
+
+/// Maps focus and plan-mode entry tools across CLIs into concise `ActionType::Other` summaries.
+pub fn try_mode_or_focus_action_from_tool(
+    tool_name: &str,
+    arguments: Option<&serde_json::Value>,
+) -> Option<(ActionType, String)> {
+    let leaf = canonical_tool_leaf(tool_name);
+    let compact = leaf.replace(['_', '-'], "");
+    let objects = collect_arg_objects(arguments);
+
+    match compact.as_str() {
+        "updatefocus" | "reportintent" | "setfocus" | "setstatus" | "updatestatus" => {
+            let focus = extract_focus_str_from_objects(&objects);
+            let desc = match focus {
+                Some(f) => format!("Focus: {f}"),
+                None => "Update focus".to_string(),
+            };
+            Some((
+                ActionType::Other {
+                    description: desc.clone(),
+                },
+                desc,
+            ))
+        }
+        "enterplanmode" | "planenter" | "enterspecmode" => {
+            let reason = extract_str_from_objects(&objects, &["reason", "summary"]);
+            let desc = match reason {
+                Some(r) => format!("Enter plan mode: {r}"),
+                None => "Enter plan mode".to_string(),
+            };
+            Some((
+                ActionType::Other {
+                    description: desc.clone(),
+                },
+                desc,
+            ))
+        }
+        _ => None,
+    }
+}
+
+fn extract_focus_str_from_objects(
+    objects: &[&serde_json::Map<String, serde_json::Value>],
+) -> Option<String> {
+    const KEYS: [&str; 6] = ["focus", "intent", "summary", "status", "message", "title"];
+    for obj in objects {
+        for key in KEYS {
+            if let Some(s) = obj.get(key).and_then(|v| v.as_str()) {
+                let trimmed = s.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let lower = trimmed.to_ascii_lowercase();
+                if matches!(
+                    lower.as_str(),
+                    "update_focus"
+                        | "update focus"
+                        | "report_intent"
+                        | "reporting intent"
+                        | "report intent"
+                        | "set_focus"
+                        | "set_status"
+                        | "update_status"
+                ) {
+                    continue;
+                }
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn extract_str_or_num_from_objects(
+    objects: &[&serde_json::Map<String, serde_json::Value>],
+    keys: &[&str],
+) -> Option<String> {
+    for obj in objects {
+        for key in keys {
+            if let Some(val) = obj.get(*key) {
+                if let Some(s) = val.as_str() {
+                    let trimmed = s.trim();
+                    if !trimmed.is_empty() {
+                        return Some(trimmed.to_string());
+                    }
+                } else if val.is_number() {
+                    return Some(val.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Maps background task / shell inspection, stdin input, and termination tools across CLIs
+/// (`manage_task`, `manage_subagents`, `BashOutput`, `TaskOutput`, `KillShell`, `TaskStop`,
+/// `write_stdin`, `readBackgroundTerminalToolCall`, `killBackgroundTerminalToolCall`, etc.)
+/// into an enriched `ActionType::Tool` carrying `__bg_task` metadata.
+pub fn try_background_task_action_from_tool(
+    tool_name: &str,
+    arguments: Option<&serde_json::Value>,
+    result: Option<ToolResult>,
+) -> Option<(ActionType, String)> {
+    let leaf = canonical_tool_leaf(tool_name);
+    let compact = leaf.replace(['_', '-'], "");
+    let objects = collect_arg_objects(arguments);
+
+    let (operation, target_kind): (&'static str, &'static str) = match compact.as_str() {
+        "managetask" => {
+            let action = extract_str_from_objects(&objects, &["Action", "action"])
+                .unwrap_or_else(|| "status".to_string())
+                .to_ascii_lowercase();
+            let op = match action.as_str() {
+                "list" => "list",
+                "send_input" | "sendinput" => "send_input",
+                "kill" => "kill",
+                _ => "status",
+            };
+            (op, "process")
+        }
+        "managesubagents" => {
+            let action = extract_str_from_objects(&objects, &["Action", "action"])
+                .unwrap_or_else(|| "list".to_string())
+                .to_ascii_lowercase();
+            let op = match action.as_str() {
+                "kill" | "kill_all" | "killall" => "kill",
+                _ => "list",
+            };
+            (op, "subagent")
+        }
+        "bashoutput"
+        | "getbackgroundoutput"
+        | "checkbackgroundprocess"
+        | "processoutput"
+        | "processstatus"
+        | "readbackgroundterminal"
+        | "readbackgroundterminaltoolcall"
+        | "backgroundshelloutput" => ("status", "process"),
+        "taskoutput" => ("status", "subagent"),
+        "killshell"
+        | "killbackgroundprocess"
+        | "processkill"
+        | "stopbackgroundprocess"
+        | "killbackgroundterminal"
+        | "killbackgroundterminaltoolcall" => ("kill", "process"),
+        "taskstop" => ("kill", "subagent"),
+        "processlist" | "listbackgroundprocesses" => ("list", "process"),
+        "processinput" | "sendbackgroundinput" => ("send_input", "process"),
+        "writestdin" => {
+            let raw_chars = objects.iter().find_map(|obj| {
+                ["chars", "input", "Input", "stdin"]
+                    .iter()
+                    .find_map(|k| obj.get(*k).and_then(|v| v.as_str()))
+            });
+            let op = match raw_chars {
+                Some(s) if s.contains('\u{0003}') => "kill",
+                Some(s) if !s.is_empty() => "send_input",
+                _ => "status",
+            };
+            (op, "process")
+        }
+        _ => return None,
+    };
+
+    let mut task_id = extract_str_or_num_from_objects(
+        &objects,
+        &[
+            "TaskId",
+            "task_id",
+            "taskId",
+            "bash_id",
+            "bashId",
+            "shell_id",
+            "shellId",
+            "terminal_id",
+            "terminalId",
+            "session_id",
+            "sessionId",
+            "process_id",
+            "processId",
+        ],
+    );
+    if task_id.is_none() {
+        for obj in &objects {
+            if let Some(arr) = obj
+                .get("ConversationIds")
+                .or_else(|| obj.get("conversation_ids"))
+                .and_then(|v| v.as_array())
+            {
+                let ids: Vec<String> = arr
+                    .iter()
+                    .filter_map(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty()))
+                    .map(str::to_string)
+                    .collect();
+                if !ids.is_empty() {
+                    task_id = Some(ids.join(", "));
+                    break;
+                }
+            }
+        }
+    }
+
+    let short_id = task_id
+        .as_deref()
+        .map(|id| id.rsplit('/').next().unwrap_or(id).to_string());
+
+    let input_text = if operation == "send_input" {
+        objects
+            .iter()
+            .find_map(|obj| {
+                ["Input", "input", "chars", "stdin"]
+                    .iter()
+                    .find_map(|k| obj.get(*k).and_then(|v| v.as_str()))
+            })
+            .map(|s| s.trim_end_matches(['\r', '\n']).to_string())
+    } else {
+        None
+    };
+
+    let result_text = result.as_ref().map(|r| match &r.value {
+        serde_json::Value::String(s) => s.clone(),
+        other => serde_json::to_string_pretty(other).unwrap_or_default(),
+    });
+    let task_state = if operation == "kill" {
+        "killed"
+    } else if let Some(text) = result_text.as_deref() {
+        let lower = text.to_ascii_lowercase();
+        if lower.contains("status: running") || lower.contains("still running") {
+            "running"
+        } else if lower.contains("status: killed") || lower.contains("terminated") {
+            "killed"
+        } else if lower.contains("status: failed") {
+            "failed"
+        } else {
+            "done"
+        }
+    } else {
+        "running"
+    };
+
+    let mut enriched = arguments
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    enriched.insert(
+        "__bg_task".to_string(),
+        serde_json::json!({
+            "operation": operation,
+            "task_id": task_id,
+            "short_id": short_id,
+            "input": input_text,
+            "target_kind": target_kind,
+            "source_tool": tool_name,
+            "task_state": task_state,
+        }),
+    );
+
+    let summary = match operation {
+        "kill" => short_id
+            .as_deref()
+            .map(|id| format!("Stop background task #{id}"))
+            .unwrap_or_else(|| "Stop background tasks".to_string()),
+        "send_input" => format!("Send input to #{}", short_id.as_deref().unwrap_or("task")),
+        "list" => "List background tasks".to_string(),
+        _ => short_id
+            .as_deref()
+            .map(|id| format!("Check background task #{id}"))
+            .unwrap_or_else(|| "Check background task".to_string()),
+    };
+
+    Some((
+        ActionType::Tool {
+            tool_name: tool_name.to_string(),
+            arguments: Some(serde_json::Value::Object(enriched)),
+            result,
+        },
+        summary,
+    ))
 }
 
 /// A single question in an AskUserQuestion tool call.
@@ -571,5 +1163,270 @@ mod tests {
         let len_before = store.get_history().len();
         finalize_dangling_entries_in_store(&store, ToolStatus::Failed);
         assert_eq!(store.get_history().len(), len_before);
+    }
+
+    #[test]
+    fn test_normalize_todo_status_str() {
+        assert_eq!(normalize_todo_status_str("done"), "completed");
+        assert_eq!(
+            normalize_todo_status_str("TODO_STATUS_COMPLETED"),
+            "completed"
+        );
+        assert_eq!(normalize_todo_status_str("in-progress"), "in_progress");
+        assert_eq!(normalize_todo_status_str("active"), "in_progress");
+        assert_eq!(normalize_todo_status_str("skipped"), "cancelled");
+        assert_eq!(normalize_todo_status_str("failed"), "failed");
+        assert_eq!(normalize_todo_status_str("pending"), "pending");
+        assert_eq!(normalize_todo_status_str("unknown"), "pending");
+    }
+
+    #[test]
+    fn test_try_plan_action_from_tool_across_clis() {
+        // Antigravity exit_plan_mode
+        let agy_args = serde_json::json!({ "plan": "## Step 1\nEdit file" });
+        let (action, label) =
+            try_plan_action_from_tool("exit_plan_mode", Some(&agy_args), None).unwrap();
+        assert_eq!(label, "Plan");
+        assert!(
+            matches!(action, ActionType::PlanPresentation { plan } if plan.contains("## Step 1"))
+        );
+
+        // OpenCode plan_exit falling back to output text
+        let (action, _) =
+            try_plan_action_from_tool("plan_exit", None, Some("## Generated Plan\nDetails"))
+                .unwrap();
+        assert!(
+            matches!(action, ActionType::PlanPresentation { plan } if plan.contains("Generated Plan"))
+        );
+
+        // Cursor createPlanToolCall with nested args + steps array
+        let cursor_args = serde_json::json!({
+            "args": {
+                "title": "Auth Refactor",
+                "steps": [
+                    { "title": "Inspect middleware" },
+                    { "description": "Add JWT test" }
+                ]
+            }
+        });
+        let (action, _) =
+            try_plan_action_from_tool("createPlanToolCall", Some(&cursor_args), None).unwrap();
+        assert!(
+            matches!(action, ActionType::PlanPresentation { plan } if plan.contains("# Auth Refactor") && plan.contains("Inspect middleware"))
+        );
+
+        // Factory Droid ExitSpecMode
+        let droid_args = serde_json::json!({ "reason": "Ready to implement spec" });
+        let (action, _) =
+            try_plan_action_from_tool("ExitSpecMode", Some(&droid_args), None).unwrap();
+        assert!(
+            matches!(action, ActionType::PlanPresentation { plan } if plan == "Ready to implement spec")
+        );
+    }
+
+    #[test]
+    fn test_try_todo_and_focus_actions_from_tool_across_clis() {
+        // Antigravity update_steps
+        let agy_steps = serde_json::json!({
+            "steps": [
+                { "title": "Read lib.rs", "status": "done" },
+                { "title": "Wire IPC", "status": "in_progress" },
+                { "title": "Old task", "status": "skipped" },
+                { "title": "Retry", "status": "failed" },
+                { "title": "Run tests", "status": "pending" }
+            ]
+        });
+        let (action, summary) =
+            try_todo_action_from_tool("update_steps", Some(&agy_steps)).unwrap();
+        assert_eq!(summary, "TODO list updated (1/5)");
+        match action {
+            ActionType::TodoManagement { todos, operation } => {
+                assert_eq!(operation, "update");
+                assert_eq!(todos.len(), 5);
+                assert_eq!(todos[0].status, "completed");
+                assert_eq!(todos[1].status, "in_progress");
+                assert_eq!(todos[2].status, "cancelled");
+                assert_eq!(todos[3].status, "failed");
+                assert_eq!(todos[4].status, "pending");
+            }
+            other => panic!("expected TodoManagement, got {other:?}"),
+        }
+
+        // Gemini write_todos
+        let gemini_todos = serde_json::json!({
+            "todos": [
+                { "description": "Audit API", "status": "in_progress" },
+                { "description": "Write test", "status": "pending" }
+            ]
+        });
+        let (action, _) = try_todo_action_from_tool("write_todos", Some(&gemini_todos)).unwrap();
+        assert!(matches!(action, ActionType::TodoManagement { todos, .. } if todos.len() == 2));
+
+        // Antigravity update_focus & enter_plan_mode
+        let focus_args = serde_json::json!({ "focus": "Wiring Tauri OCR export" });
+        let (action, label) =
+            try_mode_or_focus_action_from_tool("update_focus", Some(&focus_args)).unwrap();
+        assert_eq!(label, "Focus: Wiring Tauri OCR export");
+        assert!(matches!(action, ActionType::Other { description } if description == label));
+
+        let enter_args = serde_json::json!({ "reason": "Need architecture decision" });
+        let (action, label) =
+            try_mode_or_focus_action_from_tool("enter_plan_mode", Some(&enter_args)).unwrap();
+        assert_eq!(label, "Enter plan mode: Need architecture decision");
+        assert!(matches!(action, ActionType::Other { description } if description == label));
+
+        // Short enter_plan_mode does NOT promote to PlanPresentation
+        assert!(try_plan_action_from_tool("enter_plan_mode", Some(&enter_args), None).is_none());
+
+        // Rich multi-line enter_plan_mode report promotes to PlanPresentation
+        let rich_enter_args = serde_json::json!({
+            "reason": "Status report at plan review cadence:\n- Done:\n  - Added YTCS_DATA_DIR override\n- Remaining:\n  - Fix .bak-pill-btn"
+        });
+        let (action, label) =
+            try_plan_action_from_tool("enter_plan_mode", Some(&rich_enter_args), None).unwrap();
+        assert_eq!(label, "Plan checkpoint");
+        assert!(
+            matches!(action, ActionType::PlanPresentation { plan } if plan.contains("YTCS_DATA_DIR"))
+        );
+    }
+
+    #[test]
+    fn test_try_background_task_action_from_tool_across_clis() {
+        // Antigravity manage_task status
+        let agy_status = serde_json::json!({
+            "Action": "status",
+            "TaskId": "41aaf856-15ad-48aa-8816-4b80afa68b02/task-714"
+        });
+        let (action, summary) = try_background_task_action_from_tool(
+            "manage_task",
+            Some(&agy_status),
+            Some(ToolResult::markdown("Status: RUNNING\nCompiling...")),
+        )
+        .unwrap();
+        assert_eq!(summary, "Check background task #task-714");
+        match action {
+            ActionType::Tool { arguments, .. } => {
+                let bg = arguments.unwrap()["__bg_task"].clone();
+                assert_eq!(bg["operation"], "status");
+                assert_eq!(bg["short_id"], "task-714");
+                assert_eq!(bg["task_state"], "running");
+            }
+            other => panic!("expected Tool, got {other:?}"),
+        }
+
+        // Antigravity manage_task send_input
+        let agy_input = serde_json::json!({
+            "Action": "send_input",
+            "TaskId": "41aaf856/task-512",
+            "Input": "y\n"
+        });
+        let (action, summary) =
+            try_background_task_action_from_tool("manage_task", Some(&agy_input), None).unwrap();
+        assert_eq!(summary, "Send input to #task-512");
+        if let ActionType::Tool { arguments, .. } = action {
+            let bg = arguments.unwrap()["__bg_task"].clone();
+            assert_eq!(bg["operation"], "send_input");
+            assert_eq!(bg["input"], "y");
+        }
+
+        // Claude Code BashOutput + KillShell
+        let bash_out = serde_json::json!({ "bash_id": "bash_4" });
+        let (action, summary) = try_background_task_action_from_tool(
+            "BashOutput",
+            Some(&bash_out),
+            Some(ToolResult::markdown("Server ready at :3105")),
+        )
+        .unwrap();
+        assert_eq!(summary, "Check background task #bash_4");
+        if let ActionType::Tool { arguments, .. } = action {
+            assert_eq!(arguments.unwrap()["__bg_task"]["task_state"], "done");
+        }
+
+        let kill_shell = serde_json::json!({ "shell_id": "bash_4" });
+        let (action, summary) =
+            try_background_task_action_from_tool("KillShell", Some(&kill_shell), None).unwrap();
+        assert_eq!(summary, "Stop background task #bash_4");
+        if let ActionType::Tool { arguments, .. } = action {
+            assert_eq!(arguments.unwrap()["__bg_task"]["task_state"], "killed");
+        }
+
+        // Codex write_stdin (empty poll, input, ctrl-c kill)
+        let (poll_act, _) = try_background_task_action_from_tool(
+            "write_stdin",
+            Some(&serde_json::json!({ "session_id": 42, "chars": "" })),
+            None,
+        )
+        .unwrap();
+        if let ActionType::Tool { arguments, .. } = poll_act {
+            assert_eq!(
+                arguments.as_ref().unwrap()["__bg_task"]["operation"],
+                "status"
+            );
+            assert_eq!(arguments.as_ref().unwrap()["__bg_task"]["short_id"], "42");
+        }
+        let (kill_act, _) = try_background_task_action_from_tool(
+            "write_stdin",
+            Some(&serde_json::json!({ "session_id": 42, "chars": "\u{0003}" })),
+            None,
+        )
+        .unwrap();
+        if let ActionType::Tool { arguments, .. } = kill_act {
+            assert_eq!(arguments.unwrap()["__bg_task"]["operation"], "kill");
+        }
+
+        // Cursor readBackgroundTerminalToolCall
+        let (cursor_act, cursor_sum) = try_background_task_action_from_tool(
+            "readBackgroundTerminalToolCall",
+            Some(&serde_json::json!({ "args": { "terminalId": "term-2" } })),
+            None,
+        )
+        .unwrap();
+        assert_eq!(cursor_sum, "Check background task #term-2");
+        assert!(matches!(cursor_act, ActionType::Tool { .. }));
+    }
+
+    #[test]
+    fn test_try_focus_and_todo_active_form_across_clis() {
+        // Copilot report_intent & generic set_status
+        let (action, label) = try_mode_or_focus_action_from_tool(
+            "report_intent",
+            Some(&serde_json::json!({ "intent": "Tracing OAuth refresh retry" })),
+        )
+        .unwrap();
+        assert_eq!(label, "Focus: Tracing OAuth refresh retry");
+        assert!(matches!(action, ActionType::Other { description } if description == label));
+
+        let (_, status_label) = try_mode_or_focus_action_from_tool(
+            "set_status",
+            Some(&serde_json::json!({
+                "title": "report_intent",
+                "status": "Checking cargo clippy output"
+            })),
+        )
+        .unwrap();
+        assert_eq!(status_label, "Focus: Checking cargo clippy output");
+
+        // TodoWrite with activeForm & Codex-style explanation
+        let todo_args = serde_json::json!({
+            "todos": [
+                { "content": "Audit logs", "status": "completed" },
+                {
+                    "content": "Run unit tests",
+                    "status": "in_progress",
+                    "activeForm": "Running unit tests to verify fix"
+                }
+            ]
+        });
+        let (todo_act, todo_sum) =
+            try_todo_action_from_tool("TodoWrite", Some(&todo_args)).unwrap();
+        assert_eq!(todo_sum, "Focus: Running unit tests to verify fix");
+        assert!(matches!(todo_act, ActionType::TodoManagement { todos, .. } if todos.len() == 2));
+
+        let plan_args = serde_json::json!({
+            "explanation": "Validating concurrent refresh locks",
+            "plan": [{ "step": "Add mutex", "status": "in_progress" }]
+        });
+        let (_, plan_sum) = try_todo_action_from_tool("update_plan", Some(&plan_args)).unwrap();
+        assert_eq!(plan_sum, "Focus: Validating concurrent refresh locks");
     }
 }

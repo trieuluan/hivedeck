@@ -49,4 +49,27 @@ describe('hasRunningTool', () => {
     expect(getRunningToolLabel([text, group])).toBe('sleep 60');
     expect(getRunningToolLabel([tool('success')])).toBeNull();
   });
+
+  it('ignores live focus updates (update_focus / report_intent) as running commands', () => {
+    const focusTool = {
+      type: 'NORMALIZED_ENTRY',
+      content: {
+        timestamp: null,
+        content: 'Focus: Inspecting auth token refresh',
+        entry_type: {
+          type: 'tool_use',
+          tool_name: 'update_focus',
+          action_type: {
+            action: 'other',
+            description: 'Focus: Inspecting auth token refresh',
+          },
+          status: { status: 'created' },
+        },
+      },
+      patchKey: 'f',
+      executionProcessId: 'p',
+    } as unknown as DisplayEntry;
+    expect(hasRunningTool([focusTool])).toBe(false);
+    expect(getRunningToolLabel([focusTool])).toBeNull();
+  });
 });

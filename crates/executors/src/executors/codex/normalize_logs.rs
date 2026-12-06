@@ -151,6 +151,26 @@ impl ToNormalizedEntry for DynamicToolState {
             Some(&self.arguments),
             self.result.clone(),
         )
+        .or_else(|| {
+            crate::logs::try_plan_action_from_tool(&self.tool, Some(&self.arguments), None)
+                .map(|(a, _)| a)
+        })
+        .or_else(|| {
+            crate::logs::try_todo_action_from_tool(&self.tool, Some(&self.arguments))
+                .map(|(a, _)| a)
+        })
+        .or_else(|| {
+            crate::logs::try_mode_or_focus_action_from_tool(&self.tool, Some(&self.arguments))
+                .map(|(a, _)| a)
+        })
+        .or_else(|| {
+            crate::logs::try_background_task_action_from_tool(
+                &self.tool,
+                Some(&self.arguments),
+                self.result.clone(),
+            )
+            .map(|(a, _)| a)
+        })
         .unwrap_or_else(|| ActionType::Tool {
             tool_name: self.tool.clone(),
             arguments: Some(self.arguments.clone()),
@@ -175,15 +195,41 @@ impl ToNormalizedEntry for DynamicToolState {
 impl ToNormalizedEntry for McpToolState {
     fn to_normalized_entry(&self) -> NormalizedEntry {
         let tool_name = format!("mcp:{}:{}", self.invocation.server, self.invocation.tool);
+        let args_ref = self.invocation.arguments.as_ref();
+        let action_type = crate::logs::try_subagent_action_from_tool(
+            &self.invocation.tool,
+            args_ref,
+            self.result.clone(),
+        )
+        .or_else(|| {
+            crate::logs::try_plan_action_from_tool(&self.invocation.tool, args_ref, None)
+                .map(|(a, _)| a)
+        })
+        .or_else(|| {
+            crate::logs::try_todo_action_from_tool(&self.invocation.tool, args_ref).map(|(a, _)| a)
+        })
+        .or_else(|| {
+            crate::logs::try_mode_or_focus_action_from_tool(&self.invocation.tool, args_ref)
+                .map(|(a, _)| a)
+        })
+        .or_else(|| {
+            crate::logs::try_background_task_action_from_tool(
+                &self.invocation.tool,
+                args_ref,
+                self.result.clone(),
+            )
+            .map(|(a, _)| a)
+        })
+        .unwrap_or_else(|| ActionType::Tool {
+            tool_name: tool_name.clone(),
+            arguments: self.invocation.arguments.clone(),
+            result: self.result.clone(),
+        });
         NormalizedEntry {
             timestamp: None,
             entry_type: NormalizedEntryType::ToolUse {
-                tool_name: tool_name.clone(),
-                action_type: ActionType::Tool {
-                    tool_name,
-                    arguments: self.invocation.arguments.clone(),
-                    result: self.result.clone(),
-                },
+                tool_name,
+                action_type,
                 status: self.status.clone(),
             },
             content: self.invocation.tool.clone(),

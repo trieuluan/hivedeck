@@ -1,11 +1,47 @@
 import { useMemo } from 'react';
 import type { TodoItem, NormalizedEntry } from 'shared/types';
 import type { PatchTypeWithKey } from '@/shared/hooks/useConversationHistory/types';
+import type { TodoChecklistSnapshot } from '@/shared/stores/useWorkbenchInspectorStore';
+
+export type { TodoChecklistSnapshot };
 
 interface UseTodosResult {
   todos: TodoItem[];
   inProgressTodo: TodoItem | null;
   lastUpdated: string | null;
+  snapshots: TodoChecklistSnapshot[];
+}
+
+export function extractTodoSnapshots(
+  entries: PatchTypeWithKey[]
+): TodoChecklistSnapshot[] {
+  const snapshots: TodoChecklistSnapshot[] = [];
+  for (const entry of entries) {
+    if (entry.type === 'NORMALIZED_ENTRY' && entry.content) {
+      const normalizedEntry = entry.content as NormalizedEntry;
+      if (
+        normalizedEntry.entry_type?.type === 'tool_use' &&
+        normalizedEntry.entry_type?.action_type?.action === 'todo_management'
+      ) {
+        const todos = normalizedEntry.entry_type.action_type.todos || [];
+        const hasMeaningfulTodos =
+          todos.length > 0 &&
+          todos.every(
+            (todo: TodoItem) =>
+              todo.content && todo.content.trim().length > 0 && todo.status
+          );
+        if (hasMeaningfulTodos) {
+          snapshots.push({
+            key: entry.patchKey,
+            timestamp: normalizedEntry.timestamp ?? null,
+            toolName: normalizedEntry.entry_type.tool_name,
+            todos,
+          });
+        }
+      }
+    }
+  }
+  return snapshots;
 }
 
 /**
@@ -15,54 +51,28 @@ interface UseTodosResult {
  */
 export const useTodos = (entries: PatchTypeWithKey[]): UseTodosResult => {
   return useMemo(() => {
-    let latestTodos: TodoItem[] = [];
-    let lastUpdatedTime: string | null = null;
-
-    for (const entry of entries) {
-      if (entry.type === 'NORMALIZED_ENTRY' && entry.content) {
-        const normalizedEntry = entry.content as NormalizedEntry;
-
-        if (
-          normalizedEntry.entry_type?.type === 'tool_use' &&
-          normalizedEntry.entry_type?.action_type?.action === 'todo_management'
-        ) {
-          const actionType = normalizedEntry.entry_type.action_type;
-          const partialTodos = actionType.todos || [];
-          const currentTimestamp =
-            normalizedEntry.timestamp || new Date().toISOString();
-
-          // Only update latestTodos if we have meaningful content OR this is our first entry
-          const hasMeaningfulTodos =
-            partialTodos.length > 0 &&
-            partialTodos.every(
-              (todo: TodoItem) =>
-                todo.content && todo.content.trim().length > 0 && todo.status
-            );
-          const isNewerThanLatest =
-            !lastUpdatedTime || currentTimestamp >= lastUpdatedTime;
-
-          if (
-            hasMeaningfulTodos ||
-            (isNewerThanLatest && latestTodos.length === 0)
-          ) {
-            latestTodos = partialTodos;
-            lastUpdatedTime = currentTimestamp;
-          }
-        }
-      }
-    }
+    const snapshots = extractTodoSnapshots(entries);
+    const latest = snapshots[snapshots.length - 1];
+    const latestTodos = latest?.todos ?? [];
+    const lastUpdatedTime = latest?.timestamp ?? null;
 
     // Find the currently in-progress todo
     const inProgressTodo =
       latestTodos.find((todo) => {
         const status = todo.status?.toLowerCase();
-        return status === 'in_progress' || status === 'in-progress';
+        return (
+          status === 'in_progress' ||
+          status === 'in-progress' ||
+          status === 'active' ||
+          status === 'running'
+        );
       }) ?? null;
 
     return {
       todos: latestTodos,
       inProgressTodo,
       lastUpdated: lastUpdatedTime,
+      snapshots,
     };
   }, [entries]);
 };

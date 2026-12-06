@@ -7,8 +7,38 @@ import { useBrowserTabsStore } from '@/shared/stores/useBrowserTabsStore';
 import { useWorkspaceDiffStore } from '@/shared/stores/useWorkspaceDiffStore';
 import { workspaceFileImageUrl } from '@/shared/lib/imagePath';
 import { isPlanArtifactPath } from '@/shared/lib/planWorkflow';
+import type { PlanMilestoneItem } from '@/shared/lib/planMilestones';
+import type { BackgroundTaskGroup } from '@/shared/lib/backgroundTasks';
 
-export type WorkbenchInspectorKind = 'artifact' | 'file' | 'image' | 'subagent';
+export type WorkbenchInspectorKind =
+  | 'artifact'
+  | 'file'
+  | 'image'
+  | 'subagent'
+  | 'todos'
+  | 'bg_task';
+
+export interface TodoChecklistSnapshot {
+  key: string;
+  timestamp?: string | null;
+  toolName: string;
+  todos: Array<{
+    content: string;
+    status: string;
+    priority: string | null;
+  }>;
+}
+
+export interface TodoInspectorPayload {
+  expansionKey: string;
+  todos: Array<{
+    content: string;
+    status: string;
+    priority: string | null;
+  }>;
+  snapshots?: TodoChecklistSnapshot[];
+  sessionId?: string;
+}
 
 export interface SubagentInspectorPayload {
   expansionKey: string;
@@ -44,7 +74,13 @@ export interface WorkbenchInspectorTab {
   isPlanDoc?: boolean;
   planApprovalId?: string;
   planExecutionProcessId?: string;
+  planStatus?: 'pending_approval' | 'approved' | 'handed_off';
+  planMilestones?: PlanMilestoneItem[];
+  activeMilestoneKey?: string;
   subagent?: SubagentInspectorPayload;
+  todos?: TodoInspectorPayload;
+  bgTask?: BackgroundTaskGroup;
+  activeBgEventKey?: string;
 }
 
 export type WorkbenchOpenAction =
@@ -78,6 +114,7 @@ export type WorkbenchOpenAction =
     }
   | {
       type: 'plan';
+      id?: string;
       title?: string;
       path?: string;
       issueId?: string;
@@ -85,10 +122,23 @@ export type WorkbenchOpenAction =
       inlineContent?: string;
       planApprovalId?: string;
       planExecutionProcessId?: string;
+      planStatus?: 'pending_approval' | 'approved' | 'handed_off';
+      planMilestones?: PlanMilestoneItem[];
+      activeMilestoneKey?: string;
     }
   | {
       type: 'subagent';
       payload: SubagentInspectorPayload;
+    }
+  | {
+      type: 'todos';
+      payload: TodoInspectorPayload;
+    }
+  | {
+      type: 'bg_task';
+      payload: BackgroundTaskGroup;
+      activeEventKey?: string;
+      sessionId?: string;
     };
 
 const EMPTY_TABS: WorkbenchInspectorTab[] = [];
@@ -338,6 +388,40 @@ export function openInWorkbench(
     return;
   }
 
+  if (action.type === 'todos') {
+    const p = action.payload;
+    const total = p.todos.length;
+    const completed = p.todos.filter((t) => {
+      const s = t.status.toLowerCase();
+      return s === 'completed' || s === 'done';
+    }).length;
+    useWorkbenchInspectorStore.getState().openInspectorTab(workspaceId, {
+      id: `todos:${p.sessionId ?? workspaceId}`,
+      kind: 'todos',
+      title: total > 0 ? `Tiến độ (${completed}/${total})` : 'Tiến độ các bước',
+      path: p.expansionKey,
+      sessionId: p.sessionId,
+      todos: p,
+    });
+    notifyKanbanDrawerExpand(workspaceId);
+    return;
+  }
+
+  if (action.type === 'bg_task') {
+    const g = action.payload;
+    useWorkbenchInspectorStore.getState().openInspectorTab(workspaceId, {
+      id: `bg-task:${action.sessionId ?? workspaceId}:${g.taskKey}`,
+      kind: 'bg_task',
+      title: g.shortId ? `⚡ Tiến trình #${g.shortId}` : '⚡ Tiến trình nền',
+      path: g.taskKey,
+      sessionId: action.sessionId,
+      bgTask: g,
+      activeBgEventKey: action.activeEventKey,
+    });
+    notifyKanbanDrawerExpand(workspaceId);
+    return;
+  }
+
   if (action.type === 'artifact') {
     const filename = action.name || baseName(action.path);
     if (/\.html?$/i.test(filename) || /\.html?$/i.test(action.path)) {
@@ -381,7 +465,7 @@ export function openInWorkbench(
 
   if (action.type === 'plan') {
     useWorkbenchInspectorStore.getState().openInspectorTab(workspaceId, {
-      id: `plan:${workspaceId}`,
+      id: action.id ?? `plan:${workspaceId}`,
       kind: 'artifact',
       title: action.title ?? 'plan.md',
       path: action.path ?? 'plan.md',
@@ -391,6 +475,9 @@ export function openInWorkbench(
       isPlanDoc: true,
       planApprovalId: action.planApprovalId,
       planExecutionProcessId: action.planExecutionProcessId,
+      planStatus: action.planStatus,
+      planMilestones: action.planMilestones,
+      activeMilestoneKey: action.activeMilestoneKey,
       docSubMode: 'rendered',
     });
     notifyKanbanDrawerExpand(workspaceId);

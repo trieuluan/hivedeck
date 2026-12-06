@@ -1396,7 +1396,14 @@ impl ToolCallState {
                 query: query.clone().unwrap_or_default(),
             },
             ToolData::Todo { operation, todos } => ActionType::TodoManagement {
-                todos: todos.clone(),
+                todos: todos
+                    .iter()
+                    .map(|t| TodoItem {
+                        content: t.content.clone(),
+                        status: crate::logs::normalize_todo_status_str(&t.status),
+                        priority: t.priority.clone(),
+                    })
+                    .collect(),
                 operation: match operation {
                     TodoOperation::Read => "read",
                     TodoOperation::Write => "write",
@@ -1418,11 +1425,27 @@ impl ToolCallState {
             ToolData::Question { questions } => ActionType::AskUserQuestion {
                 questions: questions.clone(),
             },
-            ToolData::Unknown => ActionType::Tool {
-                tool_name: self.tool_name.clone(),
-                arguments: None,
-                result: None,
-            },
+            ToolData::Unknown => {
+                if let Some((plan_action, _)) =
+                    crate::logs::try_plan_action_from_tool(&self.tool_name, None, None)
+                {
+                    plan_action
+                } else if let Some((todo_action, _)) =
+                    crate::logs::try_todo_action_from_tool(&self.tool_name, None)
+                {
+                    todo_action
+                } else if let Some((mode_action, _)) =
+                    crate::logs::try_mode_or_focus_action_from_tool(&self.tool_name, None)
+                {
+                    mode_action
+                } else {
+                    ActionType::Tool {
+                        tool_name: self.tool_name.clone(),
+                        arguments: None,
+                        result: None,
+                    }
+                }
+            }
             ToolData::Other {
                 input,
                 output,
@@ -1455,13 +1478,42 @@ impl ToolCallState {
                             .and_then(|v| v.as_object().map(|_| v.clone())),
                     )
                 };
-                ActionType::Tool {
-                    tool_name,
-                    arguments,
-                    result: output
-                        .as_deref()
-                        .or(error.as_deref())
-                        .map(|o| ToolResult::markdown(o.to_string())),
+                let result_text = output.as_deref().or(error.as_deref());
+                let result = result_text.map(|o| ToolResult::markdown(o.to_string()));
+                if let Some(task_action) = crate::logs::try_subagent_action_from_tool(
+                    &tool_name,
+                    arguments.as_ref(),
+                    result.clone(),
+                ) {
+                    task_action
+                } else if let Some((plan_action, _)) = crate::logs::try_plan_action_from_tool(
+                    &tool_name,
+                    arguments.as_ref(),
+                    result_text,
+                ) {
+                    plan_action
+                } else if let Some((todo_action, _)) =
+                    crate::logs::try_todo_action_from_tool(&tool_name, arguments.as_ref())
+                {
+                    todo_action
+                } else if let Some((mode_action, _)) =
+                    crate::logs::try_mode_or_focus_action_from_tool(&tool_name, arguments.as_ref())
+                {
+                    mode_action
+                } else if let Some((bg_action, _)) =
+                    crate::logs::try_background_task_action_from_tool(
+                        &tool_name,
+                        arguments.as_ref(),
+                        result.clone(),
+                    )
+                {
+                    bg_action
+                } else {
+                    ActionType::Tool {
+                        tool_name,
+                        arguments,
+                        result,
+                    }
                 }
             }
         }
@@ -1475,6 +1527,8 @@ impl ToolCallState {
             ActionType::Search { query } => query.clone(),
             ActionType::WebFetch { url } => url.clone(),
             ActionType::TodoManagement { .. } => "TODO list updated".to_string(),
+            ActionType::PlanPresentation { .. } => "Plan".to_string(),
+            ActionType::Other { description } => description.clone(),
             ActionType::TaskCreate { description, .. } => {
                 if description.is_empty() {
                     "Task".to_string()
@@ -1773,5 +1827,53 @@ mod tests {
         assert_eq!(questions[0].options[1].description, "");
         assert_eq!(questions[1].header, "");
         assert!(questions[1].multi_select);
+    }
+
+    #[test]
+    fn normalizes_opencode_plan_exit_and_enter() {
+        let worktree = Path::new("/repo");
+        let part = ToolPart {
+            message_id: "msg_p1".to_string(),
+            call_id: "call_p1".to_string(),
+            tool: "plan_exit".to_string(),
+            state: ToolStateUpdate::Completed {
+                input: Some(serde_json::json!({ "plan": "## OpenCode Plan\n- Step 1" })),
+                output: Some("Plan submitted".to_string()),
+                title: None,
+                metadata: None,
+            },
+        };
+        let mut tool = ToolCallState::new("call_p1".to_string());
+        tool.update_from_part(part);
+        let entry = tool.to_normalized_entry(worktree);
+        assert!(matches!(
+            entry.entry_type,
+            NormalizedEntryType::ToolUse {
+                action_type: ActionType::PlanPresentation { ref plan },
+                ..
+            } if plan.contains("OpenCode Plan")
+        ));
+
+        let enter_part = ToolPart {
+            message_id: "msg_p2".to_string(),
+            call_id: "call_p2".to_string(),
+            tool: "plan_enter".to_string(),
+            state: ToolStateUpdate::Completed {
+                input: Some(serde_json::json!({})),
+                output: Some("Entered plan mode".to_string()),
+                title: None,
+                metadata: None,
+            },
+        };
+        let mut enter_tool = ToolCallState::new("call_p2".to_string());
+        enter_tool.update_from_part(enter_part);
+        let enter_entry = enter_tool.to_normalized_entry(worktree);
+        assert!(matches!(
+            enter_entry.entry_type,
+            NormalizedEntryType::ToolUse {
+                action_type: ActionType::Other { ref description },
+                ..
+            } if description == "Enter plan mode"
+        ));
     }
 }

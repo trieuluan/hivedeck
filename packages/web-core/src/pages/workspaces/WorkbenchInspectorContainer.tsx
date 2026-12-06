@@ -2,17 +2,20 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowsClockwiseIcon,
+  ArrowsLeftRightIcon,
   ArrowsOutSimpleIcon,
   ArrowSquareOutIcon,
   AtIcon,
   CheckIcon,
   CheckCircleIcon,
   ClipboardTextIcon,
+  CompassIcon,
   CopyIcon,
   CpuIcon,
   DownloadSimpleIcon,
   FileTextIcon,
   GlobeIcon,
+  ListChecksIcon,
   MagnifyingGlassIcon,
   MagnifyingGlassMinusIcon,
   MagnifyingGlassPlusIcon,
@@ -20,6 +23,7 @@ import {
   PencilSimpleIcon,
   SpinnerIcon,
   TerminalWindowIcon,
+  WarningCircleIcon,
   WrenchIcon,
   XCircleIcon,
 } from '@phosphor-icons/react';
@@ -506,15 +510,41 @@ function InlineArtifactDocViewer({
     enabled: Boolean(issueId && tab.path && hasDiskFile),
   });
 
-  const content = fetchedContent ?? tab.inlineContent ?? null;
+  const milestones = tab.planMilestones ?? [];
+  const hasMilestones = milestones.length > 0;
+  const activeMilestone = useMemo(() => {
+    if (!hasMilestones) return null;
+    return (
+      milestones.find((m) => m.key === tab.activeMilestoneKey) ??
+      milestones[milestones.length - 1] ??
+      null
+    );
+  }, [hasMilestones, milestones, tab.activeMilestoneKey]);
+
+  const content =
+    activeMilestone?.markdown ?? fetchedContent ?? tab.inlineContent ?? null;
 
   const planKey = `artifact:${issueId}:${tab.path}`;
   const isPlanApprovedLocally = useUniversalPlanStore((s) =>
     s.isPlanApproved(workspaceId, planKey)
   );
   const planWorkflow = getPlanWorkflowMeta(linkedIssue?.extension_metadata);
+  const effectiveSemanticKind = activeMilestone?.semanticKind;
+  const isHandedOff =
+    effectiveSemanticKind != null
+      ? effectiveSemanticKind === 'exit_handoff' ||
+        effectiveSemanticKind === 'exit_resume'
+      : tab.planStatus === 'handed_off' && !isPlanApprovedLocally;
   const isPlanApproved =
-    planWorkflow?.status === 'approved' || isPlanApprovedLocally;
+    !isHandedOff &&
+    (effectiveSemanticKind === 'exit_approval'
+      ? activeMilestone?.status.status === 'success' || isPlanApprovedLocally
+      : planWorkflow?.status === 'approved' ||
+        tab.planStatus === 'approved' ||
+        isPlanApprovedLocally);
+  const showApproveAction =
+    !isHandedOff &&
+    (!activeMilestone || activeMilestone.semanticKind === 'exit_approval');
 
   const displayedText = useMemo(() => {
     if (content == null) return '';
@@ -615,75 +645,164 @@ function InlineArtifactDocViewer({
       {isPlanTab && (
         <div
           className={cn(
-            'flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2 text-xs shrink-0',
-            isPlanApproved
-              ? 'bg-gradient-to-r from-emerald-500/15 via-secondary/60 to-secondary/40'
-              : 'bg-gradient-to-r from-amber-500/15 via-secondary/60 to-secondary/40'
+            'flex flex-col border-b border-border text-xs shrink-0',
+            activeMilestone?.semanticKind === 'enter_cadence'
+              ? 'bg-gradient-to-r from-indigo-500/15 via-secondary/60 to-secondary/40'
+              : activeMilestone?.semanticKind === 'enter_replan'
+                ? 'bg-gradient-to-r from-amber-500/20 via-secondary/60 to-secondary/40'
+                : activeMilestone?.semanticKind === 'exit_resume'
+                  ? 'bg-gradient-to-r from-emerald-500/15 via-secondary/60 to-secondary/40'
+                  : isHandedOff
+                    ? 'bg-gradient-to-r from-sky-500/15 via-secondary/60 to-secondary/40'
+                    : isPlanApproved
+                      ? 'bg-gradient-to-r from-emerald-500/15 via-secondary/60 to-secondary/40'
+                      : 'bg-gradient-to-r from-amber-500/15 via-secondary/60 to-secondary/40'
           )}
         >
-          <div className="flex flex-wrap items-center gap-2">
-            <span
-              className={cn(
-                'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold',
-                isPlanApproved
-                  ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-300'
-                  : 'border-amber-500/45 bg-amber-500/15 text-amber-300'
+          {hasMilestones && (
+            <div className="flex flex-wrap items-center gap-1.5 border-b border-border/70 bg-background/40 px-3 py-2">
+              {milestones.map((m) => {
+                const isSelected = activeMilestone?.key === m.key;
+                const activeTone =
+                  m.semanticKind === 'enter_cadence'
+                    ? 'border-indigo-400/60 bg-indigo-500/20 text-indigo-200 font-semibold'
+                    : m.semanticKind === 'enter_replan'
+                      ? 'border-amber-400/60 bg-amber-500/20 text-amber-200 font-semibold'
+                      : m.semanticKind === 'exit_resume'
+                        ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200 font-semibold'
+                        : m.semanticKind === 'exit_handoff'
+                          ? 'border-sky-400/60 bg-sky-500/20 text-sky-200 font-semibold'
+                          : 'border-brand/60 bg-brand/15 text-high font-semibold';
+                return (
+                  <button
+                    key={m.key}
+                    type="button"
+                    onClick={() =>
+                      updateTab(workspaceId, tab.id, {
+                        activeMilestoneKey: m.key,
+                      })
+                    }
+                    className={cn(
+                      'rounded px-2 py-1 text-[11px] border transition-colors',
+                      isSelected
+                        ? activeTone
+                        : 'border-border bg-primary/70 text-low hover:text-high'
+                    )}
+                  >
+                    {m.chipLabel}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+            <div className="flex flex-col gap-1 min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                {activeMilestone?.semanticKind === 'enter_cadence' ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/45 bg-indigo-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-200">
+                    <ArrowsLeftRightIcon className="size-3.5" />
+                    <span>{activeMilestone.directionLabel}</span>
+                  </span>
+                ) : activeMilestone?.semanticKind === 'enter_replan' ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/45 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200">
+                    <WarningCircleIcon className="size-3.5" />
+                    <span>{activeMilestone.directionLabel}</span>
+                  </span>
+                ) : activeMilestone?.semanticKind === 'enter_simple' ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-primary px-2.5 py-0.5 text-[11px] font-semibold text-normal">
+                    <CompassIcon className="size-3.5 text-amber-300" />
+                    <span>{activeMilestone.directionLabel}</span>
+                  </span>
+                ) : activeMilestone?.semanticKind === 'exit_resume' ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/45 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200">
+                    <CheckCircleIcon className="size-3.5" weight="fill" />
+                    <span>{activeMilestone.directionLabel}</span>
+                  </span>
+                ) : (
+                  <span
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold',
+                      isHandedOff
+                        ? 'border-sky-500/45 bg-sky-500/15 text-sky-300'
+                        : isPlanApproved
+                          ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-300'
+                          : 'border-amber-500/45 bg-amber-500/15 text-amber-300'
+                    )}
+                  >
+                    {isHandedOff
+                      ? '🔵 Kế hoạch thực thi · Đã bàn giao'
+                      : isPlanApproved
+                        ? '🟢 Đã duyệt · Đang triển khai'
+                        : '🟡 Chờ duyệt Plan'}
+                  </span>
+                )}
+
+                {htmlMockup && (
+                  <div className="inline-flex items-center rounded border border-border bg-primary p-0.5">
+                    <span className="rounded-sm bg-secondary px-2 py-0.5 text-[11px] font-medium text-high">
+                      📄 Bản Plan
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openInWorkbench(workspaceId, {
+                          type: 'artifact',
+                          issueId,
+                          path: htmlMockup.path,
+                          name: htmlMockup.name,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 rounded-sm px-2 py-0.5 text-[11px] font-medium text-sky-300 hover:bg-sky-500/15 transition-colors"
+                    >
+                      <GlobeIcon className="size-3" />
+                      <span>Xem Live Mockup</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {activeMilestone && (
+                <div className="flex flex-wrap items-baseline gap-2">
+                  <span className="text-xs font-semibold text-high">
+                    {activeMilestone.title}
+                  </span>
+                  <span className="font-ibm-plex-mono text-[10px] text-low">
+                    ({activeMilestone.toolName})
+                  </span>
+                </div>
               )}
-            >
-              {isPlanApproved
-                ? '🟢 Đã duyệt · Đang triển khai'
-                : '🟡 Chờ duyệt Plan'}
-            </span>
-            {htmlMockup && (
-              <div className="inline-flex items-center rounded border border-border bg-primary p-0.5">
-                <span className="rounded-sm bg-secondary px-2 py-0.5 text-[11px] font-medium text-high">
-                  📄 Bản Plan
-                </span>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleRequestRevision}
+                className="inline-flex h-7 items-center gap-1 rounded border border-border bg-primary px-2.5 text-[11px] font-medium text-normal hover:text-high transition-colors"
+              >
+                <PencilSimpleIcon className="size-3.5" />
+                <span>Yêu cầu chỉnh lại</span>
+              </button>
+              {showApproveAction && (
                 <button
                   type="button"
-                  onClick={() =>
-                    openInWorkbench(workspaceId, {
-                      type: 'artifact',
-                      issueId,
-                      path: htmlMockup.path,
-                      name: htmlMockup.name,
-                    })
-                  }
-                  className="inline-flex items-center gap-1 rounded-sm px-2 py-0.5 text-[11px] font-medium text-sky-300 hover:bg-sky-500/15 transition-colors"
+                  onClick={handleApproveAndExecute}
+                  className={cn(
+                    'inline-flex h-7 items-center gap-1 rounded border px-2.5 text-[11px] font-semibold transition-colors',
+                    isPlanApproved
+                      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                      : 'border-emerald-500/50 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
+                  )}
                 >
-                  <GlobeIcon className="size-3" />
-                  <span>Xem Live Mockup</span>
+                  <CheckIcon className="size-3.5" weight="bold" />
+                  <span>
+                    {isPlanApproved
+                      ? 'Chạy lại theo Plan'
+                      : '✅ Duyệt & Thực thi ngay'}
+                  </span>
                 </button>
-              </div>
-            )}
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={handleRequestRevision}
-              className="inline-flex h-7 items-center gap-1 rounded border border-border bg-primary px-2.5 text-[11px] font-medium text-normal hover:text-high transition-colors"
-            >
-              <PencilSimpleIcon className="size-3.5" />
-              <span>Yêu cầu chỉnh lại</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleApproveAndExecute}
-              className={cn(
-                'inline-flex h-7 items-center gap-1 rounded border px-2.5 text-[11px] font-semibold transition-colors',
-                isPlanApproved
-                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
-                  : 'border-emerald-500/50 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
               )}
-            >
-              <CheckIcon className="size-3.5" weight="bold" />
-              <span>
-                {isPlanApproved
-                  ? 'Chạy lại theo Plan'
-                  : '✅ Duyệt & Thực thi ngay'}
-              </span>
-            </button>
+            </div>
           </div>
         </div>
       )}
@@ -691,9 +810,11 @@ function InlineArtifactDocViewer({
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border bg-secondary/30 px-3 text-xs">
         <span
           className="truncate font-ibm-plex-mono text-normal"
-          title={tab.path}
+          title={activeMilestone ? activeMilestone.toolName : tab.path}
         >
-          {tab.path}
+          {activeMilestone
+            ? `${activeMilestone.chipLabel} · ${activeMilestone.toolName}`
+            : tab.path}
         </span>
         <div className="flex shrink-0 items-center gap-1.5">
           {(isMarkdown || isJsonLike) && (
@@ -1506,6 +1627,345 @@ function InlineSubagentInspector({ tab }: { tab: WorkbenchInspectorTab }) {
   );
 }
 
+function normalizeInspectorTodoStatus(status?: string | null) {
+  const s = (status || '').toLowerCase();
+  if (s === 'completed' || s === 'done') return 'completed';
+  if (
+    s === 'in_progress' ||
+    s === 'in-progress' ||
+    s === 'active' ||
+    s === 'running'
+  )
+    return 'in_progress';
+  if (s === 'cancelled' || s === 'canceled' || s === 'skipped')
+    return 'cancelled';
+  if (s === 'failed' || s === 'error') return 'failed';
+  return 'pending';
+}
+
+function InlineTodoChecklistInspector({ tab }: { tab: WorkbenchInspectorTab }) {
+  const todos = tab.todos?.todos ?? [];
+  const snapshots = tab.todos?.snapshots ?? [];
+  const total = todos.length;
+  const completed = todos.filter(
+    (t) => normalizeInspectorTodoStatus(t.status) === 'completed'
+  ).length;
+  const percentage = total > 0 ? Math.round((completed / total) * 100) : 0;
+
+  return (
+    <div className="h-full min-h-0 flex flex-col bg-primary">
+      <div className="px-base py-base border-b border-border flex flex-col gap-2 bg-secondary/20">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <ListChecksIcon className="size-4 text-sky-400 shrink-0" />
+            <span className="text-xs font-semibold text-high">
+              Tiến độ các bước
+            </span>
+          </div>
+          <span
+            className={cn(
+              'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-ibm-plex-mono text-[11px] font-medium shrink-0',
+              percentage === 100
+                ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
+                : 'border-sky-500/35 bg-sky-500/15 text-sky-300'
+            )}
+          >
+            {completed}/{total} ({percentage}%)
+          </span>
+        </div>
+        <div className="h-1.5 w-full rounded-full bg-border overflow-hidden">
+          <div
+            className={cn(
+              'h-full transition-all duration-300 rounded-full',
+              percentage === 100 ? 'bg-emerald-500' : 'bg-sky-500'
+            )}
+            style={{ width: `${percentage}%` }}
+          />
+        </div>
+      </div>
+
+      <div className="flex-1 min-h-0 overflow-y-auto p-base space-y-4">
+        {todos.length === 0 ? (
+          <div className="text-xs text-low py-4 text-center">
+            Chưa có danh sách bước thực hiện.
+          </div>
+        ) : (
+          <div className="space-y-1.5">
+            {todos.map((item, idx) => {
+              const norm = normalizeInspectorTodoStatus(item.status);
+              return (
+                <div
+                  key={`${item.content}-${idx}`}
+                  className="flex items-start gap-2.5 rounded-sm border border-border bg-secondary/20 px-2.5 py-2 text-xs"
+                >
+                  <span className="font-ibm-plex-mono text-[11px] text-low pt-0.5 shrink-0">
+                    #{idx + 1}
+                  </span>
+                  <span className="pt-0.5 shrink-0">
+                    {norm === 'completed' ? (
+                      <CheckCircleIcon
+                        className="size-3.5 text-emerald-400"
+                        weight="fill"
+                      />
+                    ) : norm === 'in_progress' ? (
+                      <SpinnerIcon className="size-3.5 animate-spin text-sky-400" />
+                    ) : norm === 'failed' ? (
+                      <XCircleIcon
+                        className="size-3.5 text-error"
+                        weight="fill"
+                      />
+                    ) : (
+                      <span className="inline-block size-3.5 rounded-full border border-low/60" />
+                    )}
+                  </span>
+                  <span
+                    className={cn(
+                      'flex-1 leading-5 break-words',
+                      norm === 'completed' && 'text-low line-through',
+                      norm === 'cancelled' && 'text-gray-400 line-through',
+                      norm === 'in_progress' && 'text-high font-medium',
+                      norm === 'failed' && 'text-error',
+                      norm === 'pending' && 'text-normal'
+                    )}
+                  >
+                    {item.content}
+                  </span>
+                  <span
+                    className={cn(
+                      'shrink-0 rounded border px-1.5 py-0.5 font-ibm-plex-mono text-[10px]',
+                      norm === 'completed' &&
+                        'border-emerald-500/30 bg-emerald-500/10 text-emerald-300',
+                      norm === 'in_progress' &&
+                        'border-sky-500/30 bg-sky-500/10 text-sky-300',
+                      norm === 'failed' &&
+                        'border-error/30 bg-error/10 text-error',
+                      (norm === 'pending' || norm === 'cancelled') &&
+                        'border-border bg-primary text-low'
+                    )}
+                  >
+                    {norm}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {snapshots.length > 0 && (
+          <div className="border-t border-border pt-3 space-y-2">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-low">
+              Lịch sử cập nhật ({snapshots.length} sự kiện)
+            </div>
+            <div className="space-y-1.5">
+              {snapshots.map((snap, idx) => {
+                const snapTotal = snap.todos.length;
+                const snapDone = snap.todos.filter(
+                  (t) => normalizeInspectorTodoStatus(t.status) === 'completed'
+                ).length;
+                const snapActive = snap.todos.find(
+                  (t) =>
+                    normalizeInspectorTodoStatus(t.status) === 'in_progress'
+                );
+                return (
+                  <div
+                    key={snap.key || idx}
+                    className="rounded-sm border border-border/70 bg-secondary/10 px-2.5 py-1.5 text-[11px]"
+                  >
+                    <div className="flex items-center justify-between gap-2 font-ibm-plex-mono">
+                      <span className="text-sky-400 truncate">
+                        #{idx + 1} · {snap.toolName}
+                      </span>
+                      <span className="text-low shrink-0">
+                        {snapDone}/{snapTotal} xong
+                      </span>
+                    </div>
+                    {snapActive && (
+                      <div className="mt-0.5 truncate text-normal">
+                        → {snapActive.content}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function InlineBackgroundTaskInspector({
+  workspaceId,
+  tab,
+}: {
+  workspaceId: string;
+  tab: WorkbenchInspectorTab;
+}) {
+  const updateTab = useWorkbenchInspectorStore((s) => s.updateInspectorTab);
+  const [errorOnly, setErrorOnly] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const group = tab.bgTask;
+  const events = group?.events ?? [];
+  const activeEvent =
+    events.find((e) => e.key === tab.activeBgEventKey) ??
+    events[events.length - 1] ??
+    null;
+
+  if (!group) {
+    return (
+      <div className="p-double text-xs text-low">
+        Không có dữ liệu tiến trình nền.
+      </div>
+    );
+  }
+
+  const rawText = activeEvent?.cleanOutput || activeEvent?.summaryLine || '';
+  const displayedText = errorOnly
+    ? rawText
+        .split('\n')
+        .filter((l) =>
+          /(?:error|fail|panic|passed|test result:|success|terminated|killed)/i.test(
+            l
+          )
+        )
+        .join('\n') || '(Không có dòng kết quả / lỗi trong mốc này)'
+    : rawText || '(Chưa có log output)';
+
+  const handleCopy = async () => {
+    if (!displayedText) return;
+    await writeClipboardViaBridge(displayedText);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1200);
+  };
+
+  const stateBadge =
+    group.latestState === 'done'
+      ? {
+          cls: 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300',
+          label: 'Hoàn tất',
+        }
+      : group.latestState === 'killed'
+        ? {
+            cls: 'border-amber-500/40 bg-amber-500/15 text-amber-300',
+            label: 'Đã dừng',
+          }
+        : group.latestState === 'failed'
+          ? {
+              cls: 'border-error/40 bg-error/15 text-error',
+              label: 'Thất bại',
+            }
+          : {
+              cls: 'border-sky-500/35 bg-sky-500/15 text-sky-300',
+              label: 'Đang chạy',
+            };
+
+  return (
+    <div className="h-full min-h-0 flex flex-col bg-primary">
+      <div className="px-3 py-2.5 border-b border-border flex flex-wrap items-center justify-between gap-2 bg-secondary/25">
+        <div className="flex items-center gap-2 min-w-0">
+          <TerminalWindowIcon className="size-4 text-sky-400 shrink-0" />
+          <span className="text-xs font-semibold text-high truncate">
+            {group.shortId
+              ? `${group.targetKind === 'subagent' ? 'Subagent nền' : 'Tiến trình'} #${group.shortId}`
+              : 'Tiến trình chạy nền'}
+          </span>
+          <span className="rounded border border-border bg-primary px-1.5 py-0.5 font-ibm-plex-mono text-[10px] text-low shrink-0">
+            {group.sourceTool}
+          </span>
+          <span
+            className={cn(
+              'rounded-full border px-2 py-0.5 font-ibm-plex-mono text-[10px] font-medium shrink-0',
+              stateBadge.cls
+            )}
+          >
+            {stateBadge.label}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setErrorOnly((v) => !v)}
+            className={cn(
+              'rounded-sm border px-2 py-1 text-[11px] transition-colors',
+              errorOnly
+                ? 'border-brand/50 bg-brand/15 text-high'
+                : 'border-border bg-primary text-low hover:text-normal'
+            )}
+          >
+            Chỉ xem Kết quả / Lỗi
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleCopy()}
+            className="inline-flex h-7 items-center gap-1 rounded-sm border border-border bg-primary px-2 text-xs text-low hover:text-normal transition-colors"
+          >
+            {copied ? (
+              <>
+                <CheckIcon
+                  className="size-3.5 text-emerald-400"
+                  weight="bold"
+                />
+                <span className="text-emerald-400">Đã copy</span>
+              </>
+            ) : (
+              <>
+                <CopyIcon className="size-3.5" />
+                <span>Copy Log</span>
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {events.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-background/40 px-3 py-2">
+          {events.map((ev) => {
+            const selected = activeEvent?.key === ev.key;
+            return (
+              <button
+                key={ev.key}
+                type="button"
+                onClick={() =>
+                  updateTab(workspaceId, tab.id, { activeBgEventKey: ev.key })
+                }
+                className={cn(
+                  'rounded border px-2 py-1 text-[11px] transition-colors',
+                  selected
+                    ? 'border-brand/60 bg-brand/15 text-high font-medium'
+                    : 'border-border bg-primary/70 text-low hover:text-high'
+                )}
+              >
+                {ev.chipLabel}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2">
+        {(activeEvent?.logPath || activeEvent?.input != null) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 font-ibm-plex-mono text-[11px] text-low">
+            {activeEvent.logPath && (
+              <span className="truncate">Log: {activeEvent.logPath}</span>
+            )}
+            {activeEvent.input != null && (
+              <span className="rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-sky-300">
+                stdin: {JSON.stringify(activeEvent.input)}
+              </span>
+            )}
+          </div>
+        )}
+        <pre className="rounded-md border border-border bg-secondary/20 p-3 font-ibm-plex-mono text-[11.5px] leading-relaxed text-normal whitespace-pre-wrap break-words">
+          {displayedText}
+        </pre>
+      </div>
+    </div>
+  );
+}
+
 export function WorkbenchInspectorContainer({
   workspaceId,
   className,
@@ -1544,6 +2004,14 @@ export function WorkbenchInspectorContainer({
     <div className={cn('h-full min-h-0 min-w-0 flex flex-col', className)}>
       {activeTab.kind === 'subagent' ? (
         <InlineSubagentInspector key={activeTab.id} tab={activeTab} />
+      ) : activeTab.kind === 'todos' ? (
+        <InlineTodoChecklistInspector key={activeTab.id} tab={activeTab} />
+      ) : activeTab.kind === 'bg_task' ? (
+        <InlineBackgroundTaskInspector
+          key={activeTab.id}
+          workspaceId={workspaceId}
+          tab={activeTab}
+        />
       ) : showAsImage ? (
         <InlineImageViewer
           key={activeTab.id}

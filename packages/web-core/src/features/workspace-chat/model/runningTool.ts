@@ -1,4 +1,6 @@
+import type { NormalizedEntry } from 'shared/types';
 import type { DisplayEntry } from '@/shared/hooks/useConversationHistory/types';
+import { parseFocusToolUse } from '@/shared/lib/focusStatus';
 
 type Item = { type: string; content?: unknown; entries?: unknown[] };
 
@@ -25,11 +27,25 @@ function unwrapNewestEntry(entries: DisplayEntry[]): Item | undefined {
 
 function isRunningTool(item: Item | undefined): boolean {
   if (!item || item.type !== 'NORMALIZED_ENTRY') return false;
-  const entryType = (item.content as { entry_type?: unknown } | undefined)
-    ?.entry_type as EntryTypeShape | undefined;
-  return (
-    entryType?.type === 'tool_use' && entryType.status?.status === 'created'
-  );
+  const contentObj = item.content as
+    | { entry_type?: unknown; content?: string }
+    | undefined;
+  const entryType = contentObj?.entry_type as EntryTypeShape | undefined;
+  if (
+    entryType?.type !== 'tool_use' ||
+    entryType.status?.status !== 'created'
+  ) {
+    return false;
+  }
+  if (
+    parseFocusToolUse(
+      entryType as NormalizedEntry['entry_type'],
+      contentObj?.content
+    )
+  ) {
+    return false;
+  }
+  return true;
 }
 
 /**

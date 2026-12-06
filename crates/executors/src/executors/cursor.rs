@@ -1102,12 +1102,45 @@ impl CursorToolCall {
                     summary,
                 )
             }
-            CursorToolCall::Unknown { .. } => {
+            CursorToolCall::Unknown { data } => {
                 let name = self.get_name();
+                let inner = data.values().next();
+                let args = inner.and_then(|v| v.get("args")).or(inner);
+                let result_text = inner.and_then(|v| v.get("result")).and_then(|r| {
+                    r.as_str().or_else(|| {
+                        r.get("plan")
+                            .or_else(|| r.get("output"))
+                            .or_else(|| r.get("content"))
+                            .and_then(|s| s.as_str())
+                    })
+                });
+                let opt_result = inner.and_then(|v| v.get("result")).map(|r| {
+                    if let Some(s) = r.as_str() {
+                        crate::logs::ToolResult::markdown(s.to_string())
+                    } else {
+                        crate::logs::ToolResult::json(r.clone())
+                    }
+                });
                 if let Some(task_action) =
-                    crate::logs::try_subagent_action_from_tool(name, None, None)
+                    crate::logs::try_subagent_action_from_tool(name, args, opt_result.clone())
                 {
                     (task_action, name.to_string())
+                } else if let Some((plan_action, label)) =
+                    crate::logs::try_plan_action_from_tool(name, args, result_text)
+                {
+                    (plan_action, label)
+                } else if let Some((todo_action, label)) =
+                    crate::logs::try_todo_action_from_tool(name, args)
+                {
+                    (todo_action, label)
+                } else if let Some((mode_action, label)) =
+                    crate::logs::try_mode_or_focus_action_from_tool(name, args)
+                {
+                    (mode_action, label)
+                } else if let Some((bg_action, label)) =
+                    crate::logs::try_background_task_action_from_tool(name, args, opt_result)
+                {
+                    (bg_action, label)
                 } else {
                     (
                         ActionType::Other {
@@ -1122,13 +1155,7 @@ impl CursorToolCall {
 }
 
 fn normalize_todo_status(status: &str) -> String {
-    match status.to_lowercase().as_str() {
-        "todo_status_pending" => "pending".to_string(),
-        "todo_status_in_progress" => "in_progress".to_string(),
-        "todo_status_completed" => "completed".to_string(),
-        "todo_status_cancelled" => "cancelled".to_string(),
-        other => other.to_string(),
-    }
+    crate::logs::normalize_todo_status_str(status)
 }
 
 /* ===========================
@@ -1503,5 +1530,17 @@ mod tests {
             }
             _ => panic!("Expected Unknown variant"),
         }
+    }
+
+    #[test]
+    fn test_cursor_create_plan_tool_call_maps_to_plan_presentation() {
+        let plan_json =
+            r###"{"createPlanToolCall":{"args":{"plan":"## Cursor Plan\n- Check routes"}}}"###;
+        let parsed: CursorToolCall = serde_json::from_str(plan_json).unwrap();
+        let (action, content) = parsed.to_action_and_content("/repo");
+        assert_eq!(content, "Plan");
+        assert!(
+            matches!(action, ActionType::PlanPresentation { plan } if plan.contains("Cursor Plan"))
+        );
     }
 }

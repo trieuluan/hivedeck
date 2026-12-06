@@ -213,4 +213,144 @@ describe('collapseTurnWork', () => {
       'assistant_message',
     ]);
   });
+
+  it('coalesces multiple todo_management updates per turn into the latest visible checklist', () => {
+    const todoUpdate = (status1: string, status2: string) =>
+      entry({
+        type: 'tool_use',
+        tool_name: 'update_steps',
+        action_type: {
+          action: 'todo_management',
+          todos: [
+            { content: 'Step 1', status: status1 },
+            { content: 'Step 2', status: status2 },
+          ],
+          operation: 'update',
+        },
+        status: { status: 'success' },
+      });
+
+    const first = todoUpdate('in_progress', 'pending');
+    const second = todoUpdate('completed', 'in_progress');
+    const latest = todoUpdate('completed', 'completed');
+
+    const out = collapseTurnWork(
+      [
+        user('Implement steps'),
+        tool(),
+        first,
+        edit('src/a.ts'),
+        second,
+        tool(),
+        latest,
+        answer('All done'),
+      ],
+      { collapseLastTurn: true }
+    );
+
+    expect(out).toContain(latest);
+    expect(out).not.toContain(first);
+    expect(out).not.toContain(second);
+    expect(types(out)).toEqual([
+      'user_message',
+      'AGGREGATED_WORK_GROUP',
+      'tool_use',
+      'assistant_message',
+    ]);
+    const workGroup = out[1] as AggregatedWorkGroup;
+    expect(workGroup.toolCount).toBe(3);
+  });
+
+  it('coalesces repeated background task polls per turn and keeps kill visible', () => {
+    const bgPoll = (state: string) =>
+      entry({
+        type: 'tool_use',
+        tool_name: 'manage_task',
+        action_type: {
+          action: 'tool',
+          tool_name: 'manage_task',
+          arguments: { Action: 'status', TaskId: 'conv/task-714' },
+          result: { type: 'markdown', value: `Status: ${state}` },
+        },
+        status: { status: 'success' },
+      });
+    const bgKill = entry({
+      type: 'tool_use',
+      tool_name: 'manage_task',
+      action_type: {
+        action: 'tool',
+        tool_name: 'manage_task',
+        arguments: { Action: 'kill', TaskId: 'conv/task-714' },
+        result: null,
+      },
+      status: { status: 'success' },
+    });
+
+    const p1 = bgPoll('RUNNING');
+    const p2 = bgPoll('RUNNING');
+    const p3 = bgPoll('DONE');
+
+    const out = collapseTurnWork(
+      [
+        user('Check bg'),
+        p1,
+        tool(),
+        p2,
+        edit('a.ts'),
+        p3,
+        bgKill,
+        answer('Done'),
+      ],
+      { collapseLastTurn: true }
+    );
+
+    expect(out).not.toContain(p1);
+    expect(out).not.toContain(p2);
+    expect(out).toContain(p3);
+    expect(out).toContain(bgKill);
+    expect(types(out)).toEqual([
+      'user_message',
+      'AGGREGATED_WORK_GROUP',
+      'tool_use',
+      'tool_use',
+      'assistant_message',
+    ]);
+    const workGroup = out[1] as AggregatedWorkGroup;
+    expect(workGroup.toolCount).toBe(2);
+  });
+
+  it('splits multi-phase turns by focus updates without inflating toolCount and drops orphan focus', () => {
+    const focus = (text: string) =>
+      entry({
+        type: 'tool_use',
+        tool_name: 'update_focus',
+        action_type: { action: 'other', description: `Focus: ${text}` },
+        status: { status: 'success' },
+      });
+
+    const out = collapseTurnWork(
+      [
+        user('Fix refresh token'),
+        focus('Inspecting auth flow'),
+        tool(),
+        focus('Patching retry handler'),
+        edit('src/auth.ts'),
+        focus('Wrapping up response'),
+        answer('Fixed!'),
+      ],
+      { collapseLastTurn: true }
+    );
+
+    expect(types(out)).toEqual([
+      'user_message',
+      'AGGREGATED_WORK_GROUP',
+      'AGGREGATED_WORK_GROUP',
+      'assistant_message',
+    ]);
+    const g1 = out[1] as AggregatedWorkGroup;
+    const g2 = out[2] as AggregatedWorkGroup;
+    expect(g1.toolCount).toBe(1);
+    expect(g2.toolCount).toBe(1);
+    expect(g2.editedFiles).toBe(1);
+  });
 });

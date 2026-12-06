@@ -1234,6 +1234,10 @@ pub struct ClaudeLogProcessor {
     session_output_tokens: u32,
     session_cache_read_tokens: u32,
     session_cache_creation_tokens: u32,
+    // Accumulated Claude v2.1+ TaskCreate / TaskUpdate checklist state
+    todo_tasks: std::collections::BTreeMap<usize, TodoItem>,
+    todo_task_active_forms: std::collections::BTreeMap<usize, String>,
+    next_todo_task_id: usize,
 }
 
 impl ClaudeLogProcessor {
@@ -1395,6 +1399,9 @@ impl ClaudeLogProcessor {
             session_output_tokens: 0,
             session_cache_read_tokens: 0,
             session_cache_creation_tokens: 0,
+            todo_tasks: std::collections::BTreeMap::new(),
+            todo_task_active_forms: std::collections::BTreeMap::new(),
+            next_todo_task_id: 1,
         }
     }
 
@@ -1633,6 +1640,146 @@ impl ClaudeLogProcessor {
         (crate::logs::ToolResultValueType::Json, content.clone())
     }
 
+    fn build_tool_use_entry_stateful(
+        &mut self,
+        tool_data: &ClaudeToolData,
+        worktree_path: &str,
+        status: ToolStatus,
+    ) -> (NormalizedEntry, String, String) {
+        match tool_data {
+            ClaudeToolData::TodoTaskCreate {
+                subject,
+                description,
+                active_form,
+            } => {
+                let id = self.next_todo_task_id;
+                self.next_todo_task_id += 1;
+                let text = if subject.trim().is_empty() {
+                    description.clone().unwrap_or_else(|| format!("Task #{id}"))
+                } else {
+                    subject.clone()
+                };
+                self.todo_tasks.insert(
+                    id,
+                    TodoItem {
+                        content: text,
+                        status: "pending".to_string(),
+                        priority: None,
+                    },
+                );
+                if let Some(af) = active_form
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    self.todo_task_active_forms.insert(id, af.to_string());
+                }
+                let todos: Vec<TodoItem> = self.todo_tasks.values().cloned().collect();
+                let summary = self
+                    .todo_tasks
+                    .iter()
+                    .find_map(|(tid, item)| {
+                        (item.status == "in_progress")
+                            .then(|| self.todo_task_active_forms.get(tid))
+                            .flatten()
+                    })
+                    .map(|af| format!("Focus: {af}"))
+                    .unwrap_or_else(|| "TODO list updated".to_string());
+                let entry = Self::tool_use_entry(
+                    "TaskCreate".to_string(),
+                    ActionType::TodoManagement {
+                        todos,
+                        operation: "update".to_string(),
+                    },
+                    status,
+                    summary.clone(),
+                );
+                (entry, "TaskCreate".to_string(), summary)
+            }
+            ClaudeToolData::TodoTaskUpdate {
+                task_id,
+                status: next_status,
+                subject,
+                active_form,
+            } => {
+                if let Ok(parsed_id) = task_id.trim().parse::<usize>() {
+                    let normalized = next_status
+                        .as_deref()
+                        .map(crate::logs::normalize_todo_status_str);
+                    if next_status
+                        .as_deref()
+                        .is_some_and(|s| s.trim().eq_ignore_ascii_case("deleted"))
+                    {
+                        self.todo_tasks.remove(&parsed_id);
+                        self.todo_task_active_forms.remove(&parsed_id);
+                    } else if let Some(existing) = self.todo_tasks.get_mut(&parsed_id) {
+                        if let Some(s) = normalized {
+                            existing.status = s;
+                        }
+                        if let Some(subj) =
+                            subject.as_deref().map(str::trim).filter(|s| !s.is_empty())
+                        {
+                            existing.content = subj.to_string();
+                        }
+                        if let Some(af) = active_form
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                        {
+                            self.todo_task_active_forms
+                                .insert(parsed_id, af.to_string());
+                        }
+                    } else {
+                        self.todo_tasks.insert(
+                            parsed_id,
+                            TodoItem {
+                                content: subject
+                                    .clone()
+                                    .filter(|s| !s.trim().is_empty())
+                                    .unwrap_or_else(|| format!("Task #{parsed_id}")),
+                                status: normalized.unwrap_or_else(|| "pending".to_string()),
+                                priority: None,
+                            },
+                        );
+                        if let Some(af) = active_form
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                        {
+                            self.todo_task_active_forms
+                                .insert(parsed_id, af.to_string());
+                        }
+                    }
+                    if parsed_id >= self.next_todo_task_id {
+                        self.next_todo_task_id = parsed_id + 1;
+                    }
+                }
+                let todos: Vec<TodoItem> = self.todo_tasks.values().cloned().collect();
+                let summary = self
+                    .todo_tasks
+                    .iter()
+                    .find_map(|(tid, item)| {
+                        (item.status == "in_progress")
+                            .then(|| self.todo_task_active_forms.get(tid))
+                            .flatten()
+                    })
+                    .map(|af| format!("Focus: {af}"))
+                    .unwrap_or_else(|| "TODO list updated".to_string());
+                let entry = Self::tool_use_entry(
+                    "TaskUpdate".to_string(),
+                    ActionType::TodoManagement {
+                        todos,
+                        operation: "update".to_string(),
+                    },
+                    status,
+                    summary.clone(),
+                );
+                (entry, "TaskUpdate".to_string(), summary)
+            }
+            _ => Self::build_tool_use_entry(tool_data, worktree_path, status),
+        }
+    }
+
     fn build_tool_use_entry(
         tool_data: &ClaudeToolData,
         worktree_path: &str,
@@ -1821,7 +1968,7 @@ impl ClaudeLogProcessor {
                     .iter()
                     .map(|t| TodoItem {
                         content: t.content.clone(),
-                        status: t.status.clone(),
+                        status: crate::logs::normalize_todo_status_str(&t.status),
                         priority: t.priority.clone(),
                     })
                     .collect(),
@@ -1830,6 +1977,44 @@ impl ClaudeLogProcessor {
             ClaudeToolData::TodoRead { .. } => ActionType::TodoManagement {
                 todos: vec![],
                 operation: "read".to_string(),
+            },
+            ClaudeToolData::EnterPlanMode {} => ActionType::Other {
+                description: "Enter plan mode".to_string(),
+            },
+            ClaudeToolData::TodoTaskCreate {
+                subject,
+                description,
+                ..
+            } => ActionType::TodoManagement {
+                todos: vec![TodoItem {
+                    content: if subject.trim().is_empty() {
+                        description.clone().unwrap_or_default()
+                    } else {
+                        subject.clone()
+                    },
+                    status: "pending".to_string(),
+                    priority: None,
+                }],
+                operation: "update".to_string(),
+            },
+            ClaudeToolData::TodoTaskUpdate {
+                task_id,
+                status,
+                subject,
+                ..
+            } => ActionType::TodoManagement {
+                todos: vec![TodoItem {
+                    content: subject
+                        .clone()
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or_else(|| format!("Task #{task_id}")),
+                    status: status
+                        .as_deref()
+                        .map(crate::logs::normalize_todo_status_str)
+                        .unwrap_or_else(|| "pending".to_string()),
+                    priority: None,
+                }],
+                operation: "update".to_string(),
             },
             ClaudeToolData::Glob { pattern, .. } => ActionType::Search {
                 query: pattern.clone(),
@@ -1868,21 +2053,36 @@ impl ClaudeLogProcessor {
                     .collect(),
             },
             ClaudeToolData::Unknown { .. } => {
-                // Surface MCP tools as generic Tool with args
+                // Surface MCP tools and generic plan/todo tools cleanly
                 let name = tool_data.get_name();
-                if name.starts_with("mcp__") {
+                let args = serde_json::to_value(tool_data)
+                    .ok()
+                    .and_then(|v| serde_json::from_value::<ClaudeToolWithInput>(v).ok())
+                    .map(|w| w.input)
+                    .unwrap_or(serde_json::Value::Null);
+                if let Some((plan_action, _)) =
+                    crate::logs::try_plan_action_from_tool(name, Some(&args), None)
+                {
+                    plan_action
+                } else if let Some((todo_action, _)) =
+                    crate::logs::try_todo_action_from_tool(name, Some(&args))
+                {
+                    todo_action
+                } else if let Some((mode_action, _)) =
+                    crate::logs::try_mode_or_focus_action_from_tool(name, Some(&args))
+                {
+                    mode_action
+                } else if let Some((bg_action, _)) =
+                    crate::logs::try_background_task_action_from_tool(name, Some(&args), None)
+                {
+                    bg_action
+                } else if name.starts_with("mcp__") {
                     let parts: Vec<&str> = name.split("__").collect();
                     let label = if parts.len() >= 3 {
                         format!("mcp:{}:{}", parts[1], parts[2])
                     } else {
                         name.to_string()
                     };
-                    // Extract `input` if present by serializing then deserializing to a tiny struct
-                    let args = serde_json::to_value(tool_data)
-                        .ok()
-                        .and_then(|v| serde_json::from_value::<ClaudeToolWithInput>(v).ok())
-                        .map(|w| w.input)
-                        .unwrap_or(serde_json::Value::Null);
                     ActionType::Tool {
                         tool_name: label,
                         arguments: Some(args),
@@ -2216,11 +2416,12 @@ impl ClaudeLogProcessor {
 
                     match item {
                         ClaudeContentItem::ToolUse { id, tool_data } => {
-                            let (entry, tool_name, content_text) = Self::build_tool_use_entry(
-                                tool_data,
-                                worktree_path,
-                                ToolStatus::Created,
-                            );
+                            let (entry, tool_name, content_text) = self
+                                .build_tool_use_entry_stateful(
+                                    tool_data,
+                                    worktree_path,
+                                    ToolStatus::Created,
+                                );
                             let existing_idx = entry_index
                                 .or_else(|| self.tool_map.get(id).map(|info| info.entry_index));
                             let is_new = existing_idx.is_none();
@@ -2533,19 +2734,58 @@ impl ClaudeLogProcessor {
                                 ToolStatus::Success
                             };
 
-                            let entry = Self::tool_use_entry(
-                                label.clone(),
-                                ActionType::Tool {
-                                    tool_name: label,
-                                    arguments: Some(args_to_show),
-                                    result: Some(crate::logs::ToolResult {
-                                        r#type: res_type,
-                                        value: res_value,
-                                    }),
-                                },
-                                status,
-                                info.content.clone(),
-                            );
+                            let tool_result = crate::logs::ToolResult {
+                                r#type: res_type,
+                                value: res_value,
+                            };
+                            let result_text = match &tool_result.value {
+                                serde_json::Value::String(s) => Some(s.as_str()),
+                                _ => None,
+                            };
+                            let (action_type, entry_content) =
+                                if let Some((plan_action, plan_summary)) =
+                                    crate::logs::try_plan_action_from_tool(
+                                        &label,
+                                        Some(&args_to_show),
+                                        result_text,
+                                    )
+                                {
+                                    (plan_action, plan_summary)
+                                } else if let Some((todo_action, todo_summary)) =
+                                    crate::logs::try_todo_action_from_tool(
+                                        &label,
+                                        Some(&args_to_show),
+                                    )
+                                {
+                                    (todo_action, todo_summary)
+                                } else if let Some((mode_action, mode_summary)) =
+                                    crate::logs::try_mode_or_focus_action_from_tool(
+                                        &label,
+                                        Some(&args_to_show),
+                                    )
+                                {
+                                    (mode_action, mode_summary)
+                                } else if let Some((bg_action, bg_summary)) =
+                                    crate::logs::try_background_task_action_from_tool(
+                                        &label,
+                                        Some(&args_to_show),
+                                        Some(tool_result.clone()),
+                                    )
+                                {
+                                    (bg_action, bg_summary)
+                                } else {
+                                    (
+                                        ActionType::Tool {
+                                            tool_name: label.clone(),
+                                            arguments: Some(args_to_show),
+                                            result: Some(tool_result),
+                                        },
+                                        info.content.clone(),
+                                    )
+                                };
+
+                            let entry =
+                                Self::tool_use_entry(label, action_type, status, entry_content);
                             patches.push(ConversationPatch::replace(info.entry_index, entry));
                         }
                         // Note: With control protocol, denials are handled via protocol messages
@@ -2560,8 +2800,11 @@ impl ClaudeLogProcessor {
                 }
             }
             ClaudeJson::ToolUse { tool_data, id, .. } => {
-                let (entry, tool_name_value, content_text) =
-                    Self::build_tool_use_entry(tool_data, worktree_path, ToolStatus::Created);
+                let (entry, tool_name_value, content_text) = self.build_tool_use_entry_stateful(
+                    tool_data,
+                    worktree_path,
+                    ToolStatus::Created,
+                );
                 let existing = self.tool_map.get(id);
                 let (idx, is_new) = if let Some(info) = existing {
                     (info.entry_index, false)
@@ -2999,7 +3242,23 @@ impl ClaudeLogProcessor {
                 _ => tool_data.get_name().to_string(),
             },
             ActionType::PlanPresentation { plan } => plan.clone(),
-            ActionType::TodoManagement { .. } => "TODO list updated".to_string(),
+            ActionType::TodoManagement { .. } => {
+                if let ClaudeToolData::TodoWrite { todos } = tool_data
+                    && let Some(active) = todos.iter().find_map(|t| {
+                        (crate::logs::normalize_todo_status_str(&t.status) == "in_progress")
+                            .then(|| {
+                                t.active_form
+                                    .as_deref()
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty())
+                            })
+                            .flatten()
+                    })
+                {
+                    return format!("Focus: {active}");
+                }
+                "TODO list updated".to_string()
+            }
             ActionType::AskUserQuestion { questions } => {
                 if questions.len() == 1 {
                     questions[0].question.clone()
@@ -3007,7 +3266,7 @@ impl ClaudeLogProcessor {
                     format!("{} questions", questions.len())
                 }
             }
-            ActionType::Other { description: _ } => match tool_data {
+            ActionType::Other { description } => match tool_data {
                 ClaudeToolData::LS { path } => {
                     let relative_path = make_path_relative(path, worktree_path);
                     if relative_path.is_empty() {
@@ -3058,7 +3317,13 @@ impl ClaudeLogProcessor {
                         "Undo edit".to_string()
                     }
                 }
-                _ => tool_data.get_name().to_string(),
+                _ => {
+                    if !description.is_empty() {
+                        description.clone()
+                    } else {
+                        tool_data.get_name().to_string()
+                    }
+                }
             },
         }
     }
@@ -3710,6 +3975,28 @@ pub enum ClaudeToolData {
     },
     #[serde(rename = "TodoRead", alias = "todo_read")]
     TodoRead {},
+    #[serde(rename = "EnterPlanMode", alias = "enter_plan_mode")]
+    EnterPlanMode {},
+    #[serde(rename = "TaskCreate")]
+    TodoTaskCreate {
+        #[serde(default)]
+        subject: String,
+        #[serde(default)]
+        description: Option<String>,
+        #[serde(default, rename = "activeForm")]
+        active_form: Option<String>,
+    },
+    #[serde(rename = "TaskUpdate")]
+    TodoTaskUpdate {
+        #[serde(rename = "taskId", alias = "id", alias = "task_id")]
+        task_id: String,
+        #[serde(default)]
+        status: Option<String>,
+        #[serde(default)]
+        subject: Option<String>,
+        #[serde(default, rename = "activeForm", alias = "active_form")]
+        active_form: Option<String>,
+    },
     AskUserQuestion {
         questions: Vec<AskUserQuestionInputItem>,
     },
@@ -3776,6 +4063,8 @@ pub struct ClaudeTodoItem {
     pub status: String,
     #[serde(default)]
     pub priority: Option<String>,
+    #[serde(default, rename = "activeForm", alias = "active_form")]
+    pub active_form: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
@@ -3802,6 +4091,9 @@ impl ClaudeToolData {
             ClaudeToolData::WebFetch { .. } => "WebFetch",
             ClaudeToolData::WebSearch { .. } => "WebSearch",
             ClaudeToolData::TodoRead { .. } => "TodoRead",
+            ClaudeToolData::EnterPlanMode { .. } => "EnterPlanMode",
+            ClaudeToolData::TodoTaskCreate { .. } => "TaskCreate",
+            ClaudeToolData::TodoTaskUpdate { .. } => "TaskUpdate",
             ClaudeToolData::Oracle { .. } => "Oracle",
             ClaudeToolData::Mermaid { .. } => "Mermaid",
             ClaudeToolData::CodebaseSearchAgent { .. } => "CodebaseSearchAgent",
@@ -4966,6 +5258,153 @@ mod tests {
                 .and_then(|v| v.as_str()),
             Some("allow")
         );
+    }
+
+    #[test]
+    fn test_claude_enter_plan_mode_and_stateful_task_checklist() {
+        let mut processor = ClaudeLogProcessor::new();
+        let msg_store = MsgStore::new();
+        let provider = EntryIndexProvider::start_from(&msg_store);
+
+        let enter_json: ClaudeJson = serde_json::from_str(
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t_enter","name":"EnterPlanMode","input":{}}]}}"#,
+        )
+        .unwrap();
+        let enter_entries =
+            patches_to_entries(&processor.normalize_entries(&enter_json, "/repo", &provider));
+        assert!(matches!(
+            enter_entries[0].entry_type,
+            NormalizedEntryType::ToolUse {
+                action_type: ActionType::Other { ref description },
+                ..
+            } if description == "Enter plan mode"
+        ));
+
+        let create_1: ClaudeJson = serde_json::from_str(
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t_c1","name":"TaskCreate","input":{"subject":"Audit API"}}]}}"#,
+        )
+        .unwrap();
+        let create_2: ClaudeJson = serde_json::from_str(
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t_c2","name":"TaskCreate","input":{"subject":"Run tests"}}]}}"#,
+        )
+        .unwrap();
+        let update_1: ClaudeJson = serde_json::from_str(
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t_u1","name":"TaskUpdate","input":{"taskId":"1","status":"in_progress"}}]}}"#,
+        )
+        .unwrap();
+        let _ = processor.normalize_entries(&create_1, "/repo", &provider);
+        let _ = processor.normalize_entries(&create_2, "/repo", &provider);
+        let entries =
+            patches_to_entries(&processor.normalize_entries(&update_1, "/repo", &provider));
+        match &entries[0].entry_type {
+            NormalizedEntryType::ToolUse {
+                action_type: ActionType::TodoManagement { todos, .. },
+                ..
+            } => {
+                assert_eq!(todos.len(), 2);
+                assert_eq!(todos[0].content, "Audit API");
+                assert_eq!(todos[0].status, "in_progress");
+                assert_eq!(todos[1].content, "Run tests");
+                assert_eq!(todos[1].status, "pending");
+            }
+            other => panic!("expected TodoManagement, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_claude_bash_output_and_kill_shell_preserve_bg_task_metadata() {
+        let mut processor = ClaudeLogProcessor::new();
+        let msg_store = MsgStore::new();
+        let provider = EntryIndexProvider::start_from(&msg_store);
+
+        let bash_out_use: ClaudeJson = serde_json::from_str(
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"bo_1","name":"BashOutput","input":{"bash_id":"bash_4"}}]}}"#,
+        )
+        .unwrap();
+        let bash_out_res: ClaudeJson = serde_json::from_str(
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"bo_1","content":"Vite ready at :3105","is_error":false}]}}"#,
+        )
+        .unwrap();
+        let kill_use: ClaudeJson = serde_json::from_str(
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"ks_1","name":"KillShell","input":{"shell_id":"bash_4"}}]}}"#,
+        )
+        .unwrap();
+
+        let _ = processor.normalize_entries(&bash_out_use, "/repo", &provider);
+        let res_entries =
+            patches_to_entries(&processor.normalize_entries(&bash_out_res, "/repo", &provider));
+        assert!(matches!(
+            res_entries[0].entry_type,
+            NormalizedEntryType::ToolUse {
+                action_type: ActionType::Tool {
+                    arguments: Some(ref args),
+                    result: Some(_),
+                    ..
+                },
+                ..
+            } if args["__bg_task"]["short_id"] == "bash_4" && args["__bg_task"]["task_state"] == "done"
+        ));
+
+        let kill_entries =
+            patches_to_entries(&processor.normalize_entries(&kill_use, "/repo", &provider));
+        assert!(matches!(
+            kill_entries[0].entry_type,
+            NormalizedEntryType::ToolUse {
+                action_type: ActionType::Tool {
+                    arguments: Some(ref args),
+                    ..
+                },
+                ..
+            } if args["__bg_task"]["operation"] == "kill" && args["__bg_task"]["short_id"] == "bash_4"
+        ));
+    }
+
+    #[test]
+    fn test_claude_todo_active_form_and_report_intent_preserve_focus() {
+        let mut processor = ClaudeLogProcessor::new();
+        let msg_store = MsgStore::new();
+        let provider = EntryIndexProvider::start_from(&msg_store);
+
+        let todo_write: ClaudeJson = serde_json::from_str(
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"tw_1","name":"TodoWrite","input":{"todos":[{"content":"Audit auth","status":"completed"},{"content":"Run unit tests","status":"in_progress","activeForm":"Running unit tests"}]}}]}}"#,
+        )
+        .unwrap();
+        let tw_entries =
+            patches_to_entries(&processor.normalize_entries(&todo_write, "/repo", &provider));
+        assert_eq!(tw_entries[0].content, "Focus: Running unit tests");
+
+        let task_create: ClaudeJson = serde_json::from_str(
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"tc_1","name":"TaskCreate","input":{"subject":"Fix retry handler","activeForm":"Fixing retry handler"}}]}}"#,
+        )
+        .unwrap();
+        let _ = processor.normalize_entries(&task_create, "/repo", &provider);
+
+        let task_update: ClaudeJson = serde_json::from_str(
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"tu_1","name":"TaskUpdate","input":{"taskId":"1","status":"in_progress","activeForm":"Patching 401 refresh retry"}}]}}"#,
+        )
+        .unwrap();
+        let tu_entries =
+            patches_to_entries(&processor.normalize_entries(&task_update, "/repo", &provider));
+        assert_eq!(tu_entries[0].content, "Focus: Patching 401 refresh retry");
+
+        let focus_use: ClaudeJson = serde_json::from_str(
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"ri_1","name":"report_intent","input":{"intent":"Inspecting token store"}}]}}"#,
+        )
+        .unwrap();
+        let focus_res: ClaudeJson = serde_json::from_str(
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"ri_1","content":"ok","is_error":false}]}}"#,
+        )
+        .unwrap();
+        let _ = processor.normalize_entries(&focus_use, "/repo", &provider);
+        let focus_entries =
+            patches_to_entries(&processor.normalize_entries(&focus_res, "/repo", &provider));
+        assert!(matches!(
+            focus_entries[0].entry_type,
+            NormalizedEntryType::ToolUse {
+                action_type: ActionType::Other { ref description },
+                ..
+            } if description == "Focus: Inspecting token store"
+        ));
     }
 }
 

@@ -107,6 +107,9 @@ export const useEntries = (): EntriesContextType => {
   return context;
 };
 
+export const useEntriesOptional = (): EntriesContextType | null =>
+  useContext(EntriesContext);
+
 export const useEntriesActions = (): EntriesActionsContextType => {
   const context = useContext(EntriesActionsContext);
   if (!context) {

@@ -79,4 +79,28 @@ describe('summarizeWork', () => {
     ]);
     expect(counts).toEqual({ command: 5, tool: 1 });
   });
+
+  it('excludes update_focus and report_intent calls from tool counts', () => {
+    const counts = summarizeWork([
+      normalized({
+        type: 'tool_use',
+        tool_name: 'update_focus',
+        action_type: { action: 'other', description: 'Focus: Inspecting logs' },
+        status: { status: 'success' },
+      }),
+      normalized({
+        type: 'tool_use',
+        tool_name: 'report_intent',
+        action_type: {
+          action: 'tool',
+          tool_name: 'report_intent',
+          arguments: { intent: 'Running tests' },
+          result: null,
+        },
+        status: { status: 'success' },
+      }),
+      tool({ action: 'file_read', path: 'src/index.ts' }),
+    ]);
+    expect(counts).toEqual({ read: 1 });
+  });
 });

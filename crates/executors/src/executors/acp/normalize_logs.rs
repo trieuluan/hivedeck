@@ -155,15 +155,18 @@ pub fn normalize_logs_with_suppressed_stderr_patterns(
                         let todos: Vec<TodoItem> = plan
                             .entries
                             .iter()
-                            .map(|e| TodoItem {
-                                content: e.content.clone(),
-                                status: serde_json::to_value(&e.status)
+                            .map(|e| {
+                                let raw_status = serde_json::to_value(&e.status)
                                     .ok()
                                     .and_then(|v| v.as_str().map(|s| s.to_string()))
-                                    .unwrap_or_else(|| "unknown".to_string()),
-                                priority: serde_json::to_value(&e.priority)
-                                    .ok()
-                                    .and_then(|v| v.as_str().map(|s| s.to_string())),
+                                    .unwrap_or_else(|| "pending".to_string());
+                                TodoItem {
+                                    content: e.content.clone(),
+                                    status: crate::logs::normalize_todo_status_str(&raw_status),
+                                    priority: serde_json::to_value(&e.priority)
+                                        .ok()
+                                        .and_then(|v| v.as_str().map(|s| s.to_string())),
+                                }
                             })
                             .collect();
 
@@ -344,6 +347,15 @@ pub fn normalize_logs_with_suppressed_stderr_patterns(
                 tool_data.index = entry_index.next();
             }
             let action = map_to_action_type(tool_data);
+            let content = match &action {
+                ActionType::Other { description }
+                    if description.starts_with("Focus: ")
+                        || description.starts_with("Enter plan mode") =>
+                {
+                    description.clone()
+                }
+                _ => get_tool_content(tool_data),
+            };
             let entry = NormalizedEntry {
                 timestamp: None,
                 entry_type: NormalizedEntryType::ToolUse {
@@ -351,7 +363,7 @@ pub fn normalize_logs_with_suppressed_stderr_patterns(
                     action_type: action,
                     status: convert_tool_status(&tool_data.status),
                 },
-                content: get_tool_content(tool_data),
+                content,
                 metadata: serde_json::to_value(ToolCallMetadata {
                     tool_call_id: tool_data.id.0.to_string(),
                 })
@@ -474,11 +486,15 @@ pub fn normalize_logs_with_suppressed_stderr_patterns(
                 agent_client_protocol::ToolKind::Think => {
                     let tool_name = extract_tool_name_from_id(tc.id.0.as_ref())
                         .unwrap_or_else(|| tc.title.clone());
-                    // For think/save_memory, surface both title and aggregated text content as arguments
+                    // For think/save_memory or plan tools sent with Think kind, preserve raw_input if present
                     let text = collect_text_content(&tc.content);
-                    let arguments = Some(match &text {
-                        Some(t) => serde_json::json!({ "title": tc.title, "content": t }),
-                        None => serde_json::json!({ "title": tc.title }),
+                    let arguments = Some(if let Some(raw) = &tc.raw_input {
+                        raw.clone()
+                    } else {
+                        match &text {
+                            Some(t) => serde_json::json!({ "title": tc.title, "content": t }),
+                            None => serde_json::json!({ "title": tc.title }),
+                        }
                     });
                     let result = if let Some(output) = &tc.raw_output {
                         Some(ToolResult {
@@ -491,12 +507,51 @@ pub fn normalize_logs_with_suppressed_stderr_patterns(
                             value: serde_json::Value::String(text),
                         })
                     };
+                    let result_text = tc
+                        .raw_output
+                        .as_ref()
+                        .and_then(|v| {
+                            v.as_str().map(str::to_string).or_else(|| {
+                                ["plan", "markdown", "output", "content"]
+                                    .iter()
+                                    .find_map(|k| v.get(*k).and_then(|s| s.as_str()))
+                                    .map(str::to_string)
+                            })
+                        })
+                        .or_else(|| collect_text_content(&tc.content));
                     if let Some(task_action) = crate::logs::try_subagent_action_from_tool(
                         &tool_name,
                         arguments.as_ref(),
                         result.clone(),
                     ) {
                         task_action
+                    } else if let Some((plan_action, _)) = crate::logs::try_plan_action_from_tool(
+                        &tool_name,
+                        arguments.as_ref(),
+                        result_text.as_deref(),
+                    ) {
+                        plan_action
+                    } else if let Some((todo_action, _)) =
+                        crate::logs::try_todo_action_from_tool(&tool_name, arguments.as_ref())
+                    {
+                        todo_action
+                    } else if let Some((mode_action, _)) = {
+                        let focus_tool_name =
+                            effective_acp_tool_name(&tool_name, arguments.as_ref());
+                        crate::logs::try_mode_or_focus_action_from_tool(
+                            &focus_tool_name,
+                            arguments.as_ref(),
+                        )
+                    } {
+                        mode_action
+                    } else if let Some((bg_action, _)) =
+                        crate::logs::try_background_task_action_from_tool(
+                            &tool_name,
+                            arguments.as_ref(),
+                            result.clone(),
+                        )
+                    {
+                        bg_action
                     } else {
                         ActionType::Tool {
                             tool_name,
@@ -536,12 +591,51 @@ pub fn normalize_logs_with_suppressed_stderr_patterns(
                             value: serde_json::Value::String(text),
                         })
                     };
+                    let result_text = tc
+                        .raw_output
+                        .as_ref()
+                        .and_then(|v| {
+                            v.as_str().map(str::to_string).or_else(|| {
+                                ["plan", "markdown", "output", "content"]
+                                    .iter()
+                                    .find_map(|k| v.get(*k).and_then(|s| s.as_str()))
+                                    .map(str::to_string)
+                            })
+                        })
+                        .or_else(|| collect_text_content(&tc.content));
                     if let Some(task_action) = crate::logs::try_subagent_action_from_tool(
                         &tool_name,
                         arguments.as_ref(),
                         result.clone(),
                     ) {
                         task_action
+                    } else if let Some((plan_action, _)) = crate::logs::try_plan_action_from_tool(
+                        &tool_name,
+                        arguments.as_ref(),
+                        result_text.as_deref(),
+                    ) {
+                        plan_action
+                    } else if let Some((todo_action, _)) =
+                        crate::logs::try_todo_action_from_tool(&tool_name, arguments.as_ref())
+                    {
+                        todo_action
+                    } else if let Some((mode_action, _)) = {
+                        let focus_tool_name =
+                            effective_acp_tool_name(&tool_name, arguments.as_ref());
+                        crate::logs::try_mode_or_focus_action_from_tool(
+                            &focus_tool_name,
+                            arguments.as_ref(),
+                        )
+                    } {
+                        mode_action
+                    } else if let Some((bg_action, _)) =
+                        crate::logs::try_background_task_action_from_tool(
+                            &tool_name,
+                            arguments.as_ref(),
+                            result.clone(),
+                        )
+                    {
+                        bg_action
                     } else {
                         ActionType::Tool {
                             tool_name,
@@ -640,6 +734,22 @@ pub fn normalize_logs_with_suppressed_stderr_patterns(
                 }
                 _ => tc.title.clone(),
             }
+        }
+
+        fn effective_acp_tool_name(
+            tool_name: &str,
+            arguments: Option<&serde_json::Value>,
+        ) -> String {
+            if let Some(obj) = arguments.and_then(|v| v.as_object())
+                && obj
+                    .get("intent")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .is_some_and(|s| !s.is_empty())
+            {
+                return "report_intent".to_string();
+            }
+            tool_name.to_string()
         }
 
         fn extract_tool_name_from_id(id: &str) -> Option<String> {
@@ -883,4 +993,121 @@ struct EditInput {
     old_string: Option<String>,
     #[serde(default)]
     new_string: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::logs::utils::patch::extract_normalized_entry_from_patch;
+
+    #[tokio::test]
+    async fn test_acp_tool_call_maps_write_todos_and_exit_plan_mode() {
+        let msg_store = Arc::new(MsgStore::new());
+        let handles = normalize_logs(msg_store.clone(), Path::new("/repo"));
+
+        let todos_tc = acp::ToolCall::new("write_todos-1", "write_todos")
+            .kind(acp::ToolKind::Other)
+            .raw_input(serde_json::json!({
+                "todos": [
+                    { "description": "Read config", "status": "done" },
+                    { "description": "Update route", "status": "in_progress" }
+                ]
+            }));
+        let plan_tc = acp::ToolCall::new("ExitPlanMode-2", "ExitPlanMode")
+            .kind(acp::ToolKind::Think)
+            .raw_input(serde_json::json!({
+                "plan": "## Qwen/ACP Plan\n- Step A"
+            }));
+
+        msg_store.push_stdout(format!(
+            "{}\n{}\n",
+            serde_json::to_string(&AcpEvent::ToolCall(todos_tc)).unwrap(),
+            serde_json::to_string(&AcpEvent::ToolCall(plan_tc)).unwrap()
+        ));
+        msg_store.push_finished();
+        for h in handles {
+            let _ = h.await;
+        }
+
+        let mut entries_map: std::collections::BTreeMap<usize, NormalizedEntry> =
+            std::collections::BTreeMap::new();
+        for msg in msg_store.get_history() {
+            if let workspace_utils::log_msg::LogMsg::JsonPatch(p) = msg
+                && let Some((idx, e)) = extract_normalized_entry_from_patch(&p)
+            {
+                entries_map.insert(idx, e);
+            }
+        }
+        let entries: Vec<NormalizedEntry> = entries_map.into_values().collect();
+        assert_eq!(entries.len(), 2);
+        assert!(matches!(
+            entries[0].entry_type,
+            NormalizedEntryType::ToolUse {
+                action_type: ActionType::TodoManagement { ref todos, .. },
+                ..
+            } if todos.len() == 2 && todos[0].status == "completed" && todos[1].status == "in_progress"
+        ));
+        assert!(matches!(
+            entries[1].entry_type,
+            NormalizedEntryType::ToolUse {
+                action_type: ActionType::PlanPresentation { ref plan },
+                ..
+            } if plan.contains("Qwen/ACP Plan")
+        ));
+    }
+
+    #[tokio::test]
+    async fn test_acp_copilot_report_intent_normalizes_to_focus() {
+        let msg_store = Arc::new(MsgStore::new());
+        let handles = normalize_logs(msg_store.clone(), Path::new("/repo"));
+
+        let intent_id_tc = acp::ToolCall::new("report_intent-1", "report_intent")
+            .kind(acp::ToolKind::Think)
+            .raw_input(serde_json::json!({
+                "intent": "Auditing ACP normalizer"
+            }));
+        let intent_generic_tc = acp::ToolCall::new("call_abc123", "Reporting intent")
+            .kind(acp::ToolKind::Other)
+            .raw_input(serde_json::json!({
+                "intent": "Tracing token refresh"
+            }));
+
+        msg_store.push_stdout(format!(
+            "{}\n{}\n",
+            serde_json::to_string(&AcpEvent::ToolCall(intent_id_tc)).unwrap(),
+            serde_json::to_string(&AcpEvent::ToolCall(intent_generic_tc)).unwrap()
+        ));
+        msg_store.push_finished();
+        for h in handles {
+            let _ = h.await;
+        }
+
+        let mut entries_map: std::collections::BTreeMap<usize, NormalizedEntry> =
+            std::collections::BTreeMap::new();
+        for msg in msg_store.get_history() {
+            if let workspace_utils::log_msg::LogMsg::JsonPatch(p) = msg
+                && let Some((idx, e)) = extract_normalized_entry_from_patch(&p)
+            {
+                entries_map.insert(idx, e);
+            }
+        }
+        let entries: Vec<NormalizedEntry> = entries_map.into_values().collect();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].content, "Focus: Auditing ACP normalizer");
+        assert!(matches!(
+            entries[0].entry_type,
+            NormalizedEntryType::ToolUse {
+                action_type: ActionType::Other { ref description },
+                ..
+            } if description == "Focus: Auditing ACP normalizer"
+        ));
+        assert_eq!(entries[1].content, "Focus: Tracing token refresh");
+        assert!(matches!(
+            entries[1].entry_type,
+            NormalizedEntryType::ToolUse {
+                action_type: ActionType::Other { ref description },
+                ..
+            } if description == "Focus: Tracing token refresh"
+        ));
+    }
 }

@@ -49,6 +49,10 @@ import {
 import { useConversationHistory } from '../model/hooks/useConversationHistory';
 import { summarizeWork, WORK_KIND_ORDER } from '../model/summarizeWork';
 import { getRunningToolLabel } from '../model/runningTool';
+import {
+  extractWorkGroupFocus,
+  getActiveTurnFocus,
+} from '@/shared/lib/focusStatus';
 import { useSetTokenUsageInfo } from '../model/contexts/EntriesContext';
 import type { WorkspaceWithSession } from '@/shared/types/attempt';
 import type { RepoWithTargetBranch } from 'shared/types';
@@ -96,14 +100,23 @@ function WorkGroupRow({
     `work:${group.patchKey}` as PersistKey,
     false
   );
+  const focus = extractWorkGroupFocus(group.entries);
   const counts = summarizeWork(group.entries);
   const parts = WORK_KIND_ORDER.filter((kind) => counts[kind]).map((kind) =>
     t(`conversation.work.kind.${kind}`, { count: counts[kind] })
   );
-  const label = parts.length ? parts.join(', ') : t('conversation.work.worked');
+  const rawLabel = parts.length
+    ? parts.join(', ')
+    : focus
+      ? ''
+      : t('conversation.work.worked');
+  const label = rawLabel
+    ? rawLabel.charAt(0).toUpperCase() + rawLabel.slice(1)
+    : '';
   return (
     <ChatWorkGroup
-      label={label.charAt(0).toUpperCase() + label.slice(1)}
+      focus={focus}
+      label={label}
       expanded={expanded}
       onToggle={() => toggle()}
     >
@@ -775,6 +788,13 @@ export const ConversationList = forwardRef<
   // Show placeholders only if script not configured AND not already run AND
   // first turn. A captain has no repo checkout, so scripts don't apply.
   const isCaptain = attempt.kind === 'orchestrator';
+  const activeTurnFocus = useMemo(
+    () =>
+      isCaptain
+        ? null
+        : getActiveTurnFocus(conversationRows.map((row) => row.entry)),
+    [conversationRows, isCaptain]
+  );
   const showSetupPlaceholder =
     !isCaptain && !hasSetupScript && !hasSetupScriptRun && hasEntries;
   const showCleanupPlaceholder =
@@ -1120,6 +1140,11 @@ export const ConversationList = forwardRef<
                       aria-hidden="true"
                       className="size-1.5 shrink-0 rounded-full bg-brand motion-safe:animate-pulse"
                     />
+                    {activeTurnFocus && (
+                      <span className="hidden max-w-[220px] truncate text-normal/85 md:inline">
+                        {activeTurnFocus} ·
+                      </span>
+                    )}
                     <span className="shrink-0">
                       {runningToolLabel
                         ? t('tasks:conversation.runningCommandInline')
@@ -1165,13 +1190,26 @@ export const ConversationList = forwardRef<
                       aria-hidden="true"
                       className="size-1.5 shrink-0 rounded-full bg-brand motion-safe:animate-pulse"
                     />
-                    <span className="truncate">
-                      {isWaitingForModel
-                        ? t('tasks:conversation.waitingForModel')
-                        : attempt.kind === 'orchestrator'
-                          ? t('tasks:captain.listening')
-                          : t('tasks:conversation.agentWorking')}
-                    </span>
+                    {activeTurnFocus ? (
+                      <>
+                        <span className="truncate font-medium text-normal/90">
+                          {activeTurnFocus}
+                        </span>
+                        {isWaitingForModel && (
+                          <span className="hidden shrink-0 text-low sm:inline">
+                            · {t('tasks:conversation.waitingForModel')}
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <span className="truncate">
+                        {isWaitingForModel
+                          ? t('tasks:conversation.waitingForModel')
+                          : attempt.kind === 'orchestrator'
+                            ? t('tasks:captain.listening')
+                            : t('tasks:conversation.agentWorking')}
+                      </span>
+                    )}
                     {runningActivity && (
                       <AgentActivityIndicator
                         activity={runningActivity}

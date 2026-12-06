@@ -1,4 +1,5 @@
 import type { AggregatedWorkGroup } from '@/shared/hooks/useConversationHistory/types';
+import { isFocusDisplayEntry } from '@/shared/lib/focusStatus';
 
 /** What a run of steps did, by kind, for its one-line summary. */
 export type WorkKind =
@@ -72,6 +73,7 @@ export function summarizeWork(
         counts.thinking = 1;
         break;
       case 'NORMALIZED_ENTRY': {
+        if (isFocusDisplayEntry(entry)) break;
         const type = entry.content.entry_type;
         if (type.type === 'thinking') counts.thinking = 1;
         else if (type.type === 'tool_use') {

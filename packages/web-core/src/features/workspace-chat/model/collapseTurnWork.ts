@@ -4,6 +4,8 @@ import type {
 } from '@/shared/hooks/useConversationHistory/types';
 import { isAgentErrorText } from './describeAgentError';
 import { isImageRead } from '@/shared/lib/imagePath';
+import { parseBackgroundTaskToolUse } from '@/shared/lib/backgroundTasks';
+import { isFocusDisplayEntry } from '@/shared/lib/focusStatus';
 
 /**
  * Group the agent's tool work the way Claude Code does: every message the
@@ -23,6 +25,36 @@ const SCRIPT_TOOL_NAMES = new Set([
 ]);
 
 type WorkItem = AggregatedWorkGroup['entries'][number];
+
+function isTodoManagementEntry(entry: DisplayEntry): boolean {
+  return (
+    entry.type === 'NORMALIZED_ENTRY' &&
+    entry.content.entry_type.type === 'tool_use' &&
+    entry.content.entry_type.action_type.action === 'todo_management'
+  );
+}
+
+function isNonEmptyTodoEntry(entry: DisplayEntry): boolean {
+  return (
+    entry.type === 'NORMALIZED_ENTRY' &&
+    entry.content.entry_type.type === 'tool_use' &&
+    entry.content.entry_type.action_type.action === 'todo_management' &&
+    entry.content.entry_type.action_type.todos.length > 0
+  );
+}
+
+function getBgTaskInfo(entry: DisplayEntry) {
+  if (
+    entry.type !== 'NORMALIZED_ENTRY' ||
+    entry.content.entry_type.type !== 'tool_use'
+  ) {
+    return null;
+  }
+  return parseBackgroundTaskToolUse(
+    entry.content.entry_type,
+    entry.content.content
+  );
+}
 
 function kindOf(entry: DisplayEntry): Kind {
   if (entry.type !== 'NORMALIZED_ENTRY') return 'work';
@@ -62,6 +94,7 @@ function countWork(entries: WorkItem[]): {
   let toolCount = 0;
   const files = new Set<string>();
   for (const entry of entries) {
+    if (isFocusDisplayEntry(entry)) continue;
     if (entry.type === 'AGGREGATED_GROUP') {
       toolCount += entry.entries.length;
     } else if (entry.type === 'AGGREGATED_DIFF_GROUP') {
@@ -125,22 +158,77 @@ export function collapseTurnWork(
   turns.forEach((turn, turnIndex) => {
     const settled = turnIndex < turns.length - 1 || options.collapseLastTurn;
 
+    const hasNonFocusWork = (items: WorkItem[]) =>
+      items.some((item) => !isFocusDisplayEntry(item));
+
     let run: WorkItem[] = [];
-    const flush = () => {
+    const flushBoundary = () => {
+      if (hasNonFocusWork(run)) {
+        if (run.length >= 2) result.push(makeGroup(run));
+        else result.push(...run);
+      }
+      run = [];
+    };
+    const flushForIntermediateCard = () => {
+      if (!hasNonFocusWork(run)) return;
       if (run.length >= 2) result.push(makeGroup(run));
       else result.push(...run);
       run = [];
     };
-    for (const entry of turn) {
-      if (kindOf(entry) === 'work') {
-        run.push(entry as WorkItem);
-      } else {
-        flush();
-        result.push(entry);
+    let lastNonEmptyTodoIndex = -1;
+    const lastBgPollIndexByTaskKey = new Map<string, number>();
+    for (let i = turn.length - 1; i >= 0; i--) {
+      if (lastNonEmptyTodoIndex < 0 && isNonEmptyTodoEntry(turn[i]!)) {
+        lastNonEmptyTodoIndex = i;
+      }
+      const bg = getBgTaskInfo(turn[i]!);
+      if (
+        bg &&
+        (bg.operation === 'status' || bg.operation === 'list') &&
+        !lastBgPollIndexByTaskKey.has(bg.taskKey)
+      ) {
+        lastBgPollIndexByTaskKey.set(bg.taskKey, i);
       }
     }
+    turn.forEach((entry, idx) => {
+      if (lastNonEmptyTodoIndex >= 0 && isTodoManagementEntry(entry)) {
+        if (idx === lastNonEmptyTodoIndex) {
+          flushForIntermediateCard();
+          result.push(entry);
+        }
+        return;
+      }
+      const bg = getBgTaskInfo(entry);
+      if (bg) {
+        if (bg.operation === 'status' || bg.operation === 'list') {
+          if (lastBgPollIndexByTaskKey.get(bg.taskKey) === idx) {
+            flushForIntermediateCard();
+            result.push(entry);
+          }
+          return;
+        }
+        flushBoundary();
+        result.push(entry);
+        return;
+      }
+      if (kindOf(entry) === 'work') {
+        if (isFocusDisplayEntry(entry)) {
+          if (hasNonFocusWork(run)) {
+            flushBoundary();
+          } else {
+            run = [];
+          }
+          run.push(entry as WorkItem);
+        } else {
+          run.push(entry as WorkItem);
+        }
+      } else {
+        flushBoundary();
+        result.push(entry);
+      }
+    });
     // The run a live turn is still adding to stays open.
-    if (settled) flush();
+    if (settled) flushBoundary();
     else result.push(...run);
   });
   return result;
