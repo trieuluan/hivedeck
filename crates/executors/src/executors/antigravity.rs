@@ -903,6 +903,22 @@ fn normalize_agy_logs(
     })
 }
 
+fn inject_agy_workspace_mcp(
+    workspace_dir: &Path,
+    servers: &[crate::mcp_registry::InjectedMcpServer],
+    resolved_vars: &std::collections::HashMap<String, String>,
+) -> Result<(), ExecutorError> {
+    let agents_dir = workspace_dir.join(".agents");
+    std::fs::create_dir_all(&agents_dir)?;
+    let config_path = agents_dir.join("mcp_config.json");
+    let existing = std::fs::read_to_string(&config_path).ok();
+    let merged =
+        crate::mcp_registry::antigravity_config(servers, existing.as_deref(), Some(resolved_vars));
+    std::fs::write(&config_path, merged)?;
+    crate::runtime_ignore::sync_git_info_exclude(workspace_dir);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1180,59 +1196,4 @@ mod tests {
             matches!(bg_action, ActionType::Tool { arguments: Some(ref a), .. } if a["__bg_task"]["short_id"] == "task-714")
         );
     }
-}
-
-fn inject_agy_workspace_mcp(
-    workspace_dir: &Path,
-    servers: &[crate::mcp_registry::InjectedMcpServer],
-    resolved_vars: &std::collections::HashMap<String, String>,
-) -> Result<(), ExecutorError> {
-    let agents_dir = workspace_dir.join(".agents");
-    std::fs::create_dir_all(&agents_dir)?;
-    let config_path = agents_dir.join("mcp_config.json");
-    let existing = std::fs::read_to_string(&config_path).ok();
-    let merged =
-        crate::mcp_registry::antigravity_config(servers, existing.as_deref(), Some(resolved_vars));
-    std::fs::write(&config_path, merged)?;
-    ensure_git_info_exclude(workspace_dir, ".agents/mcp_config.json");
-    Ok(())
-}
-
-fn ensure_git_info_exclude(workspace_dir: &Path, pattern: &str) {
-    let Ok(output) = std::process::Command::new("git")
-        .args(["rev-parse", "--git-path", "info/exclude"])
-        .current_dir(workspace_dir)
-        .output()
-    else {
-        return;
-    };
-    if !output.status.success() {
-        return;
-    }
-    let rel_or_abs = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if rel_or_abs.is_empty() {
-        return;
-    }
-    let exclude_path = {
-        let p = Path::new(&rel_or_abs);
-        if p.is_absolute() {
-            p.to_path_buf()
-        } else {
-            workspace_dir.join(p)
-        }
-    };
-    if let Some(parent) = exclude_path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let existing = std::fs::read_to_string(&exclude_path).unwrap_or_default();
-    if existing.lines().any(|line| line.trim() == pattern) {
-        return;
-    }
-    let mut updated = existing;
-    if !updated.is_empty() && !updated.ends_with('\n') {
-        updated.push('\n');
-    }
-    updated.push_str(pattern);
-    updated.push('\n');
-    let _ = std::fs::write(exclude_path, updated);
 }

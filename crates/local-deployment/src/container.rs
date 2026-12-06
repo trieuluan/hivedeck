@@ -885,6 +885,45 @@ impl LocalContainerService {
         }
 
         if let Ok(ctx) = ExecutionProcess::load_context(&db.pool, exec_id).await {
+            let mut prune_dirs: Vec<PathBuf> = Vec::new();
+            if ctx.workspace.kind == Some(WorkspaceKind::Orchestrator) {
+                if let Ok(Some(project_id)) =
+                    Workspace::captain_project_id(&db.pool, ctx.workspace.id).await
+                {
+                    if let Ok(repo_ids) =
+                        db::models::project_repo::ProjectRepo::list_repo_ids(&db.pool, project_id)
+                            .await
+                        && !repo_ids.is_empty()
+                        && let Ok(project_repos) = Repo::find_by_ids(&db.pool, &repo_ids).await
+                    {
+                        prune_dirs.extend(project_repos.into_iter().map(|r| r.path));
+                    }
+                } else if let Ok(all_repos) = Repo::list_all(&db.pool).await {
+                    prune_dirs.extend(all_repos.into_iter().map(|r| r.path));
+                }
+            } else if let Some(ref container_ref) = ctx.workspace.container_ref {
+                let container_path = PathBuf::from(container_ref);
+                if container_path.join(".git").exists() {
+                    prune_dirs.push(container_path.clone());
+                }
+                if let Ok(ws_repos) =
+                    WorkspaceRepo::find_repos_for_workspace(&db.pool, ctx.workspace.id).await
+                {
+                    for r in ws_repos {
+                        prune_dirs.push(container_path.join(&r.name));
+                        prune_dirs.push(r.path);
+                    }
+                }
+            }
+            if !prune_dirs.is_empty() {
+                let _ = tokio::task::spawn_blocking(move || {
+                    for dir in prune_dirs {
+                        executors::runtime_ignore::prune_orphan_nested_worktrees(&dir);
+                    }
+                })
+                .await;
+            }
+
             // Ephemeral workspaces (spec-intake) are throwaway: skip ALL normal
             // finalize side effects — commit, next-action, queued follow-ups,
             // task finalize, unseen marking, analytics, and remote sync.
@@ -3058,6 +3097,20 @@ impl ContainerService for LocalContainerService {
 
         Self::create_workspace_config_files(&workspace_dir, &repositories).await?;
 
+        let sync_workspace_dir = workspace_dir.clone();
+        let sync_repo_paths: Vec<(PathBuf, PathBuf)> = repositories
+            .iter()
+            .map(|r| (r.path.clone(), workspace_dir.join(&r.name)))
+            .collect();
+        let _ = tokio::task::spawn_blocking(move || {
+            executors::runtime_ignore::sync_container_ignore_file(&sync_workspace_dir);
+            for (repo_path, worktree_path) in sync_repo_paths {
+                executors::runtime_ignore::sync_git_info_exclude(&repo_path);
+                executors::runtime_ignore::sync_git_info_exclude(&worktree_path);
+            }
+        })
+        .await;
+
         Ok(workspace_dir.to_string_lossy().to_string())
     }
 
@@ -3579,6 +3632,32 @@ impl ContainerService for LocalContainerService {
                 }
             }
         }
+
+        // Keep runtime CLI excludes (.claude/worktrees/, .cursor/worktrees/, .codemap/, etc.)
+        // synced across all active repos, worktrees, and non-git wrapper dirs before agent spawn.
+        let mut sync_repo_roots: Vec<PathBuf> = repos
+            .iter()
+            .flat_map(|r| [r.path.clone(), current_dir.join(&r.name)])
+            .collect();
+        if workspace.kind == Some(WorkspaceKind::Orchestrator) {
+            if !env.additional_dirs.is_empty() {
+                sync_repo_roots.extend(env.additional_dirs.iter().cloned());
+            } else if let Ok(all_repos) = Repo::list_all(&self.db.pool).await {
+                for repo in all_repos {
+                    if repo.path.exists() {
+                        sync_repo_roots.push(repo.path);
+                    }
+                }
+            }
+        }
+        let sync_current_dir = current_dir.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            executors::runtime_ignore::sync_container_ignore_file(&sync_current_dir);
+            for root in sync_repo_roots {
+                executors::runtime_ignore::sync_git_info_exclude(&root);
+            }
+        })
+        .await;
 
         // Interactive (detached tmux) path: run the agent's TUI in a tmux
         // session instead of a headless child. The shared `start_execution`

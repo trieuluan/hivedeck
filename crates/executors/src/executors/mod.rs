@@ -301,6 +301,28 @@ impl BaseCodingAgent {
             unavailable_reason,
         }
     }
+
+    /// Ephemeral local directories and files created at runtime by this CLI executor
+    /// that must never be committed or indexed by code search tools.
+    pub fn runtime_ephemeral_globs(&self) -> &'static [&'static str] {
+        match self {
+            Self::ClaudeCode | Self::ClaudeCodeHeaded => {
+                &[".claude/worktrees/", ".claude/settings.local.json"]
+            }
+            Self::Amp => &[".amp/worktrees/", ".claude/worktrees/"],
+            Self::Gemini => &[".gemini/tmp/", ".gemini/worktrees/"],
+            Self::Codex => &[".codex/tmp/", ".codex/worktrees/"],
+            Self::Opencode | Self::OpencodeHeaded => &[".opencode/worktrees/", ".opencode/cache/"],
+            Self::MimoCode => &[".mimocode/worktrees/", ".opencode/worktrees/"],
+            Self::CursorAgent => &[".cursor/worktrees/"],
+            Self::QwenCode => &[".qwen/tmp/", ".qwen/worktrees/"],
+            Self::Copilot => &[".copilot/worktrees/"],
+            Self::Droid => &[".factory/worktrees/"],
+            Self::Antigravity => &[".agents/mcp_config.json", ".gemini/antigravity/"],
+            #[cfg(feature = "qa-mode")]
+            Self::QaMock => &[],
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

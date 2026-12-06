@@ -14,4 +14,5 @@ pub mod mcp_registry;
 pub mod model_selector;
 pub mod plugins;
 pub mod profile;
+pub mod runtime_ignore;
 pub mod stdout_dup;
