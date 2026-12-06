@@ -686,3 +686,255 @@ body.dnd-dragging * {
     animation: none !important;
   }
 }
+
+/* ChatTodoList Hybrid (A + B + C) Hive Amber progress & telemetry animations */
+@keyframes hd-todo-rail-sweep {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(280%);
+  }
+}
+
+@keyframes hd-todo-ring-pop {
+  0% {
+    transform: scale(0.84);
+    opacity: 0.5;
+  }
+  65% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes hd-todo-dot-seq {
+  0%,
+  60%,
+  100% {
+    opacity: 0.32;
+    transform: translateY(0);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-1px);
+  }
+}
+
+@keyframes hd-todo-check-draw {
+  0% {
+    stroke-dashoffset: 18;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes hd-todo-strike-draw {
+  0% {
+    background-size: 0% 1px;
+  }
+  100% {
+    background-size: 100% 1px;
+  }
+}
+
+@keyframes hd-todo-err-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-3px);
+  }
+  65% {
+    transform: translateX(2px);
+  }
+}
+
+.hd-todo-accent-text {
+  color: hsl(var(--brand-secondary, 25 82% 37%));
+}
+
+.dark .hd-todo-accent-text {
+  color: #fdba74;
+}
+
+.hd-todo-workbench-btn {
+  border-color: hsl(var(--brand, 25 82% 54%) / 0.36);
+  background: hsl(var(--brand, 25 82% 54%) / 0.12);
+  color: hsl(var(--brand-secondary, 25 82% 37%));
+}
+
+.dark .hd-todo-workbench-btn {
+  color: #fdba74;
+}
+
+.hd-todo-workbench-btn:hover {
+  background: hsl(var(--brand, 25 82% 54%) / 0.2);
+}
+
+.hd-todo-running-pill {
+  border-color: hsl(var(--brand, 25 82% 54%) / 0.34);
+  background: hsl(var(--brand, 25 82% 54%) / 0.1);
+  color: hsl(var(--brand-secondary, 25 82% 37%));
+}
+
+.dark .hd-todo-running-pill {
+  background: rgba(20, 21, 25, 0.78);
+  color: #fdba74;
+}
+
+.hd-todo-rail {
+  position: relative;
+  height: 1.5px;
+  width: 100%;
+  background: hsl(var(--_foreground, 0 0% 50%) / 0.1);
+  border-radius: 9999px;
+  overflow: hidden;
+}
+
+.hd-todo-rail-fill {
+  position: relative;
+  height: 100%;
+  background: hsl(var(--brand, 25 82% 54%));
+  border-radius: 9999px;
+  transition:
+    width 460ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 260ms ease-out;
+}
+
+.hd-todo-rail-fill.is-done {
+  background: hsl(var(--success, 117 38% 50%));
+}
+
+.hd-todo-rail-fill.is-error {
+  background: hsl(var(--error, 0 72% 68%));
+}
+
+.hd-todo-rail-fill.is-active::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 48%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.62),
+    transparent
+  );
+  animation: hd-todo-rail-sweep 1.75s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.hd-todo-ring-arc {
+  transition:
+    stroke-dashoffset 460ms cubic-bezier(0.16, 1, 0.3, 1),
+    stroke 260ms ease-out;
+}
+
+.hd-todo-ring-done {
+  transform-box: view-box;
+  transform-origin: 9px 9px;
+  animation: hd-todo-ring-pop 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.hd-todo-hex-ring {
+  transform-box: view-box;
+  transform-origin: 9px 9px;
+  animation: hd-hex-orbit 7s linear infinite;
+}
+
+.hd-todo-hex-core {
+  transform-box: view-box;
+  transform-origin: 9px 9px;
+  animation: hd-hex-core-pulse 2.1s ease-in-out infinite;
+}
+
+.hd-todo-dot {
+  display: inline-block;
+  width: 3px;
+  height: 3px;
+  border-radius: 9999px;
+  background: currentColor;
+  animation: hd-todo-dot-seq 1.3s ease-in-out infinite;
+}
+
+.hd-todo-dot:nth-child(2) {
+  animation-delay: 160ms;
+}
+
+.hd-todo-dot:nth-child(3) {
+  animation-delay: 320ms;
+}
+
+.hd-todo-check {
+  stroke-dasharray: 18;
+  stroke-dashoffset: 0;
+}
+
+.is-just-completed .hd-todo-check {
+  animation: hd-todo-check-draw 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.hd-todo-strike {
+  text-decoration: none;
+  background-image: linear-gradient(currentColor, currentColor);
+  background-repeat: no-repeat;
+  background-position: 0 54%;
+  background-size: 100% 1px;
+}
+
+.is-just-completed .hd-todo-strike {
+  animation: hd-todo-strike-draw 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.hd-todo-err-shake {
+  animation: hd-todo-err-shake 320ms ease-out;
+}
+
+.hd-todo-collapse {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition:
+    grid-template-rows 260ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 200ms ease-out;
+}
+
+.hd-todo-collapse.is-collapsed {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.hd-todo-collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hd-todo-hex-ring,
+  .hd-todo-hex-core,
+  .hd-todo-dot,
+  .hd-todo-rail-fill.is-active::after,
+  .hd-todo-ring-done,
+  .is-just-completed .hd-todo-check,
+  .is-just-completed .hd-todo-strike,
+  .hd-todo-err-shake {
+    animation: none !important;
+  }
+
+  .hd-todo-rail-fill.is-active::after {
+    display: none;
+  }
+
+  .hd-todo-rail-fill,
+  .hd-todo-ring-arc,
+  .hd-todo-collapse {
+    transition-duration: 80ms !important;
+  }
+}
