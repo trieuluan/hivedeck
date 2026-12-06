@@ -102,18 +102,11 @@ const SKIP_SEARCH_DIRS: &[&str] = &[
     ".vibe-attachments",
 ];
 
-/// True when `rel` (repo-relative, `/` or `\` separated) lives under a Claude
-/// Code agent worktree (`.claude/worktrees/...`). Those are full copies of the
-/// repo and would otherwise flood `@` results with duplicates.
+/// True when `rel` (repo-relative, `/` or `\` separated) lives under any CLI's
+/// nested agent worktree (`.claude/worktrees/...`, `.cursor/worktrees/...`, etc.).
+/// Those are full copies of the repo and would otherwise flood `@` results with duplicates.
 pub fn is_agent_worktree_path(rel: &str) -> bool {
-    let mut prev_is_claude = false;
-    for part in rel.split(['/', '\\']) {
-        if prev_is_claude && part == "worktrees" {
-            return true;
-        }
-        prev_is_claude = part == ".claude";
-    }
-    false
+    executors::runtime_ignore::is_nested_worktree_rel_path(rel)
 }
 
 fn is_skipped_dir(entry: &ignore::DirEntry) -> bool {
@@ -124,12 +117,7 @@ fn is_skipped_dir(entry: &ignore::DirEntry) -> bool {
     if SKIP_SEARCH_DIRS.contains(&name.as_ref()) {
         return true;
     }
-    name == "worktrees"
-        && entry
-            .path()
-            .parent()
-            .and_then(|p| p.file_name())
-            .is_some_and(|n| n == ".claude")
+    executors::runtime_ignore::is_nested_worktree_dir(entry.path())
 }
 
 fn empty_query_file_priority(path: &str) -> (u8, usize, String) {
@@ -654,6 +642,12 @@ mod agent_worktree_tests {
         ));
         assert!(is_agent_worktree_path("sub/.claude/worktrees/x/a.rs"));
         assert!(is_agent_worktree_path(".claude\\worktrees\\x\\a.rs"));
+        assert!(is_agent_worktree_path(".cursor/worktrees/x/a.rs"));
+        assert!(is_agent_worktree_path(".codex/worktrees/x/a.rs"));
+        assert!(is_agent_worktree_path(".opencode/worktrees/x/a.rs"));
+        assert!(is_agent_worktree_path(
+            ".gemini/antigravity/worktrees/x/a.rs"
+        ));
         assert!(!is_agent_worktree_path(".claude/settings.json"));
         assert!(!is_agent_worktree_path("src/worktrees/mod.rs"));
         assert!(!is_agent_worktree_path("README.md"));

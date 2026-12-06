@@ -202,6 +202,22 @@ impl IssueWorkspace {
         .fetch_all(pool)
         .await
     }
+
+    pub async fn find_linked_issue_status_by_workspace(
+        pool: &SqlitePool,
+        workspace_id: Uuid,
+    ) -> Result<Option<(String, bool)>, sqlx::Error> {
+        sqlx::query_as::<_, (String, bool)>(
+            r#"SELECT ps.name, ps.is_terminal
+               FROM issue_workspaces iw
+               JOIN issues i ON i.id = iw.issue_id
+               JOIN project_statuses ps ON ps.id = i.status_id
+               WHERE iw.workspace_id = ?"#,
+        )
+        .bind(workspace_id)
+        .fetch_optional(pool)
+        .await
+    }
 }
 
 #[cfg(test)]

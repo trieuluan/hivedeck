@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io,
     path::{Path, PathBuf},
     sync::Arc,
@@ -105,6 +105,7 @@ pub struct LocalContainerService {
     db_stream_handles: Arc<RwLock<HashMap<Uuid, JoinHandle<()>>>>,
     exit_monitor_handles: Arc<RwLock<HashMap<Uuid, JoinHandle<()>>>>,
     workspace_touch_times: Arc<RwLock<HashMap<Uuid, Instant>>>,
+    deferred_nested_cleanup_repos: Arc<tokio::sync::Mutex<HashSet<Uuid>>>,
     config: Arc<RwLock<Config>>,
     git: GitService,
     file_service: FileService,
@@ -420,6 +421,7 @@ impl LocalContainerService {
         let db_stream_handles = Arc::new(RwLock::new(HashMap::new()));
         let exit_monitor_handles = Arc::new(RwLock::new(HashMap::new()));
         let workspace_touch_times = Arc::new(RwLock::new(HashMap::new()));
+        let deferred_nested_cleanup_repos = Arc::new(tokio::sync::Mutex::new(HashSet::new()));
         let notification_service = NotificationService::new(config.clone());
 
         let container = LocalContainerService {
@@ -432,6 +434,7 @@ impl LocalContainerService {
             db_stream_handles,
             exit_monitor_handles,
             workspace_touch_times,
+            deferred_nested_cleanup_repos,
             config,
             git,
             file_service,
@@ -552,7 +555,174 @@ impl LocalContainerService {
         map.remove(id)
     }
 
+    async fn try_force_clean_repo_root(&self, repo: &Repo, exclude_workspace_id: Option<Uuid>) {
+        let activity = match ExecutionProcess::repo_running_activity(
+            &self.db.pool,
+            repo.id,
+            exclude_workspace_id,
+        )
+        .await
+        {
+            Ok(activity) => activity,
+            Err(e) => {
+                tracing::warn!(
+                    "Skipping nested worktree cleanup on repo {} ({}): failed to check running activity: {}",
+                    repo.name,
+                    repo.id,
+                    e
+                );
+                return;
+            }
+        };
+
+        if !activity.is_busy() {
+            {
+                let mut deferred = self.deferred_nested_cleanup_repos.lock().await;
+                deferred.remove(&repo.id);
+            }
+            let protected: Option<HashSet<String>> =
+                match Workspace::list_protected_branch_names_for_repo(&self.db.pool, repo.id).await
+                {
+                    Ok(branches) => Some(branches.into_iter().collect()),
+                    Err(e) => {
+                        tracing::warn!(
+                            "Skipping subagent branch cleanup on repo {} ({}): {}",
+                            repo.name,
+                            repo.id,
+                            e
+                        );
+                        None
+                    }
+                };
+            let repo_path = repo.path.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                let captured = executors::runtime_ignore::force_clean_nested_worktrees_in_dir(
+                    &repo_path,
+                    Some(&repo_path),
+                );
+                if let Some(protected) = protected {
+                    executors::runtime_ignore::cleanup_nested_worktree_branches(
+                        &repo_path, &captured, &protected, true,
+                    );
+                }
+            })
+            .await;
+        } else if !activity.has_running_card_workspace && activity.has_running_orchestrator {
+            let mut deferred = self.deferred_nested_cleanup_repos.lock().await;
+            deferred.insert(repo.id);
+        }
+    }
+
+    async fn force_clean_workspace_nested_worktrees_inner(&self, workspace_id: Uuid) {
+        let Ok(Some(workspace)) = Workspace::find_by_id(&self.db.pool, workspace_id).await else {
+            return;
+        };
+        if workspace.kind == Some(WorkspaceKind::Orchestrator) {
+            return;
+        }
+        match ExecutionProcess::has_active_non_dev_server_processes_for_workspace(
+            &self.db.pool,
+            workspace_id,
+        )
+        .await
+        {
+            Ok(false) => {}
+            _ => return,
+        }
+
+        let repos = WorkspaceRepo::find_repos_for_workspace(&self.db.pool, workspace_id)
+            .await
+            .unwrap_or_default();
+
+        if let Some(ref container_ref) = workspace.container_ref {
+            let container_path = PathBuf::from(container_ref);
+            let is_valid_container_dir = std::fs::symlink_metadata(&container_path)
+                .is_ok_and(|m| m.file_type().is_dir() && !m.file_type().is_symlink());
+            if is_valid_container_dir
+                && !repos.iter().any(|r| paths_equal(&container_path, &r.path))
+            {
+                let container_clone = container_path.clone();
+                let first_repo_hint = repos.first().map(|r| r.path.clone());
+                let _ = tokio::task::spawn_blocking(move || {
+                    executors::runtime_ignore::force_clean_nested_worktrees_in_dir(
+                        &container_clone,
+                        first_repo_hint.as_deref(),
+                    );
+                })
+                .await;
+            }
+
+            for repo in &repos {
+                let wt_path = container_path.join(&repo.name);
+                let is_isolated_dir = std::fs::symlink_metadata(&wt_path)
+                    .is_ok_and(|m| m.file_type().is_dir() && !m.file_type().is_symlink());
+                if !is_isolated_dir || paths_equal(&wt_path, &repo.path) {
+                    continue;
+                }
+
+                let protected: Option<HashSet<String>> =
+                    Workspace::list_protected_branch_names_for_repo(&self.db.pool, repo.id)
+                        .await
+                        .ok()
+                        .map(|v| v.into_iter().collect());
+                let repo_path = repo.path.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    let captured = executors::runtime_ignore::force_clean_nested_worktrees_in_dir(
+                        &wt_path,
+                        Some(&repo_path),
+                    );
+                    if let Some(protected) = protected {
+                        executors::runtime_ignore::cleanup_nested_worktree_branches(
+                            &repo_path, &captured, &protected, false,
+                        );
+                    }
+                })
+                .await;
+            }
+        }
+
+        for repo in &repos {
+            self.try_force_clean_repo_root(repo, Some(workspace_id))
+                .await;
+        }
+    }
+
+    async fn force_clean_issue_nested_worktrees_inner(&self, issue_id: Uuid) {
+        let workspaces = IssueWorkspace::list_workspaces_by_issue(&self.db.pool, issue_id)
+            .await
+            .unwrap_or_default();
+        let mut handled_repos = HashSet::new();
+
+        for ws in workspaces {
+            if let Ok(ws_repos) =
+                WorkspaceRepo::find_repos_for_workspace(&self.db.pool, ws.id).await
+            {
+                handled_repos.extend(ws_repos.iter().map(|r| r.id));
+            }
+            self.force_clean_workspace_nested_worktrees_inner(ws.id)
+                .await;
+        }
+
+        if let Ok(Some(issue)) = Issue::find_by_id(&self.db.pool, issue_id).await
+            && let Ok(repo_ids) = db::models::project_repo::ProjectRepo::list_repo_ids(
+                &self.db.pool,
+                issue.project_id,
+            )
+            .await
+            && !repo_ids.is_empty()
+            && let Ok(project_repos) = Repo::find_by_ids(&self.db.pool, &repo_ids).await
+        {
+            for repo in project_repos {
+                if !handled_repos.contains(&repo.id) {
+                    self.try_force_clean_repo_root(&repo, None).await;
+                }
+            }
+        }
+    }
+
     async fn cleanup_workspace(&self, workspace: &Workspace) {
+        self.force_clean_workspace_nested_worktrees_inner(workspace.id)
+            .await;
         let Some(container_ref) = &workspace.container_ref else {
             return;
         };
@@ -923,6 +1093,30 @@ impl LocalContainerService {
                     }
                 })
                 .await;
+            }
+
+            let linked_issue_finished =
+                IssueWorkspace::find_linked_issue_status_by_workspace(&db.pool, ctx.workspace.id)
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some_and(|(name, is_terminal)| {
+                        services::services::project_config::is_finished_status(&name, is_terminal)
+                    });
+            if ctx.workspace.archived || linked_issue_finished {
+                container
+                    .force_clean_workspace_nested_worktrees_inner(ctx.workspace.id)
+                    .await;
+            }
+
+            let deferred_repos: Vec<Uuid> = {
+                let deferred = container.deferred_nested_cleanup_repos.lock().await;
+                deferred.iter().copied().collect()
+            };
+            for repo_id in deferred_repos {
+                if let Ok(Some(repo)) = Repo::find_by_id(&db.pool, repo_id).await {
+                    container.try_force_clean_repo_root(&repo, None).await;
+                }
             }
 
             // Ephemeral workspaces (spec-intake) are throwaway: skip ALL normal
@@ -4305,6 +4499,24 @@ impl ContainerService for LocalContainerService {
 
         Ok(())
     }
+
+    async fn force_clean_workspace_nested_worktrees(&self, workspace_id: Uuid) {
+        self.force_clean_workspace_nested_worktrees_inner(workspace_id)
+            .await;
+    }
+
+    async fn force_clean_issue_nested_worktrees(&self, issue_id: Uuid) {
+        self.force_clean_issue_nested_worktrees_inner(issue_id)
+            .await;
+    }
+}
+
+fn paths_equal(a: &Path, b: &Path) -> bool {
+    a == b
+        || std::fs::canonicalize(a)
+            .ok()
+            .zip(std::fs::canonicalize(b).ok())
+            .is_some_and(|(ca, cb)| ca == cb)
 }
 fn success_exit_status() -> std::process::ExitStatus {
     #[cfg(unix)]

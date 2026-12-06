@@ -656,6 +656,14 @@ pub trait ContainerService {
         Ok(())
     }
 
+    /// Force-clean nested CLI subagent worktrees and orphan subagent branches
+    /// for a finished/merged/archived/deleted workspace (guarded against parallel runs).
+    async fn force_clean_workspace_nested_worktrees(&self, _workspace_id: Uuid) {}
+
+    /// Force-clean nested CLI subagent worktrees and orphan subagent branches
+    /// for all workspaces linked to an issue (plus project repos for Direct Folder cards).
+    async fn force_clean_issue_nested_worktrees(&self, _issue_id: Uuid) {}
+
     /// Archive a workspace: set archived flag, stop running dev servers, and run archive script.
     async fn archive_workspace(&self, workspace_id: Uuid) -> Result<(), ContainerError> {
         let pool = &self.db().pool;
@@ -689,6 +697,9 @@ pub trait ContainerService {
                 e
             );
         }
+
+        self.force_clean_workspace_nested_worktrees(workspace_id)
+            .await;
 
         Ok(())
     }

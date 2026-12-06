@@ -537,6 +537,37 @@ impl Workspace {
         Ok(())
     }
 
+    /// Return all branch names currently associated with `repo_id` (workspace branches,
+    /// target branches, and repo default target branch) so branch cleanup never deletes
+    /// active card branches or target branches.
+    pub async fn list_protected_branch_names_for_repo(
+        pool: &SqlitePool,
+        repo_id: Uuid,
+    ) -> Result<Vec<String>, sqlx::Error> {
+        sqlx::query_scalar(
+            r#"SELECT DISTINCT branch FROM (
+                   SELECT w.branch AS branch
+                   FROM workspaces w
+                   JOIN workspace_repos wr ON wr.workspace_id = w.id
+                   WHERE wr.repo_id = ?
+                   UNION
+                   SELECT wr.target_branch AS branch
+                   FROM workspace_repos wr
+                   WHERE wr.repo_id = ?
+                   UNION
+                   SELECT r.default_target_branch AS branch
+                   FROM repos r
+                   WHERE r.id = ? AND r.default_target_branch IS NOT NULL
+               )
+               WHERE branch IS NOT NULL AND branch != '' AND branch != '__direct__'"#,
+        )
+        .bind(repo_id)
+        .bind(repo_id)
+        .bind(repo_id)
+        .fetch_all(pool)
+        .await
+    }
+
     /// Find the singleton recurrent-routine workspace for a given routine id
     /// (non-archived), if any. Mirrors `find_orchestrator`, scoped by `name`
     /// since there is one persistent workspace per routine. Newest first as a

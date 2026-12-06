@@ -178,6 +178,11 @@ pub(crate) async fn delete_workspace_and_cleanup(
         }
     }
 
+    deployment
+        .container()
+        .force_clean_workspace_nested_worktrees(workspace_id)
+        .await;
+
     let managed_workspace = workspace_manager.load_managed_workspace(workspace).await?;
     let deletion_context = managed_workspace.prepare_deletion_context().await?;
     let rows_affected = managed_workspace.delete_record().await?;

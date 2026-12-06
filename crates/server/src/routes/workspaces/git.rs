@@ -494,6 +494,11 @@ pub async fn merge_workspace(
         tracing::error!("Failed to archive workspace {}: {}", workspace.id, e);
     }
 
+    deployment
+        .container()
+        .force_clean_workspace_nested_worktrees(workspace.id)
+        .await;
+
     Ok(ResponseJson(ApiResponse::success(())))
 }
 
@@ -809,6 +814,13 @@ pub async fn ship_issue_workspaces(
         }
     }
 
+    for ws_id in &succeeded_workspace_ids {
+        deployment
+            .container()
+            .force_clean_workspace_nested_worktrees(*ws_id)
+            .await;
+    }
+
     Ok(ApiResponse::success(ShipIssueWorkspacesResponse {
         succeeded_workspace_ids,
         merged_to_root,
@@ -936,6 +948,11 @@ pub async fn ship_workspace(
         response.pushed = errors.is_empty();
         response.push_error = (!errors.is_empty()).then(|| errors.join("; "));
     }
+
+    deployment
+        .container()
+        .force_clean_workspace_nested_worktrees(workspace.id)
+        .await;
 
     if request.cleanup && !workspace.pinned {
         if let Err(e) =

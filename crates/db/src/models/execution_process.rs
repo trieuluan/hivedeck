@@ -20,6 +20,18 @@ use super::{
     workspace_repo::WorkspaceRepo,
 };
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RepoRunningActivity {
+    pub has_running_card_workspace: bool,
+    pub has_running_orchestrator: bool,
+}
+
+impl RepoRunningActivity {
+    pub fn is_busy(&self) -> bool {
+        self.has_running_card_workspace || self.has_running_orchestrator
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum ExecutionProcessError {
     #[error(transparent)]
@@ -388,6 +400,84 @@ impl ExecutionProcess {
         .fetch_one(pool)
         .await?;
         Ok(count > 0)
+    }
+
+    /// Runtime variant of `has_running_non_dev_server_processes_for_workspace`
+    /// that ignores logically-dropped (`dropped = TRUE`) rows.
+    pub async fn has_active_non_dev_server_processes_for_workspace(
+        pool: &SqlitePool,
+        workspace_id: Uuid,
+    ) -> Result<bool, sqlx::Error> {
+        let count: i64 = sqlx::query_scalar(
+            r#"SELECT COUNT(*)
+               FROM execution_processes ep
+               JOIN sessions s ON ep.session_id = s.id
+               WHERE s.workspace_id = ?
+                 AND ep.status = 'running'
+                 AND ep.run_reason != 'devserver'
+                 AND ep.dropped = FALSE"#,
+        )
+        .bind(workspace_id)
+        .fetch_one(pool)
+        .await?;
+        Ok(count > 0)
+    }
+
+    /// Inspect whether any other card workspace or Captain orchestrator linked
+    /// to `repo_id` currently has an active (non-devserver, non-dropped) execution.
+    pub async fn repo_running_activity(
+        pool: &SqlitePool,
+        repo_id: Uuid,
+        exclude_workspace_id: Option<Uuid>,
+    ) -> Result<RepoRunningActivity, sqlx::Error> {
+        let card_count: i64 = sqlx::query_scalar(
+            r#"SELECT COUNT(*)
+               FROM execution_processes ep
+               JOIN sessions s ON ep.session_id = s.id
+               JOIN workspaces w ON s.workspace_id = w.id
+               JOIN workspace_repos wr ON wr.workspace_id = w.id
+               WHERE wr.repo_id = ?
+                 AND (? IS NULL OR w.id != ?)
+                 AND (w.kind IS NULL OR w.kind != 'orchestrator')
+                 AND ep.status = 'running'
+                 AND ep.run_reason != 'devserver'
+                 AND ep.dropped = FALSE"#,
+        )
+        .bind(repo_id)
+        .bind(exclude_workspace_id)
+        .bind(exclude_workspace_id)
+        .fetch_one(pool)
+        .await?;
+
+        let orch_count: i64 = sqlx::query_scalar(
+            r#"SELECT COUNT(*)
+               FROM execution_processes ep
+               JOIN sessions s ON ep.session_id = s.id
+               JOIN workspaces w ON s.workspace_id = w.id
+               WHERE w.kind = 'orchestrator'
+                 AND (? IS NULL OR w.id != ?)
+                 AND ep.status = 'running'
+                 AND ep.run_reason != 'devserver'
+                 AND ep.dropped = FALSE
+                 AND (
+                     w.captain_project_id IS NULL
+                     OR EXISTS (
+                         SELECT 1 FROM project_repos pr
+                         WHERE pr.project_id = w.captain_project_id
+                           AND pr.repo_id = ?
+                     )
+                 )"#,
+        )
+        .bind(exclude_workspace_id)
+        .bind(exclude_workspace_id)
+        .bind(repo_id)
+        .fetch_one(pool)
+        .await?;
+
+        Ok(RepoRunningActivity {
+            has_running_card_workspace: card_count > 0,
+            has_running_orchestrator: orch_count > 0,
+        })
     }
 
     /// Find running dev servers for a specific workspace (across all sessions)
@@ -1071,5 +1161,213 @@ mod tests {
             .unwrap()
             .expect("codingagent must follow completed setupscript");
         assert_eq!(next.id, codingagent_id);
+    }
+
+    #[tokio::test]
+    async fn repo_running_activity_guards_parallel_cards_and_captains() {
+        let pool = pool().await;
+
+        let project_a = Uuid::new_v4();
+        let project_b = Uuid::new_v4();
+        sqlx::query("INSERT INTO projects (id, name) VALUES (?, 'proj-a')")
+            .bind(project_a)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO projects (id, name) VALUES (?, 'proj-b')")
+            .bind(project_b)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let repo_id = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO repos (id, path, name, display_name) VALUES (?, '/tmp/r', 'r', 'r')",
+        )
+        .bind(repo_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO project_repos (id, project_id, repo_id) VALUES (?, ?, ?)")
+            .bind(Uuid::new_v4())
+            .bind(project_a)
+            .bind(repo_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let ws_card_1 = Uuid::new_v4();
+        let ws_card_2 = Uuid::new_v4();
+        let ws_cap_a = Uuid::new_v4();
+        let ws_cap_b = Uuid::new_v4();
+        let ws_cap_global = Uuid::new_v4();
+        for (ws_id, branch) in [(ws_card_1, "b1"), (ws_card_2, "b2")] {
+            sqlx::query("INSERT INTO workspaces (id, branch, name) VALUES (?, ?, 'card')")
+                .bind(ws_id)
+                .bind(branch)
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query(
+                "INSERT INTO workspace_repos (id, workspace_id, repo_id, target_branch) VALUES (?, ?, ?, 'main')",
+            )
+            .bind(Uuid::new_v4())
+            .bind(ws_id)
+            .bind(repo_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        for (ws_id, cap_proj) in [
+            (ws_cap_a, Some(project_a)),
+            (ws_cap_b, Some(project_b)),
+            (ws_cap_global, None),
+        ] {
+            sqlx::query(
+                "INSERT INTO workspaces (id, branch, name, kind, captain_project_id) VALUES (?, '__captain__', 'cap', 'orchestrator', ?)",
+            )
+            .bind(ws_id)
+            .bind(cap_proj)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        let create_session = |ws_id: Uuid| {
+            let pool = &pool;
+            async move {
+                let sid = Uuid::new_v4();
+                sqlx::query(
+                    "INSERT INTO sessions (id, workspace_id, created_at, updated_at) VALUES (?, ?, datetime('now'), datetime('now'))",
+                )
+                .bind(sid)
+                .bind(ws_id)
+                .execute(pool)
+                .await
+                .unwrap();
+                sid
+            }
+        };
+
+        let s_card_1 = create_session(ws_card_1).await;
+        let s_card_2 = create_session(ws_card_2).await;
+        let s_cap_a = create_session(ws_cap_a).await;
+        let s_cap_b = create_session(ws_cap_b).await;
+        let s_cap_global = create_session(ws_cap_global).await;
+
+        // Idle initially
+        assert_eq!(
+            ExecutionProcess::repo_running_activity(&pool, repo_id, None)
+                .await
+                .unwrap(),
+            RepoRunningActivity::default()
+        );
+
+        // Dropped and devserver processes are ignored
+        sqlx::query(
+            "INSERT INTO execution_processes (id, session_id, run_reason, executor_action, status, dropped, started_at, created_at, updated_at)
+             VALUES (?, ?, 'codingagent', '{}', 'running', 1, datetime('now'), datetime('now'), datetime('now'))",
+        )
+        .bind(Uuid::new_v4())
+        .bind(s_card_1)
+        .execute(&pool)
+        .await
+        .unwrap();
+        insert_running(&pool, s_card_1, "devserver").await.unwrap();
+        assert!(
+            !ExecutionProcess::has_active_non_dev_server_processes_for_workspace(&pool, ws_card_1)
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            ExecutionProcess::repo_running_activity(&pool, repo_id, None)
+                .await
+                .unwrap(),
+            RepoRunningActivity::default()
+        );
+
+        // Unrelated project Captain does not mark repo busy
+        insert_running(&pool, s_cap_b, "codingagent").await.unwrap();
+        assert_eq!(
+            ExecutionProcess::repo_running_activity(&pool, repo_id, None)
+                .await
+                .unwrap(),
+            RepoRunningActivity::default()
+        );
+
+        // Linked project Captain marks has_running_orchestrator = true
+        let cap_a_ep = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO execution_processes (id, session_id, run_reason, executor_action, status, started_at, created_at, updated_at)
+             VALUES (?, ?, 'codingagent', '{}', 'running', datetime('now'), datetime('now'), datetime('now'))",
+        )
+        .bind(cap_a_ep)
+        .bind(s_cap_a)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            ExecutionProcess::repo_running_activity(&pool, repo_id, None)
+                .await
+                .unwrap(),
+            RepoRunningActivity {
+                has_running_card_workspace: false,
+                has_running_orchestrator: true,
+            }
+        );
+
+        // Complete project A Captain; test global Captain
+        sqlx::query("UPDATE execution_processes SET status = 'completed' WHERE id = ?")
+            .bind(cap_a_ep)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let cap_g_ep = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO execution_processes (id, session_id, run_reason, executor_action, status, started_at, created_at, updated_at)
+             VALUES (?, ?, 'codingagent', '{}', 'running', datetime('now'), datetime('now'), datetime('now'))",
+        )
+        .bind(cap_g_ep)
+        .bind(s_cap_global)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            ExecutionProcess::repo_running_activity(&pool, repo_id, None)
+                .await
+                .unwrap(),
+            RepoRunningActivity {
+                has_running_card_workspace: false,
+                has_running_orchestrator: true,
+            }
+        );
+        sqlx::query("UPDATE execution_processes SET status = 'completed' WHERE id = ?")
+            .bind(cap_g_ep)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        // Sibling card running marks has_running_card_workspace unless excluded
+        insert_running(&pool, s_card_2, "codingagent")
+            .await
+            .unwrap();
+        assert_eq!(
+            ExecutionProcess::repo_running_activity(&pool, repo_id, Some(ws_card_1))
+                .await
+                .unwrap(),
+            RepoRunningActivity {
+                has_running_card_workspace: true,
+                has_running_orchestrator: false,
+            }
+        );
+        assert_eq!(
+            ExecutionProcess::repo_running_activity(&pool, repo_id, Some(ws_card_2))
+                .await
+                .unwrap(),
+            RepoRunningActivity {
+                has_running_card_workspace: false,
+                has_running_orchestrator: false,
+            }
+        );
     }
 }

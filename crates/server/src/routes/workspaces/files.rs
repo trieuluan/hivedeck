@@ -90,7 +90,7 @@ fn walk_relative_files(root: &Path, max_depth: Option<usize>, max_files: usize) 
             };
             if ft.is_dir() {
                 if SKIP_WALK_DIRS.contains(&name.as_ref())
-                    || (name == "worktrees" && dir.file_name().is_some_and(|n| n == ".claude"))
+                    || executors::runtime_ignore::is_nested_worktree_dir(&path)
                 {
                     continue;
                 }

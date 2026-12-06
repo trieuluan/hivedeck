@@ -50,6 +50,7 @@ use db::models::{
 use deployment::Deployment;
 use executors::{executors::BaseCodingAgent, profile::ExecutorConfig};
 use serde::{Deserialize, Serialize};
+use services::services::container::ContainerService;
 use std::str::FromStr;
 use utils::response::ApiResponse;
 use uuid::Uuid;
@@ -619,6 +620,15 @@ async fn update_issue(
     let issue = update_issue_record(&deployment.db().pool, id, req)
         .await?
         .ok_or_else(|| ApiError::BadRequest("issue not found".into()))?;
+    if super::local_kanban::is_status_finished(&deployment.db().pool, issue.status_id).await {
+        let dep = deployment.clone();
+        let issue_id = issue.id;
+        tokio::spawn(async move {
+            dep.container()
+                .force_clean_issue_nested_worktrees(issue_id)
+                .await;
+        });
+    }
     Ok(mutated(to_api_issue(issue)))
 }
 
@@ -688,6 +698,10 @@ async fn confirm_revision(
     .ok_or_else(|| {
         ApiError::BadRequest("proposal changed or revision does not match; review it again".into())
     })?;
+    deployment
+        .container()
+        .force_clean_issue_nested_worktrees(issue.id)
+        .await;
     Ok(mutated(to_api_issue(issue)))
 }
 
@@ -722,6 +736,10 @@ async fn approve_issue(
     let issue = DbIssue::set_approval(&deployment.db().pool, id, owner, revision, scope)
         .await?
         .ok_or_else(|| ApiError::BadRequest("issue not found".into()))?;
+    deployment
+        .container()
+        .force_clean_issue_nested_worktrees(issue.id)
+        .await;
     Ok(mutated(to_api_issue(issue)))
 }
 

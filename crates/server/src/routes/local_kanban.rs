@@ -1168,6 +1168,20 @@ pub(crate) async fn merge_and_update_issue(
     Ok(updated)
 }
 
+pub(crate) async fn is_status_finished(pool: &SqlitePool, status_id: Uuid) -> bool {
+    sqlx::query_as::<_, (String, bool)>(
+        "SELECT name, is_terminal FROM project_statuses WHERE id = $1",
+    )
+    .bind(status_id)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten()
+    .is_some_and(|(name, is_terminal)| {
+        services::services::project_config::is_finished_status(&name, is_terminal)
+    })
+}
+
 async fn update_issue(
     State(deployment): State<DeploymentImpl>,
     Path(id): Path<Uuid>,
@@ -1176,6 +1190,15 @@ async fn update_issue(
     let issue = update_issue_record(&deployment.db().pool, id, req)
         .await?
         .ok_or_else(|| ApiError::BadRequest("issue not found".into()))?;
+    if is_status_finished(&deployment.db().pool, issue.status_id).await {
+        let dep = deployment.clone();
+        let issue_id = issue.id;
+        tokio::spawn(async move {
+            dep.container()
+                .force_clean_issue_nested_worktrees(issue_id)
+                .await;
+        });
+    }
     Ok(mutation(issue))
 }
 
@@ -1199,6 +1222,15 @@ async fn bulk_issues(
         if let Some(issue) =
             update_issue_record(&deployment.db().pool, item.id, item.changes).await?
         {
+            if is_status_finished(&deployment.db().pool, issue.status_id).await {
+                let dep = deployment.clone();
+                let issue_id = issue.id;
+                tokio::spawn(async move {
+                    dep.container()
+                        .force_clean_issue_nested_worktrees(issue_id)
+                        .await;
+                });
+            }
             out.push(issue);
         }
     }

@@ -318,7 +318,12 @@ impl BaseCodingAgent {
             Self::QwenCode => &[".qwen/tmp/", ".qwen/worktrees/"],
             Self::Copilot => &[".copilot/worktrees/"],
             Self::Droid => &[".factory/worktrees/"],
-            Self::Antigravity => &[".agents/mcp_config.json", ".gemini/antigravity/"],
+            Self::Antigravity => &[
+                ".agents/mcp_config.json",
+                ".agents/worktrees/",
+                ".gemini/antigravity/",
+                ".gemini/antigravity/worktrees/",
+            ],
             #[cfg(feature = "qa-mode")]
             Self::QaMock => &[],
         }
