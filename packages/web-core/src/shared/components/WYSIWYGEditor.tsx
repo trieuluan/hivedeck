@@ -15,7 +15,11 @@ import { RichTextPlugin } from '@lexical/react/LexicalRichTextPlugin';
 import { HistoryPlugin } from '@lexical/react/LexicalHistoryPlugin';
 import { AutoFocusPlugin } from '@lexical/react/LexicalAutoFocusPlugin';
 import { ContentEditable } from '@lexical/react/LexicalContentEditable';
-import { TRANSFORMERS, type Transformer } from '@lexical/markdown';
+import {
+  $convertFromMarkdownString,
+  TRANSFORMERS,
+  type Transformer,
+} from '@lexical/markdown';
 import { MarkdownShortcutPlugin } from '@lexical/react/LexicalMarkdownShortcutPlugin';
 import { CodeBlockEscapePlugin } from '@vibe/ui/components/CodeBlockEscapePlugin';
 import { InlineCodeBoundaryPlugin } from '@vibe/ui/components/InlineCodeBoundaryPlugin';
@@ -573,9 +577,49 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
     const { ImageNode, IMAGE_TRANSFORMER, $isImageNode } = imageNodeDefinition;
     const { AttachmentNode, ATTACHMENT_TRANSFORMER } = attachmentNodeDefinition;
 
-    const initialConfig = useMemo(
-      () => ({
+    // Full markdown transformers for both edit and display modes.
+    // Custom element transformers come first for matching precedence.
+    const allTransformers: Transformer[] = useMemo(
+      () => [
+        TABLE_TRANSFORMER,
+        IMAGE_TRANSFORMER,
+        ATTACHMENT_TRANSFORMER,
+        PR_COMMENT_EXPORT_TRANSFORMER,
+        PR_COMMENT_TRANSFORMER,
+        COMPONENT_INFO_EXPORT_TRANSFORMER,
+        COMPONENT_INFO_TRANSFORMER,
+        MENTION_PILL_TRANSFORMER,
+        ...TRANSFORMERS,
+      ],
+      [ATTACHMENT_TRANSFORMER, IMAGE_TRANSFORMER]
+    );
+
+    const initialValue = value && value.trim() !== '' ? value : undefined;
+    const initialMountValuesRef = useRef({
+      disabled,
+      initialValue,
+      allTransformers,
+    });
+
+    const initialConfig = useMemo(() => {
+      const {
+        disabled: mountDisabled,
+        initialValue: mountValue,
+        allTransformers: mountTransformers,
+      } = initialMountValuesRef.current;
+
+      return {
         namespace: 'md-wysiwyg',
+        editable: !mountDisabled,
+        editorState: mountValue
+          ? () => {
+              try {
+                $convertFromMarkdownString(mountValue, mountTransformers);
+              } catch (err) {
+                console.error('Failed to parse initial markdown', err);
+              }
+            }
+          : undefined,
         onError: console.error,
         theme: {
           paragraph: 'mb-1 last:mb-0',
@@ -631,26 +675,8 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
           TableRowNode,
           TableCellNode,
         ],
-      }),
-      [AttachmentNode, ImageNode]
-    );
-
-    // Full markdown transformers for both edit and display modes.
-    // Custom element transformers come first for matching precedence.
-    const allTransformers: Transformer[] = useMemo(
-      () => [
-        TABLE_TRANSFORMER,
-        IMAGE_TRANSFORMER,
-        ATTACHMENT_TRANSFORMER,
-        PR_COMMENT_EXPORT_TRANSFORMER,
-        PR_COMMENT_TRANSFORMER,
-        COMPONENT_INFO_EXPORT_TRANSFORMER,
-        COMPONENT_INFO_TRANSFORMER,
-        MENTION_PILL_TRANSFORMER,
-        ...TRANSFORMERS,
-      ],
-      [ATTACHMENT_TRANSFORMER, IMAGE_TRANSFORMER]
-    );
+      };
+    }, [AttachmentNode, ImageNode]);
 
     // Memoized handlers for ContentEditable to prevent re-renders
     const handlePaste = useCallback(
@@ -705,139 +731,142 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
                 <MentionFileOpenContext.Provider value={handleOpenMentionFile}>
                   <MentionCatalogContext.Provider value={mentionCatalogValue}>
                     <LexicalComposer initialConfig={initialConfig}>
-                <EditorRefPlugin editorRef={editorInstanceRef} />
-                <MarkdownSyncPlugin
-                  value={value}
-                  onChange={onChange}
-                  onEditorStateChange={onEditorStateChange}
-                  editable={!disabled}
-                  transformers={allTransformers}
-                />
-                {!disabled && !showStaticToolbar && <ToolbarPlugin />}
-
-                <div className="relative">
-                  <RichTextPlugin
-                    contentEditable={
-                      <ContentEditable
-                        className={cn('outline-none', className)}
-                        aria-label={
-                          disabled ? 'Markdown content' : 'Markdown editor'
-                        }
-                        onPasteCapture={handlePaste}
+                      <EditorRefPlugin editorRef={editorInstanceRef} />
+                      <MarkdownSyncPlugin
+                        value={value}
+                        initialValue={initialValue}
+                        onChange={onChange}
+                        onEditorStateChange={onEditorStateChange}
+                        editable={!disabled}
+                        transformers={allTransformers}
                       />
-                    }
-                    placeholder={placeholderElement}
-                    ErrorBoundary={LexicalErrorBoundary}
-                  />
-                </div>
+                      {!disabled && !showStaticToolbar && <ToolbarPlugin />}
 
-                {showStaticToolbar && (
-                  <StaticToolbarPlugin
-                    saveStatus={saveStatus}
-                    extraActions={staticToolbarActions}
-                    readOnly={disabled}
-                    onRequestEdit={onRequestEdit}
-                  />
-                )}
+                      <div className="relative">
+                        <RichTextPlugin
+                          contentEditable={
+                            <ContentEditable
+                              className={cn('outline-none', className)}
+                              aria-label={
+                                disabled
+                                  ? 'Markdown content'
+                                  : 'Markdown editor'
+                              }
+                              onPasteCapture={handlePaste}
+                            />
+                          }
+                          placeholder={placeholderElement}
+                          ErrorBoundary={LexicalErrorBoundary}
+                        />
+                      </div>
 
-                <MarkdownShortcutPlugin transformers={allTransformers} />
-                <ListPlugin />
-                <TablePlugin />
-                <CodeHighlightPlugin />
-                {disabled && <CodeCopyPlugin />}
-                {/* Only include editing plugins when not in read-only mode */}
-                {!disabled && (
-                  <>
-                    {autoFocus && <AutoFocusPlugin />}
-                    <HistoryPlugin />
-                    <CodeBlockEscapePlugin />
-                    <InlineCodeBoundaryPlugin />
-                    <PasteMarkdownPlugin transformers={allTransformers} />
-                    <TypeaheadOpenProvider>
-                      <FileTagTypeaheadPlugin
-                        repoIds={repoIds}
-                        workspaceFiles={workspaceFileLookup?.files}
-                        diffPaths={diffPaths}
-                        preferredRepoId={preferredRepoId}
-                        setPreferredRepoId={setFileSearchRepo}
-                        listRecentRepos={listRecentRepos}
-                        getRepoById={getRepoById}
-                        chooseRepo={chooseRepo}
-                        onCreateTag={handleCreateTag}
-                        searchTagsAndFiles={searchFileTags}
-                        plugins={mcpMentions}
-                        skills={skillMentions}
-                      />
-                      {executor && (
-                        <SlashCommandTypeaheadPlugin
-                          enabled={true}
-                          commands={slashCommandsQuery.commands}
-                          isInitialized={slashCommandsQuery.isInitialized}
-                          isDiscovering={slashCommandsQuery.discovering}
+                      {showStaticToolbar && (
+                        <StaticToolbarPlugin
+                          saveStatus={saveStatus}
+                          extraActions={staticToolbarActions}
+                          readOnly={disabled}
+                          onRequestEdit={onRequestEdit}
                         />
                       )}
-                      <KeyboardCommandsPlugin
-                        onCmdEnter={onCmdEnter}
-                        onShiftCmdEnter={onShiftCmdEnter}
-                        onChange={onChange}
-                        transformers={allTransformers}
-                        sendShortcut={sendShortcut}
-                      />
-                    </TypeaheadOpenProvider>
-                    <ImageKeyboardPlugin isTargetNode={$isImageNode} />
-                    <ComponentInfoKeyboardPlugin
-                      isTargetNode={$isComponentInfoNode}
-                    />
-                    <MentionPillKeyboardPlugin />
-                  </>
-                )}
-                {/* Link sanitization for read-only mode */}
-                {disabled && (
-                  <ReadOnlyLinkPlugin
-                    onOpenArtifact={({
-                      issueId: artIssueId,
-                      path,
-                      lineStart,
-                      lineEnd,
-                    }) => {
-                      if (workspaceId) {
-                        openInWorkbench(workspaceId, {
-                          type: 'artifact',
-                          issueId: artIssueId,
-                          path,
-                          lineStart,
-                          lineEnd,
-                        });
-                        return;
-                      }
-                      void ArtifactPreviewDialog.show({
-                        issueId: artIssueId,
-                        path,
-                      });
-                    }}
-                    onOpenWorkspaceFile={
-                      workspaceId
-                        ? ({ path, lineStart, lineEnd }) => {
-                            openInWorkbench(workspaceId, {
-                              type: 'file',
+
+                      <MarkdownShortcutPlugin transformers={allTransformers} />
+                      <ListPlugin />
+                      <TablePlugin />
+                      <CodeHighlightPlugin />
+                      {disabled && <CodeCopyPlugin />}
+                      {/* Only include editing plugins when not in read-only mode */}
+                      {!disabled && (
+                        <>
+                          {autoFocus && <AutoFocusPlugin />}
+                          <HistoryPlugin />
+                          <CodeBlockEscapePlugin />
+                          <InlineCodeBoundaryPlugin />
+                          <PasteMarkdownPlugin transformers={allTransformers} />
+                          <TypeaheadOpenProvider>
+                            <FileTagTypeaheadPlugin
+                              repoIds={repoIds}
+                              workspaceFiles={workspaceFileLookup?.files}
+                              diffPaths={diffPaths}
+                              preferredRepoId={preferredRepoId}
+                              setPreferredRepoId={setFileSearchRepo}
+                              listRecentRepos={listRecentRepos}
+                              getRepoById={getRepoById}
+                              chooseRepo={chooseRepo}
+                              onCreateTag={handleCreateTag}
+                              searchTagsAndFiles={searchFileTags}
+                              plugins={mcpMentions}
+                              skills={skillMentions}
+                            />
+                            {executor && (
+                              <SlashCommandTypeaheadPlugin
+                                enabled={true}
+                                commands={slashCommandsQuery.commands}
+                                isInitialized={slashCommandsQuery.isInitialized}
+                                isDiscovering={slashCommandsQuery.discovering}
+                              />
+                            )}
+                            <KeyboardCommandsPlugin
+                              onCmdEnter={onCmdEnter}
+                              onShiftCmdEnter={onShiftCmdEnter}
+                              onChange={onChange}
+                              transformers={allTransformers}
+                              sendShortcut={sendShortcut}
+                            />
+                          </TypeaheadOpenProvider>
+                          <ImageKeyboardPlugin isTargetNode={$isImageNode} />
+                          <ComponentInfoKeyboardPlugin
+                            isTargetNode={$isComponentInfoNode}
+                          />
+                          <MentionPillKeyboardPlugin />
+                        </>
+                      )}
+                      {/* Link sanitization for read-only mode */}
+                      {disabled && (
+                        <ReadOnlyLinkPlugin
+                          onOpenArtifact={({
+                            issueId: artIssueId,
+                            path,
+                            lineStart,
+                            lineEnd,
+                          }) => {
+                            if (workspaceId) {
+                              openInWorkbench(workspaceId, {
+                                type: 'artifact',
+                                issueId: artIssueId,
+                                path,
+                                lineStart,
+                                lineEnd,
+                              });
+                              return;
+                            }
+                            void ArtifactPreviewDialog.show({
+                              issueId: artIssueId,
                               path,
-                              sessionId,
-                              lineStart,
-                              lineEnd,
                             });
+                          }}
+                          onOpenWorkspaceFile={
+                            workspaceId
+                              ? ({ path, lineStart, lineEnd }) => {
+                                  openInWorkbench(workspaceId, {
+                                    type: 'file',
+                                    path,
+                                    sessionId,
+                                    lineStart,
+                                    lineEnd,
+                                  });
+                                }
+                              : undefined
                           }
-                        : undefined
-                    }
-                  />
-                )}
-                {/* Clickable code for file paths in read-only mode */}
-                {disabled && findMatchingDiffPath && onCodeClick && (
-                  <ClickableCodePlugin
-                    findMatchingDiffPath={findMatchingDiffPath}
-                    onCodeClick={onCodeClick}
-                  />
-                )}
-                </LexicalComposer>
+                        />
+                      )}
+                      {/* Clickable code for file paths in read-only mode */}
+                      {disabled && findMatchingDiffPath && onCodeClick && (
+                        <ClickableCodePlugin
+                          findMatchingDiffPath={findMatchingDiffPath}
+                          onCodeClick={onCodeClick}
+                        />
+                      )}
+                    </LexicalComposer>
                   </MentionCatalogContext.Provider>
                 </MentionFileOpenContext.Provider>
               </AttachmentOpenContext.Provider>

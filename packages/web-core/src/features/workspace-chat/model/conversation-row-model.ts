@@ -203,13 +203,35 @@ const AUTO_TICK_ESTIMATE_PX = 32;
 const MAX_COLLAPSED_MESSAGE_ESTIMATE_PX = 396;
 const MAX_THINKING_ESTIMATE_PX = 320;
 
+function countVisualTextLines(text: string, charsPerLine: number): number {
+  let lines = 0;
+  let lineStart = 0;
+
+  while (lineStart <= text.length) {
+    const newlineIndex = text.indexOf('\n', lineStart);
+    const lineEnd = newlineIndex === -1 ? text.length : newlineIndex;
+    const lineLen = lineEnd - lineStart;
+
+    if (lineLen === 0) {
+      lines += 0.6;
+    } else {
+      lines += Math.ceil(lineLen / charsPerLine);
+    }
+
+    if (newlineIndex === -1) break;
+    lineStart = newlineIndex + 1;
+  }
+
+  return Math.max(1, Math.ceil(lines));
+}
+
 function estimateTextRowHeight(
-  textLength: number,
+  text: string,
   containerWidthPx: number,
   fallback: number,
   maxEstimatePx = MAX_COLLAPSED_MESSAGE_ESTIMATE_PX
 ): number {
-  if (textLength <= 0 || containerWidthPx <= 0) return fallback;
+  if (text.length <= 0 || containerWidthPx <= 0) return fallback;
 
   const textAreaWidth = Math.max(
     100,
@@ -219,17 +241,17 @@ function estimateTextRowHeight(
     20,
     Math.floor(textAreaWidth / AVG_CHAR_WIDTH_PX)
   );
-  const lineCount = Math.max(1, Math.ceil(textLength / charsPerLine));
+  const lineCount = countVisualTextLines(text, charsPerLine);
   const estimated = MESSAGE_CHROME_PX + lineCount * LINE_HEIGHT_PX;
 
   return Math.min(Math.max(estimated, MIN_TEXT_ESTIMATE_PX), maxEstimatePx);
 }
 
-function getEntryTextLength(
+function getEntryText(
   entry: import('@/shared/hooks/useConversationHistory/types').DisplayEntry
-): number {
-  if (entry.type !== 'NORMALIZED_ENTRY') return 0;
-  return entry.content.content?.length ?? 0;
+): string {
+  if (entry.type !== 'NORMALIZED_ENTRY') return '';
+  return entry.content.content ?? '';
 }
 
 export function estimateSizeForRow(
@@ -254,7 +276,7 @@ export function estimateSizeForRow(
         visible.length !== afterPlan.length;
       if (visible.length > 0) {
         const textEstimate = estimateTextRowHeight(
-          visible.length,
+          visible,
           containerWidthPx,
           base,
           MAX_COLLAPSED_MESSAGE_ESTIMATE_PX
@@ -276,13 +298,13 @@ export function estimateSizeForRow(
     containerWidthPx > 0 &&
     TEXT_CONTENT_FAMILIES.has(row.rowFamily)
   ) {
-    const textLength = getEntryTextLength(row.entry);
-    if (textLength > 0) {
+    const text = getEntryText(row.entry);
+    if (text.length > 0) {
       const cap =
         row.rowFamily === 'thinking'
           ? MAX_THINKING_ESTIMATE_PX
           : MAX_COLLAPSED_MESSAGE_ESTIMATE_PX;
-      return estimateTextRowHeight(textLength, containerWidthPx, base, cap);
+      return estimateTextRowHeight(text, containerWidthPx, base, cap);
     }
   }
 

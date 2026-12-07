@@ -1,14 +1,15 @@
-import { useEffect, useRef } from 'react';
-import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
+import { useEffect, useLayoutEffect, useRef } from "react";
+import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import {
   $convertToMarkdownString,
   $convertFromMarkdownString,
   type Transformer,
-} from '@lexical/markdown';
-import { $getRoot, type EditorState } from 'lexical';
+} from "@lexical/markdown";
+import { $getRoot, type EditorState } from "lexical";
 
 type MarkdownSyncPluginProps = {
   value: string;
+  initialValue?: string;
   onChange?: (markdown: string) => void;
   onEditorStateChange?: (state: EditorState) => void;
   editable: boolean;
@@ -22,13 +23,14 @@ type MarkdownSyncPluginProps = {
  */
 export function MarkdownSyncPlugin({
   value,
+  initialValue,
   onChange,
   onEditorStateChange,
   editable,
   transformers,
 }: MarkdownSyncPluginProps) {
   const [editor] = useLexicalComposerContext();
-  const lastSerializedRef = useRef<string | undefined>(undefined);
+  const lastSerializedRef = useRef<string | undefined>(initialValue);
   const prevTransformersRef = useRef(transformers);
 
   // Detect transformer changes and force re-parse
@@ -42,32 +44,36 @@ export function MarkdownSyncPlugin({
     editor.setEditable(editable);
   }, [editor, editable]);
 
-  // Handle controlled value changes (external → editor)
-  useEffect(() => {
+  // Handle controlled value changes (external → editor) before first paint
+  // so virtualized rows measure their populated height on Commit 1.
+  useLayoutEffect(() => {
     if (value === lastSerializedRef.current) return;
 
     try {
-      editor.update(() => {
-        if (value.trim() === '') {
-          $getRoot().clear();
-        } else {
-          $convertFromMarkdownString(value, transformers);
-        }
-
-        // Only position cursor at end if editor already has focus (user is actively editing)
-        // This prevents unwanted focus when value changes externally (e.g., panel opening)
-        const rootElement = editor.getRootElement();
-        if (rootElement?.contains(document.activeElement)) {
-          const root = $getRoot();
-          const lastNode = root.getLastChild();
-          if (lastNode) {
-            lastNode.selectEnd();
+      editor.update(
+        () => {
+          if (value.trim() === "") {
+            $getRoot().clear();
+          } else {
+            $convertFromMarkdownString(value, transformers);
           }
-        }
-      });
+
+          // Only position cursor at end if editor already has focus (user is actively editing)
+          // This prevents unwanted focus when value changes externally (e.g., panel opening)
+          const rootElement = editor.getRootElement();
+          if (rootElement?.contains(document.activeElement)) {
+            const root = $getRoot();
+            const lastNode = root.getLastChild();
+            if (lastNode) {
+              lastNode.selectEnd();
+            }
+          }
+        },
+        { discrete: true },
+      );
       lastSerializedRef.current = value;
     } catch (err) {
-      console.error('Failed to parse markdown', err);
+      console.error("Failed to parse markdown", err);
     }
   }, [editor, value, transformers]);
 
@@ -78,7 +84,7 @@ export function MarkdownSyncPlugin({
       if (!onChange) return;
 
       const markdown = editorState.read(() =>
-        $convertToMarkdownString(transformers)
+        $convertToMarkdownString(transformers),
       );
 
       if (markdown === lastSerializedRef.current) return;

@@ -243,6 +243,7 @@ export const ConversationList = forwardRef<
   const conversationScopeKey = `${attempt.id}:${sessionScopeId ?? attempt.session?.id ?? 'new'}`;
   const [filteredEntries, setFilteredEntries] = useState<DisplayEntry[]>([]);
   const [dataVersion, setDataVersion] = useState(0);
+  const [prependLayoutTick, setPrependLayoutTick] = useState(0);
   const [loading, setLoading] = useState(true);
   const [hasSetupScriptRun, setHasSetupScriptRun] = useState(false);
   const [hasCleanupScriptRun, setHasCleanupScriptRun] = useState(false);
@@ -361,12 +362,13 @@ export const ConversationList = forwardRef<
 
   // ---- TanStack Virtual plumbing ----
   const tanstackScrollRef = useRef<HTMLDivElement | null>(null);
+  const virtualizedListRef = useRef<HTMLDivElement | null>(null);
   const unvirtualizedTailRef = useRef<HTMLDivElement | null>(null);
   const pendingPrependAnchorRef = useRef<{
     semanticKey: string;
     offsetFromTop: number;
-    remainingFrames: number;
-    deadline: number;
+    jumpPasses: number;
+    measuredPasses: number;
   } | null>(null);
   const lastHistoryLoadFinishedAtRef = useRef(0);
 
@@ -412,64 +414,10 @@ export const ConversationList = forwardRef<
   const shouldSuppressInteractionDrivenSizeAdjustment = useCallback(
     () =>
       performance.now() < programmaticScrollDeadlineRef.current ||
-      (pendingPrependAnchorRef.current !== null &&
-        performance.now() <= pendingPrependAnchorRef.current.deadline) ||
+      pendingPrependAnchorRef.current !== null ||
       (pendingInteractionAnchorRef.current !== null &&
         performance.now() < pendingInteractionAnchorDeadlineRef.current),
     []
-  );
-
-  const runInteractionAnchorCorrection = useCallback(() => {
-    pendingInteractionAnchorFrameRef.current = null;
-
-    const anchor = pendingInteractionAnchorRef.current;
-    const activeScrollContainer = tanstackScrollRef.current;
-    if (!anchor || !activeScrollContainer || !anchor.element.isConnected) {
-      clearPendingInteractionAnchor();
-      return;
-    }
-
-    const currentTop = anchor.element.getBoundingClientRect().top;
-    const delta = currentTop - anchor.top;
-    if (Math.abs(delta) >= 0.5) {
-      activeScrollContainer.scrollTop += delta;
-    }
-
-    if (performance.now() < pendingInteractionAnchorDeadlineRef.current) {
-      pendingInteractionAnchorFrameRef.current = requestAnimationFrame(
-        runInteractionAnchorCorrection
-      );
-      return;
-    }
-
-    clearPendingInteractionAnchor();
-  }, [clearPendingInteractionAnchor]);
-
-  const handleConversationClickCapture = useCallback(
-    (event: MouseEvent<HTMLDivElement>) => {
-      const target = event.target;
-      if (!(target instanceof Element)) return;
-
-      const trigger = target.closest<HTMLElement>(
-        'button, summary, [role="button"], [data-scroll-anchor-target]'
-      );
-      if (!trigger || trigger.closest('[data-scroll-anchor-ignore]')) return;
-
-      const scrollContainer = tanstackScrollRef.current;
-      if (!scrollContainer || !scrollContainer.contains(trigger)) return;
-
-      clearPendingInteractionAnchor();
-      pendingInteractionAnchorRef.current = {
-        element: trigger,
-        top: trigger.getBoundingClientRect().top,
-      };
-
-      pendingInteractionAnchorDeadlineRef.current = performance.now() + 250;
-      pendingInteractionAnchorFrameRef.current = requestAnimationFrame(
-        runInteractionAnchorCorrection
-      );
-    },
-    [clearPendingInteractionAnchor, runInteractionAnchorCorrection]
   );
 
   const flushPendingUpdate = () => {
@@ -540,8 +488,8 @@ export const ConversationList = forwardRef<
       if (captured) {
         pendingPrependAnchorRef.current = {
           ...captured,
-          remainingFrames: 3,
-          deadline: performance.now() + 180,
+          jumpPasses: 0,
+          measuredPasses: 0,
         };
       }
       lastHistoryLoadFinishedAtRef.current = performance.now();
@@ -590,6 +538,15 @@ export const ConversationList = forwardRef<
       hasHistoricPrepend:
         (prevPending?.hasHistoricPrepend ?? false) || addType === 'historic',
     };
+
+    if (addType === 'historic' && !pendingUpdateRef.current.isInitialLoad) {
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+      flushPendingUpdate();
+      return;
+    }
 
     if (rafIdRef.current === null) {
       rafIdRef.current = requestAnimationFrame(flushPendingUpdate);
@@ -673,6 +630,7 @@ export const ConversationList = forwardRef<
     rows: virtualizedRows,
     totalRowCount: conversationRows.length,
     scrollContainerRef: tanstackScrollRef,
+    listContainerRef: virtualizedListRef,
     tailContainerRef: unvirtualizedTailRef,
     onAtBottomChange,
     shouldSuppressSizeAdjustment: shouldSuppressInteractionDrivenSizeAdjustment,
@@ -680,15 +638,65 @@ export const ConversationList = forwardRef<
 
   const { virtualItems, totalSize, measureElement } = conversationVirtualizer;
 
+  const runInteractionAnchorCorrection = useCallback(() => {
+    pendingInteractionAnchorFrameRef.current = null;
+
+    const anchor = pendingInteractionAnchorRef.current;
+    const activeScrollContainer = tanstackScrollRef.current;
+    if (!anchor || !activeScrollContainer || !anchor.element.isConnected) {
+      clearPendingInteractionAnchor();
+      return;
+    }
+
+    const currentTop = anchor.element.getBoundingClientRect().top;
+    const delta = currentTop - anchor.top;
+    if (Math.abs(delta) >= 0.5) {
+      conversationVirtualizer.setScrollTopImmediate(
+        activeScrollContainer.scrollTop + delta
+      );
+    }
+
+    if (performance.now() < pendingInteractionAnchorDeadlineRef.current) {
+      pendingInteractionAnchorFrameRef.current = requestAnimationFrame(
+        runInteractionAnchorCorrection
+      );
+      return;
+    }
+
+    clearPendingInteractionAnchor();
+  }, [clearPendingInteractionAnchor, conversationVirtualizer]);
+
+  const handleConversationClickCapture = useCallback(
+    (event: MouseEvent<HTMLDivElement>) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+
+      const trigger = target.closest<HTMLElement>(
+        'button, summary, [role="button"], [data-scroll-anchor-target]'
+      );
+      if (!trigger || trigger.closest('[data-scroll-anchor-ignore]')) return;
+
+      const scrollContainer = tanstackScrollRef.current;
+      if (!scrollContainer || !scrollContainer.contains(trigger)) return;
+
+      clearPendingInteractionAnchor();
+      pendingInteractionAnchorRef.current = {
+        element: trigger,
+        top: trigger.getBoundingClientRect().top,
+      };
+
+      pendingInteractionAnchorDeadlineRef.current = performance.now() + 250;
+      pendingInteractionAnchorFrameRef.current = requestAnimationFrame(
+        runInteractionAnchorCorrection
+      );
+    },
+    [clearPendingInteractionAnchor, runInteractionAnchorCorrection]
+  );
+
   useLayoutEffect(() => {
     const anchor = pendingPrependAnchorRef.current;
     const scrollEl = tanstackScrollRef.current;
     if (!anchor || !scrollEl) return;
-
-    if (performance.now() > anchor.deadline) {
-      pendingPrependAnchorRef.current = null;
-      return;
-    }
 
     const rowNodes = scrollEl.querySelectorAll<HTMLElement>(
       '[data-row-index][data-semantic-key]'
@@ -701,42 +709,56 @@ export const ConversationList = forwardRef<
       }
     }
 
-    if (anchorNode) {
-      const containerTop = scrollEl.getBoundingClientRect().top;
-      const currentOffset =
-        anchorNode.getBoundingClientRect().top - containerTop;
-      const delta = currentOffset - anchor.offsetFromTop;
-      if (Math.abs(delta) >= 0.5) {
-        scrollEl.scrollTop = Math.max(0, scrollEl.scrollTop + delta);
-      }
-      anchor.remainingFrames -= 1;
-      if (Math.abs(delta) < 1 || anchor.remainingFrames <= 0) {
+    if (!anchorNode) {
+      const anchorIndex = conversationRows.findIndex(
+        (row) => row.semanticKey === anchor.semanticKey
+      );
+      if (
+        anchorIndex < 0 ||
+        anchorIndex >= virtualizedRows.length ||
+        anchor.jumpPasses >= 3
+      ) {
         pendingPrependAnchorRef.current = null;
+        return;
       }
+
+      const rowStart =
+        conversationVirtualizer.getRowStartOffset(anchorIndex) ?? 0;
+      const listOffsetTop = virtualizedListRef.current?.offsetTop ?? 0;
+      const targetScrollTop = Math.max(
+        0,
+        listOffsetTop + rowStart - anchor.offsetFromTop
+      );
+      anchor.jumpPasses += 1;
+      conversationVirtualizer.setScrollTopImmediate(targetScrollTop);
+      setPrependLayoutTick((tick) => tick + 1);
       return;
     }
 
-    const anchorIndex = conversationRows.findIndex(
-      (row) => row.semanticKey === anchor.semanticKey
-    );
-    if (anchorIndex >= 0 && anchorIndex < virtualizedRows.length) {
-      conversationVirtualizer.virtualizer.scrollToIndex(anchorIndex, {
-        align: 'start',
-        behavior: 'auto',
-      });
-      if (anchor.offsetFromTop !== 0) {
-        scrollEl.scrollTop = Math.max(
-          0,
-          scrollEl.scrollTop - anchor.offsetFromTop
-        );
-      }
-    } else {
-      pendingPrependAnchorRef.current = null;
+    const containerTop = scrollEl.getBoundingClientRect().top;
+    const currentOffset = anchorNode.getBoundingClientRect().top - containerTop;
+    const delta = currentOffset - anchor.offsetFromTop;
+    if (Math.abs(delta) >= 0.5) {
+      conversationVirtualizer.setScrollTopImmediate(scrollEl.scrollTop + delta);
     }
+
+    if (
+      anchor.measuredPasses < 6 &&
+      (anchor.measuredPasses < 2 ||
+        Math.abs(delta) >= 0.5 ||
+        conversationVirtualizer.hasPendingMeasurements())
+    ) {
+      anchor.measuredPasses += 1;
+      setPrependLayoutTick((tick) => tick + 1);
+      return;
+    }
+
+    pendingPrependAnchorRef.current = null;
   }, [
     conversationRows,
     conversationVirtualizer,
     dataVersion,
+    prependLayoutTick,
     virtualItems,
     virtualizedRows.length,
   ]);
@@ -1006,7 +1028,9 @@ export const ConversationList = forwardRef<
         if (Math.abs(delta) < 0.5) return;
         const scrollElement = tanstackScrollRef.current;
         if (!scrollElement) return;
-        scrollElement.scrollTop += delta;
+        conversationVirtualizer.setScrollTopImmediate(
+          scrollElement.scrollTop + delta
+        );
       },
       getScrollElement: () => tanstackScrollRef.current,
       scrollToEntryByPatchKey: (patchKey: string) => {
@@ -1127,7 +1151,7 @@ export const ConversationList = forwardRef<
         )}
         <div
           ref={tanstackScrollRef}
-          className="h-full overflow-y-auto scrollbar-none"
+          className="relative h-full overflow-y-auto scrollbar-none"
           style={{ overflowAnchor: 'none', contain: 'strict' }}
           onClickCapture={handleConversationClickCapture}
           onWheel={handleScrollContainerWheel}
@@ -1190,6 +1214,7 @@ export const ConversationList = forwardRef<
 
           {virtualizedRows.length > 0 && (
             <div
+              ref={virtualizedListRef}
               style={{
                 height: `${totalSize}px`,
                 width: '100%',

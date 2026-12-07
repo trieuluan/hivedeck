@@ -342,10 +342,9 @@ export const useConversationHistory = ({
           break;
         }
       }
-      setHasMoreHistory(computeHasMoreHistory());
       return anyUpdated;
     },
-    [executionProcesses, computeHasMoreHistory]
+    [executionProcesses]
   );
 
   const loadMoreHistory = useCallback(async () => {
@@ -359,13 +358,18 @@ export const useConversationHistory = ({
     setIsLoadingHistory(true);
     try {
       const updated = await loadRemainingEntriesInBatches(REMAINING_BATCH_SIZE);
+      loadingMoreRef.current = false;
+      setIsLoadingHistory(false);
+      setHasMoreHistory(computeHasMoreHistory());
       if (updated) {
         emitEntries(displayedExecutionProcesses.current, 'historic', false);
       }
     } finally {
-      loadingMoreRef.current = false;
-      setIsLoadingHistory(false);
-      setHasMoreHistory(computeHasMoreHistory());
+      if (loadingMoreRef.current) {
+        loadingMoreRef.current = false;
+        setIsLoadingHistory(false);
+        setHasMoreHistory(computeHasMoreHistory());
+      }
     }
   }, [computeHasMoreHistory, emitEntries, loadRemainingEntriesInBatches]);
 

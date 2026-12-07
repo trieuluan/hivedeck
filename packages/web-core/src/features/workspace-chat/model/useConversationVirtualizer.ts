@@ -15,6 +15,7 @@ import {
 } from 'react';
 import {
   useVirtualizer,
+  elementScroll as defaultElementScroll,
   measureElement as defaultMeasureElement,
 } from '@tanstack/react-virtual';
 import type { Virtualizer, VirtualItem } from '@tanstack/react-virtual';
@@ -61,6 +62,9 @@ export interface ConversationVirtualizerOptions {
 
   /** Ref to the scrollable container element. */
   scrollContainerRef: RefObject<HTMLDivElement | null>;
+
+  /** Ref to the virtualized rows wrapper so scrollMargin / offsetTop is accounted for. */
+  listContainerRef?: RefObject<HTMLDivElement | null>;
 
   /** Ref to the unvirtualized tail rows wrapper so ResizeObserver can maintain bottom lock when tail content (e.g. Lexical/Markdown) expands asynchronously. */
   tailContainerRef?: RefObject<HTMLDivElement | null>;
@@ -126,6 +130,21 @@ export interface ConversationVirtualizerResult {
   releaseBottomLock: () => void;
 
   /**
+   * Synchronously set scrollTop and sync TanStack Virtual's internal offset
+   * and range without starting a 5-second scrollState reconciliation loop.
+   */
+  setScrollTopImmediate: (nextScrollTop: number) => number;
+
+  /**
+   * Return the current virtual start offset (relative to the virtualized list
+   * wrapper) for `index` after ensuring measurements are up to date.
+   */
+  getRowStartOffset: (index: number) => number | null;
+
+  /** Whether TanStack Virtual has unapplied measurements waiting for next render. */
+  hasPendingMeasurements: () => boolean;
+
+  /**
    * Look up the ConversationRow index for a given virtual item.
    * Since our virtualizer uses identity mapping (no lane reordering),
    * this is simply `virtualItem.index`.
@@ -137,6 +156,32 @@ export interface ConversationVirtualizerResult {
    * Returns undefined if the index is out of bounds.
    */
   rowForVirtualItem: (item: VirtualItem) => ConversationRow | undefined;
+}
+
+// ---------------------------------------------------------------------------
+// Internal helpers
+// ---------------------------------------------------------------------------
+
+interface VirtualizerInternals {
+  scrollState: unknown;
+  rafId: number | null;
+  scrollAdjustments: number;
+  itemSizeCache: Map<string | number | bigint, number>;
+  scrollOffset: number | null;
+  measurementsCache: Array<VirtualItem>;
+  pendingMeasuredCacheIndexes: number[];
+  targetWindow: (Window & typeof globalThis) | null;
+}
+
+function cancelVirtualizerScrollReconcile(
+  virtualizer: Virtualizer<HTMLDivElement, Element>
+): void {
+  const internal = virtualizer as unknown as VirtualizerInternals;
+  internal.scrollState = null;
+  if (internal.rafId != null) {
+    internal.targetWindow?.cancelAnimationFrame(internal.rafId);
+    internal.rafId = null;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -153,12 +198,16 @@ export function useConversationVirtualizer({
   rows,
   totalRowCount,
   scrollContainerRef,
+  listContainerRef,
   tailContainerRef,
   onAtBottomChange,
   shouldSuppressSizeAdjustment,
 }: ConversationVirtualizerOptions): ConversationVirtualizerResult {
   const bottomLockedRef = useRef(false);
   const smoothScrollDeadlineRef = useRef(0);
+  const pendingSizeScrollDeltaRef = useRef(0);
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
 
   const isBottomScrollCorrectionActive = useCallback(
     () => bottomLockedRef.current,
@@ -184,6 +233,18 @@ export function useConversationVirtualizer({
     },
     overscan: OVERSCAN,
     measureElement: defaultMeasureElement,
+    scrollToFn: (offset, options, instance) => {
+      if (options.adjustments !== undefined) {
+        if (options.adjustments !== 0) {
+          const internal = instance as unknown as VirtualizerInternals;
+          internal.scrollAdjustments = 0;
+          pendingSizeScrollDeltaRef.current += options.adjustments;
+        }
+        return;
+      }
+      pendingSizeScrollDeltaRef.current = 0;
+      defaultElementScroll(offset, options, instance);
+    },
     useAnimationFrameWithResizeObserver: false,
     onChange: () => {
       if (!bottomLockedRef.current) return;
@@ -218,13 +279,18 @@ export function useConversationVirtualizer({
       const scrollElement = scrollContainerRef.current;
       const viewportHeight =
         scrollElement?.clientHeight ?? instance.scrollRect?.height ?? 0;
-      const scrollOffset =
-        scrollElement?.scrollTop ?? instance.scrollOffset ?? 0;
+      const baseScrollOffset =
+        instance.scrollOffset ?? scrollElement?.scrollTop ?? 0;
+      const listOffsetTop = listContainerRef?.current?.offsetTop ?? 0;
+      const relativeScrollOffset = Math.max(
+        0,
+        baseScrollOffset - listOffsetTop
+      );
       const totalScrollableSize =
         scrollElement?.scrollHeight ?? instance.getTotalSize();
       const remainingDistance =
-        totalScrollableSize - (scrollOffset + viewportHeight);
-      const isItemAboveViewportTop = item.start < scrollOffset;
+        totalScrollableSize - (baseScrollOffset + viewportHeight);
+      const isItemAboveViewportTop = item.start < relativeScrollOffset;
       const isBottomLocked = bottomLockedRef.current;
 
       const shouldAdjust =
@@ -239,7 +305,12 @@ export function useConversationVirtualizer({
     return () => {
       virtualizer.shouldAdjustScrollPositionOnItemSizeChange = undefined;
     };
-  }, [scrollContainerRef, shouldSuppressSizeAdjustment, virtualizer]);
+  }, [
+    listContainerRef,
+    scrollContainerRef,
+    shouldSuppressSizeAdjustment,
+    virtualizer,
+  ]);
 
   // -------------------------------------------------------------------------
   // Reactive isAtBottom state
@@ -286,6 +357,9 @@ export function useConversationVirtualizer({
       userScrollDeadline = performance.now() + 1000;
     };
     const handleWheel = (event: WheelEvent) => {
+      if (event.deltaY !== 0) {
+        cancelVirtualizerScrollReconcile(virtualizer);
+      }
       if (event.deltaY < 0) {
         markUserScroll();
         bottomLockedRef.current = false;
@@ -295,6 +369,7 @@ export function useConversationVirtualizer({
       touchY = event.touches[0]?.clientY ?? 0;
     };
     const handleTouchMove = (event: TouchEvent) => {
+      cancelVirtualizerScrollReconcile(virtualizer);
       if ((event.touches[0]?.clientY ?? touchY) > touchY) {
         markUserScroll();
         bottomLockedRef.current = false;
@@ -309,6 +384,14 @@ export function useConversationVirtualizer({
       )
         return;
       if (
+        ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(
+          event.key
+        ) ||
+        event.key === ' '
+      ) {
+        cancelVirtualizerScrollReconcile(virtualizer);
+      }
+      if (
         ['ArrowUp', 'PageUp', 'Home'].includes(event.key) ||
         (event.key === ' ' && event.shiftKey)
       ) {
@@ -318,6 +401,7 @@ export function useConversationVirtualizer({
     };
     const handlePointerDown = (event: PointerEvent) => {
       if (event.target === el) {
+        cancelVirtualizerScrollReconcile(virtualizer);
         isPointerDownOnScroller = true;
         markUserScroll();
       }
@@ -379,7 +463,12 @@ export function useConversationVirtualizer({
       window.removeEventListener('pointerup', handlePointerUp);
       window.removeEventListener('pointercancel', handlePointerUp);
     };
-  }, [scrollContainerRef, shouldSuppressSizeAdjustment, syncIsAtBottom]);
+  }, [
+    scrollContainerRef,
+    shouldSuppressSizeAdjustment,
+    syncIsAtBottom,
+    virtualizer,
+  ]);
 
   // -------------------------------------------------------------------------
   // Derived state
@@ -387,6 +476,25 @@ export function useConversationVirtualizer({
 
   const virtualItems = virtualizer.getVirtualItems();
   const totalSize = virtualizer.getTotalSize();
+
+  useLayoutEffect(() => {
+    const pendingDelta = pendingSizeScrollDeltaRef.current;
+    if (pendingDelta === 0) return;
+    pendingSizeScrollDeltaRef.current = 0;
+
+    const el = scrollContainerRef.current;
+    if (!el || bottomLockedRef.current) return;
+
+    const nextTop = Math.max(0, el.scrollTop + pendingDelta);
+    el.scrollTop = nextTop;
+    const actual = el.scrollTop;
+
+    const internal = virtualizer as unknown as VirtualizerInternals;
+    internal.scrollOffset = actual;
+    internal.scrollAdjustments = 0;
+    prevScrollTopRef.current = actual;
+    virtualizer.calculateRange();
+  });
 
   useLayoutEffect(() => {
     syncIsAtBottom();
@@ -440,6 +548,7 @@ export function useConversationVirtualizer({
       const el = scrollContainerRef.current;
       if (!el) return;
 
+      pendingSizeScrollDeltaRef.current = 0;
       bottomLockedRef.current = true;
 
       smoothScrollDeadlineRef.current =
@@ -500,9 +609,47 @@ export function useConversationVirtualizer({
   }, [scrollContainerRef]);
 
   const releaseBottomLock = useCallback(() => {
+    cancelVirtualizerScrollReconcile(virtualizer);
     if (!bottomLockedRef.current) return;
     bottomLockedRef.current = false;
-  }, []);
+  }, [virtualizer]);
+
+  const setScrollTopImmediate = useCallback(
+    (nextScrollTop: number): number => {
+      const el = scrollContainerRef.current;
+      if (!el) return 0;
+
+      pendingSizeScrollDeltaRef.current = 0;
+      cancelVirtualizerScrollReconcile(virtualizer);
+      const clamped = Math.max(0, nextScrollTop);
+      el.scrollTop = clamped;
+      const actual = el.scrollTop;
+
+      const internal = virtualizer as unknown as VirtualizerInternals;
+      internal.scrollOffset = actual;
+      internal.scrollAdjustments = 0;
+      prevScrollTopRef.current = actual;
+      virtualizer.calculateRange();
+
+      return actual;
+    },
+    [scrollContainerRef, virtualizer]
+  );
+
+  const getRowStartOffset = useCallback(
+    (index: number): number | null => {
+      if (index < 0 || index >= rowsRef.current.length) return null;
+      virtualizer.getTotalSize();
+      const item = virtualizer.measurementsCache[index];
+      return item ? item.start : null;
+    },
+    [virtualizer]
+  );
+
+  const hasPendingMeasurements = useCallback((): boolean => {
+    const internal = virtualizer as unknown as VirtualizerInternals;
+    return internal.pendingMeasuredCacheIndexes.length > 0;
+  }, [virtualizer]);
 
   // -------------------------------------------------------------------------
   // Row ↔ VirtualItem mapping
@@ -521,6 +668,20 @@ export function useConversationVirtualizer({
   const measureElement = useCallback(
     (node: Element | null) => {
       virtualizer.measureElement(node);
+      if (!node || !virtualizer.isScrolling) return;
+
+      const index = virtualizer.indexFromElement(node);
+      if (index < 0) return;
+      const row = rowsRef.current[index];
+      if (!row) return;
+
+      const internal = virtualizer as unknown as VirtualizerInternals;
+      if (internal.itemSizeCache.has(row.semanticKey)) return;
+
+      const height = (node as HTMLElement).offsetHeight;
+      if (height > 0 && internal.measurementsCache[index]) {
+        virtualizer.resizeItem(index, height);
+      }
     },
     [virtualizer]
   );
@@ -540,6 +701,9 @@ export function useConversationVirtualizer({
     isAtBottom: isAtBottomState,
     checkIsAtBottom,
     releaseBottomLock,
+    setScrollTopImmediate,
+    getRowStartOffset,
+    hasPendingMeasurements,
     rowIndexForVirtualItem,
     rowForVirtualItem,
   };

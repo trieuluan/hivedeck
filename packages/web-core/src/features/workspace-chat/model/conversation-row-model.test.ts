@@ -53,6 +53,20 @@ describe('conversation-row-model', () => {
     expect(estimateSizeForRow(assistantRow, 420)).toBe(396);
   });
 
+  it('accounts for explicit newlines in multi-line bulleted messages', () => {
+    const bullets = Array.from(
+      { length: 12 },
+      (_, idx) => `- Item ${idx + 1}: short line`
+    ).join('\n');
+    const assistantRow = buildConversationRow(
+      makeAssistantEntry('a-bullets', bullets)
+    );
+
+    const estimated = estimateSizeForRow(assistantRow, 420);
+    expect(estimated).toBeGreaterThanOrEqual(320);
+    expect(estimated).toBeLessThanOrEqual(396);
+  });
+
   it('reuses existing ConversationRow references on both appends and history prepends', () => {
     const oldEntry = makeAssistantEntry('old-1', 'Older reply');
     const existing1 = makeUserEntry('u-1', 'Hello');
