@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { BaseCodingAgent, ExecutorDiscoveredOptions } from 'shared/types';
 import { useJsonPatchWsStream } from '@/shared/hooks/useJsonPatchWsStream';
 import { agentsApi } from '@/shared/lib/api';
@@ -97,20 +98,26 @@ export function useSlashCommands(
   agent: BaseCodingAgent | null | undefined,
   opts?: { workspaceId?: string; sessionId?: string; repoId?: string }
 ) {
+  const { t } = useTranslation('common');
   const { options, error, isConnected, isInitialized } = useExecutorDiscovery(
     agent,
     opts
   );
 
   const discovered = options?.slash_commands ?? [];
-  const commands = [
-    {
-      name: 'learn',
-      description:
-        'Save a project memory rule across all CLIs (or distill recent turn if empty)',
-    },
-    ...discovered.filter((cmd) => cmd.name.toLowerCase() !== 'learn'),
-  ];
+  const commands = useMemo(
+    () => [
+      {
+        name: 'learn',
+        description: t('typeahead.learnDescription', {
+          defaultValue:
+            'Synthesize & save a project memory rule from conversation context (guided by your optional note)',
+        }),
+      },
+      ...discovered.filter((cmd) => cmd.name.toLowerCase() !== 'learn'),
+    ],
+    [discovered, t]
+  );
 
   return {
     commands,

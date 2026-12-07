@@ -25,19 +25,66 @@ use crate::{
 const SLASH_COMMANDS_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(120);
 
 impl ClaudeCode {
+    fn unquote_yaml_scalar(raw: &str) -> String {
+        let mut s = raw.trim().to_string();
+        if s.len() >= 2
+            && ((s.starts_with('"') && s.ends_with('"'))
+                || (s.starts_with('\'') && s.ends_with('\'')))
+        {
+            s = s[1..s.len() - 1].to_string();
+        } else if s.starts_with('"') || s.starts_with('\'') {
+            let q = s.chars().next().unwrap_or('"');
+            if !s[1..].contains(q) {
+                s = s[1..].to_string();
+            }
+        }
+        s = s.replace("\\\"", "\"").replace("\\'", "'");
+        s.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
     fn extract_description(content: &str) -> Option<String> {
+        let content = content.trim_start_matches('\u{feff}');
         if !content.starts_with("---") {
             return None;
         }
 
-        // Find end of frontmatter
-        let end = content[3..].find("---")?;
-        let frontmatter = &content[3..3 + end];
+        let after_open = &content[3..];
+        let end = after_open
+            .find("\n---")
+            .or_else(|| after_open.find("\r\n---"))
+            .or_else(|| after_open.find("---"))?;
+        let frontmatter = &after_open[..end];
+        let lines: Vec<&str> = frontmatter.lines().collect();
 
-        for line in frontmatter.lines() {
-            let line = line.trim();
-            if let Some(rest) = line.strip_prefix("description:") {
-                return Some(rest.trim().to_string());
+        for (idx, line) in lines.iter().enumerate() {
+            let trimmed = line.trim();
+            if let Some(rest) = trimmed.strip_prefix("description:") {
+                let rest_trimmed = rest.trim();
+                if matches!(rest_trimmed, "" | "|" | "|-" | "|+" | ">" | ">-" | ">+") {
+                    let mut collected = Vec::new();
+                    for next in &lines[idx + 1..] {
+                        if next.trim().is_empty() {
+                            if !collected.is_empty() {
+                                break;
+                            }
+                            continue;
+                        }
+                        if next.starts_with(' ') || next.starts_with('\t') {
+                            collected.push(next.trim());
+                        } else {
+                            break;
+                        }
+                    }
+                    let joined = Self::unquote_yaml_scalar(&collected.join(" "));
+                    if !joined.is_empty() {
+                        return Some(joined);
+                    }
+                    continue;
+                }
+                let cleaned = Self::unquote_yaml_scalar(rest_trimmed);
+                if !cleaned.is_empty() {
+                    return Some(cleaned);
+                }
             }
         }
         None
@@ -110,6 +157,56 @@ impl ClaudeCode {
             .await,
         );
 
+        // Also inspect bundled skill packs inside `skills/<bundle>/(commands|skills)`
+        // (e.g. `~/.claude/skills/superset/commands/superset-automation.md`).
+        if prefix.is_none()
+            && let Ok(mut entries) = fs::read_dir(base_path.join("skills")).await
+        {
+            while let Ok(Some(entry)) = entries.next_entry().await {
+                let sub = entry.path();
+                if !sub.is_dir() || sub.join("SKILL.md").exists() {
+                    continue;
+                }
+                let Some(bundle_name) = sub.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                if !sub.join("commands").is_dir() && !sub.join("skills").is_dir() {
+                    continue;
+                }
+                descriptions.extend(Self::scan_subpack(&sub, Some(bundle_name.to_string())).await);
+                descriptions.extend(Self::scan_subpack(&sub, None).await);
+            }
+        }
+
+        descriptions
+    }
+
+    async fn scan_subpack(base_path: &Path, prefix: Option<String>) -> HashMap<String, String> {
+        let mut descriptions = HashMap::new();
+        descriptions.extend(
+            Self::scan_dir(&base_path.join("commands"), &prefix, |path| {
+                path.extension()
+                    .is_some_and(|ext| ext == "md")
+                    .then(|| {
+                        let name = path.file_stem()?.to_str()?;
+                        Some((name, path.to_path_buf()))
+                    })
+                    .flatten()
+            })
+            .await,
+        );
+        descriptions.extend(
+            Self::scan_dir(&base_path.join("skills"), &prefix, |path| {
+                path.is_dir()
+                    .then(|| {
+                        let name = path.file_name()?.to_str()?;
+                        let skill_md = path.join("SKILL.md");
+                        skill_md.exists().then_some((name, skill_md))
+                    })
+                    .flatten()
+            })
+            .await,
+        );
         descriptions
     }
 
@@ -119,13 +216,19 @@ impl ClaudeCode {
     ) -> HashMap<String, String> {
         let mut descriptions = HashMap::new();
 
-        // Project specific
-        descriptions.extend(Self::scan_base_path(&current_dir.join(".claude"), None).await);
+        // Shared agent skills (lowest precedence; `.claude` overrides if duplicated)
+        if let Some(home) = dirs::home_dir() {
+            descriptions.extend(Self::scan_base_path(&home.join(".agents"), None).await);
+        }
+        descriptions.extend(Self::scan_base_path(&current_dir.join(".agents"), None).await);
 
-        // Global
+        // Global `.claude`
         if let Some(home) = dirs::home_dir() {
             descriptions.extend(Self::scan_base_path(&home.join(".claude"), None).await);
         }
+
+        // Project `.claude`
+        descriptions.extend(Self::scan_base_path(&current_dir.join(".claude"), None).await);
 
         // Plugins
         for plugin in plugins {
@@ -137,6 +240,34 @@ impl ClaudeCode {
         }
 
         descriptions
+    }
+
+    pub(super) fn known_command_description(name: &str) -> Option<&'static str> {
+        let lower = name.trim().to_ascii_lowercase();
+        match lower.as_str() {
+            "update-config" => {
+                Some("Update Claude Code configuration, settings, or permission rules")
+            }
+            "doctor" => Some("Check Claude Code installation health, auth, and MCP status"),
+            "clear" => Some("Clear current conversation history and start fresh"),
+            "memory" => Some("Open or edit CLAUDE.md project and user memory files"),
+            "mcp" => Some("Inspect and manage connected MCP servers"),
+            "status" => Some("Show current session, account, model, and workspace status"),
+            "model" => Some("Switch the active AI model for this session"),
+            "permissions" => Some("Inspect or modify allowed/denied tool permissions"),
+            "help" => Some("Show available commands and usage help"),
+            "simplify" => Some("Review changed code for clarity, reuse, and efficiency"),
+            "loop" => Some("Run a prompt or check repeatedly on a schedule"),
+            "debug" => Some("Inspect session logs and troubleshoot the current issue"),
+            "batch" => Some("Orchestrate parallel code changes across multiple worktrees"),
+            "schedule" => Some("Manage scheduled background remote agent triggers"),
+            "claude-api" => Some("Guidance for building applications with the Claude API & SDKs"),
+            "keybindings-help" => Some("Show or customize Claude Code keyboard shortcuts"),
+            "design" => Some("Create, critique, polish, or redesign UI components and screens"),
+            "design-sync" => Some("Synchronize design tokens, components, and UI specs"),
+            "dataviz" => Some("Build charts, data visualizations, and analytical dashboards"),
+            _ => None,
+        }
     }
 
     pub(super) fn hardcoded_slash_commands() -> Vec<SlashCommandDescription> {
@@ -330,7 +461,8 @@ impl ClaudeCode {
                 description: descriptions
                     .get(&cmd.name)
                     .cloned()
-                    .or(cmd.description.clone()),
+                    .or_else(|| cmd.description.clone())
+                    .or_else(|| Self::known_command_description(&cmd.name).map(str::to_string)),
             })
             .collect()
     }
@@ -365,5 +497,43 @@ impl ClaudeCode {
         } else {
             raw.to_case(Case::Title)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ClaudeCode;
+
+    #[test]
+    fn extract_description_strips_yaml_quotes_and_escapes() {
+        let raw = r#"---
+description: "Manage a single Paradev automation: edit its prompt in $EDITOR, view \"recent\" runs."
+argument-hint: "<id>"
+---
+Body text"#;
+        assert_eq!(
+            ClaudeCode::extract_description(raw).as_deref(),
+            Some(
+                "Manage a single Paradev automation: edit its prompt in $EDITOR, view \"recent\" runs."
+            )
+        );
+    }
+
+    #[test]
+    fn extract_description_supports_multiline_block_scalar() {
+        let raw = "---\nname: sample\ndescription: >\n  First line of summary\n  second line here.\nversion: 1.0\n---\n";
+        assert_eq!(
+            ClaudeCode::extract_description(raw).as_deref(),
+            Some("First line of summary second line here.")
+        );
+    }
+
+    #[test]
+    fn known_command_description_covers_modern_claude_builtins() {
+        assert!(ClaudeCode::known_command_description("update-config").is_some());
+        assert!(ClaudeCode::known_command_description("design").is_some());
+        assert!(ClaudeCode::known_command_description("design-sync").is_some());
+        assert!(ClaudeCode::known_command_description("dataviz").is_some());
+        assert!(ClaudeCode::known_command_description("non-existent-custom-xyz").is_none());
     }
 }

@@ -38,11 +38,14 @@ import {
 } from '@/shared/lib/universalPlanPrompt';
 import { getPlanWorkflowMeta } from '@/shared/lib/planWorkflow';
 import { useUniversalPlanStore } from '@/shared/stores/useUniversalPlanStore';
+import { useTranslation } from 'react-i18next';
 import {
+  ArrowCounterClockwiseIcon,
+  ArrowSquareOutIcon,
   BrainIcon,
   CheckIcon,
   PencilSimpleIcon,
-  TrashIcon,
+  SpinnerIcon,
   XIcon,
 } from '@phosphor-icons/react';
 import {
@@ -219,6 +222,10 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     mode === 'existing-session' ? props.onStartNewSession : undefined;
 
   const sessionId = session?.id;
+  const { i18n } = useTranslation();
+  const isVi = (i18n.resolvedLanguage ?? i18n.language ?? 'vi').startsWith(
+    'vi'
+  );
   const queryClient = useQueryClient();
   const hostId = useHostId();
   const [animateRunningOutline] = useAnimateRunningOutline();
@@ -1011,6 +1018,10 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
         setLearnedContentDraft(res.memory.content);
         cancelDebouncedSave();
         setLocalMessage('');
+        clearUploadedAttachments();
+        if (scratchData) {
+          void clearDraft().catch(() => {});
+        }
         await queryClient.invalidateQueries({ queryKey: ['memories'] });
       } catch (err) {
         setLearnError(err instanceof Error ? err.message : String(err));
@@ -1024,6 +1035,9 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
       effectiveExecutor,
       cancelDebouncedSave,
       setLocalMessage,
+      clearUploadedAttachments,
+      scratchData,
+      clearDraft,
       queryClient,
     ]
   );
@@ -1944,137 +1958,258 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     );
   }
 
-  return (
-    <>
-      {(isLearningMemory || lastLearnedMemory || learnError) && (
-        <div className="mb-2 rounded border border-border bg-secondary px-3 py-2 text-xs text-normal">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <BrainIcon className="h-3.5 w-3.5 text-brand" weight="duotone" />
-              {isLearningMemory ? (
-                <span className="text-high">Saving project memory rule…</span>
-              ) : lastLearnedMemory ? (
-                <>
-                  <span className="font-medium text-high">Memory saved</span>
-                  <span className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 font-ibm-plex-mono text-[11px] text-amber-300">
-                    @[memory:{lastLearnedMemory.memory.slug}]
-                  </span>
-                  <span className="rounded border border-border bg-panel px-1.5 py-0.5 text-[11px]">
-                    {lastLearnedMemory.memory.category}
-                  </span>
-                  <span className="font-ibm-plex-mono text-[11px] text-low">
-                    {lastLearnedMemory.mode}
-                  </span>
-                </>
-              ) : (
-                <span className="font-medium text-red-300">
-                  Failed to save memory
-                </span>
-              )}
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              {lastLearnedMemory && !isLearningMemory && (
-                <>
-                  <button
-                    type="button"
-                    disabled={isUpdatingLearned}
-                    onClick={handleToggleLearnedInjectMode}
-                    className={`rounded border px-2 py-0.5 text-[11px] cursor-pointer ${
-                      lastLearnedMemory.memory.inject_mode === 'always'
-                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
-                        : 'border-border bg-panel text-low hover:text-normal'
-                    }`}
-                  >
-                    {lastLearnedMemory.memory.inject_mode === 'always'
-                      ? 'Always'
-                      : 'On-demand'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsEditingLearned((prev) => !prev);
-                      setLearnedContentDraft(lastLearnedMemory.memory.content);
-                    }}
-                    className="inline-flex items-center gap-1 rounded border border-border bg-panel px-2 py-0.5 text-[11px] text-normal hover:text-high cursor-pointer"
-                  >
-                    <PencilSimpleIcon className="h-3 w-3" />
-                    Edit
-                  </button>
-                  {lastLearnedMemory.memory.project_id && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        appNavigation.goToProjectMemories(
-                          lastLearnedMemory.memory.project_id!
-                        )
-                      }
-                      className="rounded border border-border bg-panel px-2 py-0.5 text-[11px] text-normal hover:text-high cursor-pointer"
-                    >
-                      Open Project Memory
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    disabled={isUpdatingLearned}
-                    onClick={handleUndoLearnedMemory}
-                    className="inline-flex items-center gap-1 rounded border border-border bg-panel px-2 py-0.5 text-[11px] text-low hover:text-red-300 cursor-pointer"
-                  >
-                    <TrashIcon className="h-3 w-3" />
-                    Undo
-                  </button>
-                </>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  setLastLearnedMemory(null);
-                  setLearnError(null);
-                  setIsEditingLearned(false);
-                }}
-                className="rounded p-0.5 text-low hover:text-high cursor-pointer"
-                aria-label="Dismiss"
-              >
-                <XIcon className="h-3.5 w-3.5" />
-              </button>
-            </div>
+  const learnedMemoryBanner =
+    isLearningMemory || lastLearnedMemory || learnError ? (
+      <div className="@container flex min-w-0 flex-col gap-1.5 border-b border-border/70 bg-brand/[0.06] px-3 py-2 text-xs text-normal">
+        {isLearningMemory ? (
+          <div className="flex min-w-0 items-center gap-2">
+            <SpinnerIcon className="size-3.5 shrink-0 animate-spin text-brand" />
+            <span className="truncate font-medium text-high">
+              {isVi
+                ? 'Đang rút trích & lưu vào Bộ nhớ dự án…'
+                : 'Saving rule to Project Memory…'}
+            </span>
           </div>
-
-          {learnError && (
-            <div className="mt-1 text-[11px] text-red-300">{learnError}</div>
-          )}
-
-          {lastLearnedMemory &&
-            !isLearningMemory &&
-            (isEditingLearned ? (
-              <div className="mt-1.5 flex items-center gap-1.5">
-                <input
-                  type="text"
-                  value={learnedContentDraft}
-                  onChange={(e) => setLearnedContentDraft(e.target.value)}
-                  className="flex-1 rounded border border-border bg-primary px-2 py-1 text-xs text-high outline-none focus:border-brand"
+        ) : lastLearnedMemory ? (
+          <>
+            <div className="flex min-w-0 items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+                <BrainIcon
+                  className="size-3.5 shrink-0 text-brand"
+                  weight="duotone"
                 />
+                <span className="shrink-0 font-semibold text-high">
+                  {isVi ? 'Đã nhớ' : 'Saved'}
+                </span>
+                <span
+                  title={`@[memory:${lastLearnedMemory.memory.slug}]`}
+                  className="min-w-0 truncate rounded border border-brand/35 bg-brand/10 px-1.5 py-0.5 font-ibm-plex-mono text-[11px] text-brand"
+                >
+                  @{lastLearnedMemory.memory.slug}
+                </span>
+                <span className="hidden shrink-0 rounded border border-border bg-panel/80 px-1.5 py-0.5 text-[10px] font-medium text-low @[380px]:inline-flex">
+                  {(() => {
+                    const cat = lastLearnedMemory.memory.category;
+                    if (!isVi) {
+                      return cat.charAt(0).toUpperCase() + cat.slice(1);
+                    }
+                    switch (cat) {
+                      case 'pitfall':
+                        return 'Bẫy kỹ thuật';
+                      case 'convention':
+                        return 'Quy ước';
+                      case 'architecture':
+                        return 'Kiến trúc';
+                      case 'command':
+                        return 'Lệnh';
+                      case 'preference':
+                        return 'Ưu tiên';
+                      default:
+                        return cat;
+                    }
+                  })()}
+                </span>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1">
                 <button
                   type="button"
-                  disabled={isUpdatingLearned || !learnedContentDraft.trim()}
-                  onClick={handleSaveLearnedContent}
-                  className="inline-flex items-center gap-1 rounded bg-brand px-2 py-1 text-[11px] font-medium text-white hover:opacity-90 cursor-pointer"
+                  disabled={isUpdatingLearned}
+                  onClick={handleToggleLearnedInjectMode}
+                  title={
+                    lastLearnedMemory.memory.inject_mode === 'always'
+                      ? isVi
+                        ? 'Luôn tự động nạp vào mỗi phiên agent'
+                        : 'Always injected into every agent session'
+                      : isVi
+                        ? 'Chỉ nạp khi tag @[memory:...] hoặc gọi tool'
+                        : 'Injected only when tagged or requested'
+                  }
+                  className={`cursor-pointer whitespace-nowrap rounded border px-1.5 py-0.5 text-[11px] font-medium transition-colors disabled:opacity-50 ${
+                    lastLearnedMemory.memory.inject_mode === 'always'
+                      ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
+                      : 'border-border bg-panel text-low hover:text-high'
+                  }`}
                 >
-                  <CheckIcon className="h-3 w-3" />
-                  Save
+                  {lastLearnedMemory.memory.inject_mode === 'always'
+                    ? isVi
+                      ? 'Luôn nạp'
+                      : 'Always'
+                    : isVi
+                      ? 'Khi gọi @'
+                      : 'On-demand'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsEditingLearned((prev) => !prev);
+                    setLearnedContentDraft(lastLearnedMemory.memory.content);
+                  }}
+                  title={isVi ? 'Sửa quy tắc' : 'Edit rule'}
+                  aria-label={isVi ? 'Sửa quy tắc' : 'Edit rule'}
+                  className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded border border-border/80 bg-panel/80 text-normal transition-colors hover:bg-panel hover:text-high"
+                >
+                  <PencilSimpleIcon className="size-3" />
+                </button>
+                {lastLearnedMemory.memory.project_id && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      appNavigation.goToProjectMemories(
+                        lastLearnedMemory.memory.project_id!
+                      )
+                    }
+                    title={
+                      isVi ? 'Mở trang Bộ nhớ dự án' : 'Open Project Memory'
+                    }
+                    aria-label={
+                      isVi ? 'Mở trang Bộ nhớ dự án' : 'Open Project Memory'
+                    }
+                    className="inline-flex h-6 cursor-pointer items-center gap-1 whitespace-nowrap rounded border border-border/80 bg-panel/80 px-1.5 text-[11px] text-normal transition-colors hover:bg-panel hover:text-high"
+                  >
+                    <ArrowSquareOutIcon className="size-3 shrink-0" />
+                    <span className="hidden @[440px]:inline">
+                      {isVi ? 'Bộ nhớ' : 'Memories'}
+                    </span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={isUpdatingLearned}
+                  onClick={handleUndoLearnedMemory}
+                  title={
+                    isVi
+                      ? 'Hoàn tác (xoá quy tắc vừa lưu)'
+                      : 'Undo (delete saved memory)'
+                  }
+                  aria-label={
+                    isVi
+                      ? 'Hoàn tác (xoá quy tắc vừa lưu)'
+                      : 'Undo (delete saved memory)'
+                  }
+                  className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded border border-border/80 bg-panel/80 text-low transition-colors hover:border-error/40 hover:bg-error/10 hover:text-error disabled:opacity-50"
+                >
+                  <ArrowCounterClockwiseIcon className="size-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLastLearnedMemory(null);
+                    setLearnError(null);
+                    setIsEditingLearned(false);
+                  }}
+                  className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded text-low transition-colors hover:text-high"
+                  aria-label={isVi ? 'Đóng' : 'Dismiss'}
+                >
+                  <XIcon className="size-3.5" />
                 </button>
               </div>
-            ) : (
-              <div className="mt-1 text-xs text-high">
-                {lastLearnedMemory.memory.content}
+            </div>
+
+            {isEditingLearned ? (
+              <div className="flex flex-col gap-1.5 pt-0.5">
+                <textarea
+                  rows={2}
+                  autoFocus
+                  value={learnedContentDraft}
+                  onChange={(e) => setLearnedContentDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      void handleSaveLearnedContent();
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setIsEditingLearned(false);
+                      setLearnedContentDraft(lastLearnedMemory.memory.content);
+                    }
+                  }}
+                  className="w-full resize-none rounded border border-border bg-primary px-2.5 py-1.5 text-xs leading-relaxed text-high focus:border-brand focus:outline-none"
+                />
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] text-low">
+                    {isVi
+                      ? 'Enter để lưu · Esc để huỷ'
+                      : 'Enter to save · Esc to cancel'}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsEditingLearned(false);
+                        setLearnedContentDraft(
+                          lastLearnedMemory.memory.content
+                        );
+                      }}
+                      className="cursor-pointer rounded border border-border bg-panel px-2 py-0.5 text-[11px] text-normal transition-colors hover:text-high"
+                    >
+                      {isVi ? 'Huỷ' : 'Cancel'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={
+                        isUpdatingLearned || !learnedContentDraft.trim()
+                      }
+                      onClick={handleSaveLearnedContent}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded bg-brand px-2.5 py-0.5 text-[11px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+                    >
+                      <CheckIcon className="size-3" weight="bold" />
+                      {isVi ? 'Lưu' : 'Save'}
+                    </button>
+                  </div>
+                </div>
               </div>
-            ))}
-        </div>
-      )}
+            ) : (
+              <p
+                onClick={() => {
+                  setIsEditingLearned(true);
+                  setLearnedContentDraft(lastLearnedMemory.memory.content);
+                }}
+                title={isVi ? 'Bấm để sửa nhanh' : 'Click to edit'}
+                className="-mx-1 line-clamp-2 cursor-pointer break-words rounded px-1 py-0.5 text-xs leading-relaxed text-high/95 transition-colors hover:bg-panel/50"
+              >
+                {lastLearnedMemory.memory.content}
+              </p>
+            )}
+
+            {learnError && (
+              <div className="text-[11px] text-error">{learnError}</div>
+            )}
+          </>
+        ) : (
+          <div className="flex min-w-0 items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+              <BrainIcon
+                className="size-3.5 shrink-0 text-error"
+                weight="duotone"
+              />
+              <span className="min-w-0 flex-1 break-words text-[11px] text-error">
+                {learnError}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setLastLearnedMemory(null);
+                setLearnError(null);
+                setIsEditingLearned(false);
+              }}
+              className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded text-low transition-colors hover:text-high"
+              aria-label={isVi ? 'Đóng' : 'Dismiss'}
+            >
+              <XIcon className="size-3.5" />
+            </button>
+          </div>
+        )}
+      </div>
+    ) : undefined;
+
+  return (
+    <>
       <SessionChatBox<BaseCodingAgent>
         isCaptain={isCaptain}
         composerLocked={isBaseLocked}
         composerLockBanner={baseGuardBanner}
+        topBanner={learnedMemoryBanner}
         status={effectiveStatus}
         activity={agentActivity}
         animateRunningOutline={animateRunningOutline}

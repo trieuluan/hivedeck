@@ -1009,6 +1009,9 @@ fn is_chat_model(m: &ModelInfo) -> bool {
         "audio",
         "speech",
         "music",
+        "lyria",
+        "suno",
+        "udio",
         "vision",
     ])
 }
@@ -1908,5 +1911,58 @@ mod tests {
         assert!(coder.up_to_date);
         let planner = again.iter().find(|r| r.role == ComboRole::Planner).unwrap();
         assert!(planner.existing_models.is_none() && !planner.up_to_date);
+    }
+
+    #[test]
+    fn excludes_non_chat_music_and_media_models() {
+        let lyria_pro = model(
+            "openrouter/google/lyria-3-pro-preview",
+            "openrouter",
+            true,
+            false,
+            200_000,
+        );
+        let lyria_clip = model(
+            "openrouter/google/lyria-3-clip-preview",
+            "openrouter",
+            true,
+            false,
+            200_000,
+        );
+        assert!(!is_chat_model(&lyria_pro));
+        assert!(!is_chat_model(&lyria_clip));
+        assert!(!is_chat_model(&model(
+            "suno/suno-v4",
+            "suno",
+            false,
+            false,
+            32_000
+        )));
+        assert!(!is_chat_model(&model(
+            "udio/udio-1.5",
+            "udio",
+            false,
+            false,
+            32_000
+        )));
+
+        let mut models = catalog();
+        models.push(lyria_pro);
+        models.push(lyria_clip);
+
+        let health = provider_health(&[
+            (conn("openrouter", true, None), None),
+            (conn("claude", true, None), Some(usage(0.8))),
+            (conn("codex", true, None), Some(usage(0.8))),
+        ]);
+        let roles = suggest(&models, &health, &[], &HashSet::new());
+        for r in &roles {
+            assert!(
+                r.models.iter().all(|m| !m.id.contains("lyria")),
+                "non-chat lyria model leaked into {:?}: {:?}",
+                r.role,
+                r.models
+            );
+        }
     }
 }

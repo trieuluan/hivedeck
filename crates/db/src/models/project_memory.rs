@@ -1062,6 +1062,24 @@ impl ProjectMemory {
         .fetch_all(pool)
         .await
     }
+
+    pub async fn recent_project_issue_snippets(
+        pool: &SqlitePool,
+        project_id: Uuid,
+        limit: i64,
+    ) -> Result<Vec<(String, String, Option<String>)>, sqlx::Error> {
+        sqlx::query_as(
+            "SELECT simple_id, title, description
+             FROM issues
+             WHERE project_id = ?1
+             ORDER BY updated_at DESC
+             LIMIT ?2",
+        )
+        .bind(project_id)
+        .bind(limit)
+        .fetch_all(pool)
+        .await
+    }
 }
 
 pub fn render_project_memory_block(

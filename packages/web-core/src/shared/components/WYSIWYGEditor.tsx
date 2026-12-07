@@ -10,6 +10,7 @@ import {
   useEffect,
   type ReactNode,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { LexicalComposer } from '@lexical/react/LexicalComposer';
 import { RichTextPlugin } from '@lexical/react/LexicalRichTextPlugin';
 import { HistoryPlugin } from '@lexical/react/LexicalHistoryPlugin';
@@ -348,6 +349,19 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
       sessionId,
       repoId,
     });
+    const onChangeRef = useRef(onChange);
+    onChangeRef.current = onChange;
+    const onCmdEnterRef = useRef(onCmdEnter);
+    onCmdEnterRef.current = onCmdEnter;
+    const handleExecuteSlashCommand = useCallback((commandPrompt: string) => {
+      if (!onCmdEnterRef.current) return;
+      if (onChangeRef.current) {
+        flushSync(() => {
+          onChangeRef.current?.(commandPrompt);
+        });
+      }
+      onCmdEnterRef.current?.();
+    }, []);
     const listRecentRepos = useCallback(async () => repoApi.listRecent(), []);
     const getRepoById = useCallback(async (targetRepoId: string) => {
       try {
@@ -867,6 +881,11 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
                                 commands={slashCommandsQuery.commands}
                                 isInitialized={slashCommandsQuery.isInitialized}
                                 isDiscovering={slashCommandsQuery.discovering}
+                                onExecuteCommand={
+                                  onCmdEnter
+                                    ? handleExecuteSlashCommand
+                                    : undefined
+                                }
                               />
                             )}
                             <KeyboardCommandsPlugin
