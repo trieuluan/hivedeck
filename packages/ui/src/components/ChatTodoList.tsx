@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
-import { CaretDownIcon } from "@phosphor-icons/react";
-import { cn } from "../lib/cn";
+import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { CaretDownIcon } from '@phosphor-icons/react';
+import { cn } from '../lib/cn';
 
 export interface TodoItemLike {
   content: string;
@@ -16,43 +16,45 @@ interface ChatTodoListProps {
   onOpenWorkbench?: () => void;
 }
 
-type NormalizedTodoStatus =
-  | "completed"
-  | "in_progress"
-  | "cancelled"
-  | "failed"
-  | "pending";
+export type NormalizedTodoStatus =
+  | 'completed'
+  | 'in_progress'
+  | 'cancelled'
+  | 'failed'
+  | 'pending';
 
 const RING_RADIUS = 6.2;
 const RING_CIRCUMFERENCE = +(2 * Math.PI * RING_RADIUS).toFixed(2);
 const JUST_COMPLETED_DURATION_MS = 360;
 
-function normalizeTodoStatus(status?: string | null): NormalizedTodoStatus {
-  const s = (status || "").toLowerCase();
-  if (s === "completed" || s === "done") return "completed";
+export function normalizeTodoStatus(
+  status?: string | null
+): NormalizedTodoStatus {
+  const s = (status || '').toLowerCase();
+  if (s === 'completed' || s === 'done') return 'completed';
   if (
-    s === "in_progress" ||
-    s === "in-progress" ||
-    s === "active" ||
-    s === "running"
+    s === 'in_progress' ||
+    s === 'in-progress' ||
+    s === 'active' ||
+    s === 'running'
   ) {
-    return "in_progress";
+    return 'in_progress';
   }
-  if (s === "cancelled" || s === "canceled" || s === "skipped") {
-    return "cancelled";
+  if (s === 'cancelled' || s === 'canceled' || s === 'skipped') {
+    return 'cancelled';
   }
-  if (s === "failed" || s === "error") return "failed";
-  return "pending";
+  if (s === 'failed' || s === 'error') return 'failed';
+  return 'pending';
 }
 
-function MiniHexBeacon({ className }: { className?: string }) {
+export function MiniHexBeacon({ className }: { className?: string }) {
   return (
     <svg
       aria-hidden="true"
       data-testid="todo-mini-hex-beacon"
       viewBox="0 0 18 18"
       fill="none"
-      className={cn("size-4 overflow-visible text-brand", className)}
+      className={cn('size-4 overflow-visible text-brand', className)}
     >
       <g className="hd-todo-hex-ring">
         <polygon
@@ -72,7 +74,7 @@ function MiniHexBeacon({ className }: { className?: string }) {
   );
 }
 
-function RunningPill() {
+export function RunningPill() {
   return (
     <span className="hd-todo-running-pill inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 font-ibm-plex-mono text-[10px]">
       <span>đang chạy</span>
@@ -85,7 +87,7 @@ function RunningPill() {
   );
 }
 
-function HeaderProgressIcon({
+export function HeaderProgressIcon({
   percentage,
   allDone,
   hasFailed,
@@ -133,7 +135,7 @@ function HeaderProgressIcon({
       data-testid="todo-header-ring"
       viewBox="0 0 18 18"
       fill="none"
-      className={cn("size-4 shrink-0", hasFailed ? "text-error" : "text-brand")}
+      className={cn('size-4 shrink-0', hasFailed ? 'text-error' : 'text-brand')}
     >
       <circle
         cx="9"
@@ -160,8 +162,8 @@ function HeaderProgressIcon({
   );
 }
 
-function StepStatusIcon({ status }: { status: NormalizedTodoStatus }) {
-  if (status === "completed") {
+export function StepStatusIcon({ status }: { status: NormalizedTodoStatus }) {
+  if (status === 'completed') {
     return (
       <svg
         aria-hidden="true"
@@ -180,10 +182,10 @@ function StepStatusIcon({ status }: { status: NormalizedTodoStatus }) {
       </svg>
     );
   }
-  if (status === "in_progress") {
+  if (status === 'in_progress') {
     return <MiniHexBeacon />;
   }
-  if (status === "failed") {
+  if (status === 'failed') {
     return (
       <svg
         aria-hidden="true"
@@ -209,7 +211,7 @@ function StepStatusIcon({ status }: { status: NormalizedTodoStatus }) {
       </svg>
     );
   }
-  if (status === "cancelled") {
+  if (status === 'cancelled') {
     return (
       <svg
         aria-hidden="true"
@@ -253,16 +255,16 @@ export function ChatTodoList({
   updateCount,
   onOpenWorkbench,
 }: ChatTodoListProps) {
-  const { t } = useTranslation("tasks");
+  const { t } = useTranslation('tasks');
   const prevStatusesRef = useRef<NormalizedTodoStatus[]>([]);
   const [justCompleted, setJustCompleted] = useState<Set<number>>(
-    () => new Set(),
+    () => new Set()
   );
 
   const normalizedStatuses = todos.map((item) =>
-    normalizeTodoStatus(item.status),
+    normalizeTodoStatus(item.status)
   );
-  const statusSignature = normalizedStatuses.join("|");
+  const statusSignature = normalizedStatuses.join('|');
 
   useEffect(() => {
     const prev = prevStatusesRef.current;
@@ -270,8 +272,8 @@ export function ChatTodoList({
     normalizedStatuses.forEach((status, index) => {
       if (
         prev.length > index &&
-        prev[index] !== "completed" &&
-        status === "completed"
+        prev[index] !== 'completed' &&
+        status === 'completed'
       ) {
         newlyDone.push(index);
       }
@@ -290,12 +292,12 @@ export function ChatTodoList({
   }, [statusSignature]);
 
   const total = todos.length;
-  const completed = normalizedStatuses.filter((s) => s === "completed").length;
-  const hasFailed = normalizedStatuses.some((s) => s === "failed");
+  const completed = normalizedStatuses.filter((s) => s === 'completed').length;
+  const hasFailed = normalizedStatuses.some((s) => s === 'failed');
   const percentage = total > 0 ? Math.round((completed / total) * 100) : 0;
   const allDone = total > 0 && completed === total && !hasFailed;
   const activeTodo = todos.find(
-    (_, index) => normalizedStatuses[index] === "in_progress",
+    (_, index) => normalizedStatuses[index] === 'in_progress'
   );
 
   return (
@@ -307,7 +309,7 @@ export function ChatTodoList({
           role="button"
           tabIndex={0}
           onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
+            if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault();
               onToggle?.();
             }
@@ -319,17 +321,17 @@ export function ChatTodoList({
             hasFailed={hasFailed}
           />
           <span className="font-semibold text-high truncate">
-            {t("conversation.updatedTodos")}
+            {t('conversation.updatedTodos')}
           </span>
           {total > 0 && (
             <span
               className={cn(
-                "shrink-0 font-ibm-plex-mono text-[11px] transition-colors",
+                'shrink-0 font-ibm-plex-mono text-[11px] transition-colors',
                 allDone
-                  ? "text-success"
+                  ? 'text-success'
                   : hasFailed
-                    ? "text-error"
-                    : "hd-todo-accent-text",
+                    ? 'text-error'
+                    : 'hd-todo-accent-text'
               )}
             >
               {completed}/{total} ({percentage}%)
@@ -358,13 +360,13 @@ export function ChatTodoList({
           <button
             type="button"
             onClick={onToggle}
-            aria-label={expanded ? "Collapse steps" : "Expand steps"}
+            aria-label={expanded ? 'Collapse steps' : 'Expand steps'}
             className="text-low hover:text-normal p-0.5"
           >
             <CaretDownIcon
               className={cn(
-                "shrink-0 size-icon-base transition-transform duration-200",
-                expanded && "rotate-180",
+                'shrink-0 size-icon-base transition-transform duration-200',
+                expanded && 'rotate-180'
               )}
             />
           </button>
@@ -376,10 +378,10 @@ export function ChatTodoList({
           <div
             data-testid="todo-progress-fill"
             className={cn(
-              "hd-todo-rail-fill",
-              allDone && "is-done",
-              hasFailed && !allDone && "is-error",
-              !allDone && !hasFailed && Boolean(activeTodo) && "is-active",
+              'hd-todo-rail-fill',
+              allDone && 'is-done',
+              hasFailed && !allDone && 'is-error',
+              !allDone && !hasFailed && Boolean(activeTodo) && 'is-active'
             )}
             style={{ width: `${percentage}%` }}
           />
@@ -388,7 +390,7 @@ export function ChatTodoList({
 
       {activeTodo && (
         <div
-          className={cn("hd-todo-collapse", expanded && "is-collapsed")}
+          className={cn('hd-todo-collapse', expanded && 'is-collapsed')}
           aria-hidden={expanded}
         >
           <div className="hd-todo-collapse-inner">
@@ -398,7 +400,7 @@ export function ChatTodoList({
                   <MiniHexBeacon />
                 </span>
                 <span className="truncate">
-                  Đang làm:{" "}
+                  Đang làm:{' '}
                   <span className="font-medium text-high">
                     {activeTodo.content}
                   </span>
@@ -412,20 +414,20 @@ export function ChatTodoList({
 
       {todos.length > 0 && (
         <div
-          className={cn("hd-todo-collapse", !expanded && "is-collapsed")}
+          className={cn('hd-todo-collapse', !expanded && 'is-collapsed')}
           aria-hidden={!expanded}
         >
           <div className="hd-todo-collapse-inner">
             <ul className="mt-2 space-y-1.5">
               {todos.map((todo, index) => {
-                const norm = normalizedStatuses[index] ?? "pending";
+                const norm = normalizedStatuses[index] ?? 'pending';
                 const isJustCompleted = justCompleted.has(index);
                 return (
                   <li
                     key={`${todo.content}-${index}`}
                     className={cn(
-                      "flex items-start gap-2",
-                      isJustCompleted && "is-just-completed",
+                      'flex items-start gap-2',
+                      isJustCompleted && 'is-just-completed'
                     )}
                   >
                     <span className="pt-0.5 h-4 w-4 flex items-center justify-center shrink-0">
@@ -433,15 +435,15 @@ export function ChatTodoList({
                     </span>
                     <span
                       className={cn(
-                        "flex-1 min-w-0 leading-5 break-words",
-                        norm === "completed" && "text-low",
-                        norm === "cancelled" && "text-low opacity-75",
-                        norm === "in_progress" && "font-medium text-high",
-                        norm === "failed" && "text-error",
-                        norm === "pending" && "text-normal",
+                        'flex-1 min-w-0 leading-5 break-words',
+                        norm === 'completed' && 'text-low',
+                        norm === 'cancelled' && 'text-low opacity-75',
+                        norm === 'in_progress' && 'font-medium text-high',
+                        norm === 'failed' && 'text-error',
+                        norm === 'pending' && 'text-normal'
                       )}
                     >
-                      {norm === "completed" || norm === "cancelled" ? (
+                      {norm === 'completed' || norm === 'cancelled' ? (
                         <span
                           data-testid="todo-strike-text"
                           className="hd-todo-strike"
@@ -452,13 +454,13 @@ export function ChatTodoList({
                         todo.content
                       )}
                     </span>
-                    {norm === "in_progress" && <RunningPill />}
-                    {norm === "cancelled" && (
+                    {norm === 'in_progress' && <RunningPill />}
+                    {norm === 'cancelled' && (
                       <span className="shrink-0 font-ibm-plex-mono text-[10px] text-low pt-0.5">
                         bỏ qua
                       </span>
                     )}
-                    {norm === "failed" && (
+                    {norm === 'failed' && (
                       <span className="shrink-0 font-ibm-plex-mono text-[10px] text-error pt-0.5">
                         lỗi
                       </span>

@@ -29,6 +29,7 @@ import { getLatestConfigFromProcesses } from '@/shared/lib/executor';
 import { WorkspaceMcpSelector } from './WorkspaceMcpSelector';
 import { UniversalPlanToggle } from './UniversalPlanToggle';
 import { usePlanWorkbenchSync } from '@/pages/workspaces/usePlanWorkbenchSync';
+import { openInWorkbench } from '@/shared/stores/useWorkbenchInspectorStore';
 import {
   buildInterruptedPlanContinuationPrompt,
   buildPlanApprovalFollowUpPrompt,
@@ -603,7 +604,23 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
   const isInEditMode = editContext.isInEditMode;
 
   // Get todos from entries
-  const { todos, inProgressTodo } = useTodos(entries);
+  const { todos, inProgressTodo, snapshots } = useTodos(entries);
+
+  const handleOpenTodosWorkbench = useCallback(() => {
+    if (!workspaceId || todos.length === 0) return;
+    const latestKey =
+      snapshots[snapshots.length - 1]?.key ??
+      `toolbar-todos:${sessionId ?? workspaceId}`;
+    openInWorkbench(workspaceId, {
+      type: 'todos',
+      payload: {
+        expansionKey: latestKey,
+        todos,
+        snapshots,
+        sessionId,
+      },
+    });
+  }, [sessionId, snapshots, todos, workspaceId]);
 
   // Review comments context (optional - only available when ReviewProvider wraps this)
   const reviewContext = useReviewOptional();
@@ -1901,6 +1918,9 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
         agent={effectiveExecutor}
         todos={todos}
         inProgressTodo={inProgressTodo}
+        onOpenTodosWorkbench={
+          workspaceId && todos.length > 0 ? handleOpenTodosWorkbench : undefined
+        }
         executor={
           needsExecutorSelection
             ? {

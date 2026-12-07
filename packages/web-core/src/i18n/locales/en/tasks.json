@@ -110,7 +110,7 @@
     "queuedMessage": "Message queued - will execute when current run finishes"
   },
   "todoPopup": {
-    "title": "Tasks",
+    "title": "Task Progress",
     "progress": "{{completed}}/{{total}} completed",
     "noTasks": "No tasks"
   },

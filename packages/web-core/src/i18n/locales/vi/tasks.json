@@ -110,7 +110,7 @@
     "queuedMessage": "Tin nhắn đang chờ — sẽ chạy khi lượt hiện tại xong"
   },
   "todoPopup": {
-    "title": "Task",
+    "title": "Tiến độ Task",
     "progress": "Xong {{completed}}/{{total}}",
     "noTasks": "Không có task"
   },

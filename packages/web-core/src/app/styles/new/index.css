@@ -830,6 +830,27 @@ body.dnd-dragging * {
   animation: hd-todo-rail-sweep 1.75s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
+.hd-todo-seg-active {
+  position: relative;
+  overflow: hidden;
+  background: hsl(var(--brand, 25 82% 54%) / 0.28);
+  box-shadow: 0 0 0 1px hsl(var(--brand, 25 82% 54%) / 0.44) inset;
+}
+
+.hd-todo-seg-active::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 55%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.62),
+    transparent
+  );
+  animation: hd-todo-rail-sweep 1.65s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
 .hd-todo-ring-arc {
   transition:
     stroke-dashoffset 460ms cubic-bezier(0.16, 1, 0.3, 1),
@@ -921,6 +942,7 @@ body.dnd-dragging * {
   .hd-todo-hex-core,
   .hd-todo-dot,
   .hd-todo-rail-fill.is-active::after,
+  .hd-todo-seg-active::after,
   .hd-todo-ring-done,
   .is-just-completed .hd-todo-check,
   .is-just-completed .hd-todo-strike,
@@ -928,7 +950,8 @@ body.dnd-dragging * {
     animation: none !important;
   }
 
-  .hd-todo-rail-fill.is-active::after {
+  .hd-todo-rail-fill.is-active::after,
+  .hd-todo-seg-active::after {
     display: none;
   }
 

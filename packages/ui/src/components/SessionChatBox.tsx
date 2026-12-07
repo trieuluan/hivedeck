@@ -43,6 +43,7 @@ import { PrimaryButton } from './PrimaryButton';
 import type { LocalAttachmentMetadata } from './WorkspaceContext';
 import { ToolbarDropdown, ToolbarIconButton } from './Toolbar';
 import { ContextUsageGauge, type ContextUsageInfo } from './ContextUsageGauge';
+import { MiniHexBeacon } from './ChatTodoList';
 import { TodoProgressPopup, type TodoProgressItem } from './TodoProgressPopup';
 import {
   AskUserQuestionBanner,
@@ -226,6 +227,7 @@ interface SessionChatBoxProps<TExecutor extends string = string> {
   activity?: AgentActivity | null;
   todos?: TodoProgressItem[];
   inProgressTodo?: TodoProgressItem | null;
+  onOpenTodosWorkbench?: () => void;
   localAttachments?: LocalAttachmentMetadata[];
   onPrCommentClick?: () => void;
   onViewCode?: () => void;
@@ -310,6 +312,7 @@ export function SessionChatBox<TExecutor extends string = string>({
   activity: _activity,
   todos,
   inProgressTodo,
+  onOpenTodosWorkbench,
   localAttachments,
   onPrCommentClick,
   onViewCode,
@@ -348,6 +351,7 @@ export function SessionChatBox<TExecutor extends string = string>({
   })}`;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const askQuestionBannerRef = useRef<AskUserQuestionBannerHandle>(null);
+  const [todoPopupOpen, setTodoPopupOpen] = useState(false);
 
   const wasCompactingRef = useRef(false);
   const preCompactPercentRef = useRef<number | undefined>(undefined);
@@ -1036,10 +1040,15 @@ export function SessionChatBox<TExecutor extends string = string>({
           {!isNewSessionMode && (
             <>
               {isRunning && inProgressTodo ? (
-                <span className="text-sm flex items-center gap-1 min-w-0">
-                  <SpinnerIcon className="size-icon-sm animate-spin flex-shrink-0" />
+                <button
+                  type="button"
+                  onClick={() => setTodoPopupOpen(true)}
+                  className="inline-flex min-w-0 items-center gap-1.5 rounded px-1 py-0.5 text-xs text-high hover:bg-secondary/70 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand"
+                  title={inProgressTodo.content}
+                >
+                  <MiniHexBeacon className="size-3.5 shrink-0" />
                   <span className="truncate">{inProgressTodo.content}</span>
-                </span>
+                </button>
               ) : (
                 <>
                   {stats?.hasConflicts && (
@@ -1154,7 +1163,12 @@ export function SessionChatBox<TExecutor extends string = string>({
             </>
           )}
           {/* Todo progress popup - always rendered, disabled when no todos */}
-          <TodoProgressPopup todos={todos ?? []} />
+          <TodoProgressPopup
+            todos={todos ?? []}
+            open={todoPopupOpen}
+            onOpenChange={setTodoPopupOpen}
+            onOpenWorkbench={onOpenTodosWorkbench}
+          />
           {supportsContextUsage && (
             <ContextUsageGauge
               tokenUsageInfo={tokenUsageInfo}
