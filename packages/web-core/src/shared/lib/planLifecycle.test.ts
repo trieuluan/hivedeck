@@ -226,4 +226,66 @@ describe('planLifecycle', () => {
       })
     ).toBe('stopped');
   });
+
+  it('keeps unapproved Plan-First cards in awaiting_approval despite mockup artifacts, screenshot commands, and exit_plan_mode', () => {
+    const entries: PatchTypeWithKey[] = [
+      makeToolEntry('edit-plan', 'write_to_file', {
+        action: 'file_edit',
+        path: '/Users/louis/.hivedeck/artifacts/p1/i1/plan.md',
+        changes: [],
+      }),
+      makeToolEntry('edit-mockup', 'write_to_file', {
+        action: 'file_edit',
+        path: '/Users/louis/.hivedeck/artifacts/p1/i1/mockup.html',
+        changes: [],
+      }),
+      makeToolEntry('cmd-shot', 'run_command', {
+        action: 'command_run',
+        command: 'node scripts/screenshot.mjs',
+        result: null,
+      }),
+      makeToolEntry('todo-plan', 'update_steps', {
+        action: 'todo_management',
+        todos: Array.from({ length: 5 }, (_, idx) => ({
+          content: `Plan step ${idx + 1}`,
+          status: 'completed',
+          priority: null,
+        })),
+        operation: 'update',
+      }),
+      makeToolEntry('exit-1', 'exit_plan_mode', {
+        action: 'plan_presentation',
+        plan: 'Ready for review',
+      }),
+    ];
+
+    const summary = computeWorkspacePlanExecutionSummary({
+      entries,
+      processes: [{ run_reason: 'codingagent', status: 'completed' }],
+    });
+
+    expect(
+      resolvePlanLifecycleStage({
+        isAttemptRunning: false,
+        isInternalHandoff: true,
+        isPendingToolApproval: false,
+        isPlanApproved: false,
+        planWorkflowStatus: 'awaiting_approval',
+        diffFilesChanged: 0,
+        executionSummary: summary,
+      })
+    ).toBe('awaiting_approval');
+
+    expect(
+      resolvePlanLifecycleStage({
+        isAttemptRunning: false,
+        isInternalHandoff: true,
+        isPendingToolApproval: false,
+        isPlanApproved: true,
+        planWorkflowStatus: 'approved',
+        diffFilesChanged: 0,
+        executionSummary: summary,
+      })
+    ).toBe('completed');
+  });
 });

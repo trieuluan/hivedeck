@@ -574,6 +574,7 @@ function InlineArtifactDocViewer({
     diffFilesChanged: diffStats.files_changed,
     executionSummary,
   });
+  const isFinishingPlanTurn = isAttemptRunning && !isPendingToolApproval;
   const qaArtifactsCount = useMemo(
     () => artifactFiles.filter((f) => f.path !== tab.path).length,
     [artifactFiles, tab.path]
@@ -881,11 +882,16 @@ function InlineArtifactDocViewer({
                   </button>
                   <button
                     type="button"
+                    disabled={isFinishingPlanTurn || isStartingExecution}
                     onClick={handleApproveAndExecute}
-                    className="inline-flex h-7 items-center gap-1 rounded border border-emerald-500/50 bg-emerald-500/20 px-2.5 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/30 transition-colors"
+                    className="inline-flex h-7 items-center gap-1 rounded border border-emerald-500/50 bg-emerald-500/20 px-2.5 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/30 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <CheckIcon className="size-3.5" weight="bold" />
-                    <span>✅ Duyệt &amp; Thực thi ngay</span>
+                    <span>
+                      {isFinishingPlanTurn
+                        ? 'Đang hoàn tất Plan…'
+                        : '✅ Duyệt & Thực thi ngay'}
+                    </span>
                   </button>
                 </>
               )}

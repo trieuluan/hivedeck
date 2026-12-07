@@ -1,11 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { getPlanWorkflowMeta, isPlanArtifactPath } from './planWorkflow';
+import {
+  getPlanWorkflowMeta,
+  isHivedeckArtifactFilePath,
+  isPlanArtifactPath,
+} from './planWorkflow';
 
 describe('planWorkflow', () => {
   it('returns null when extensionMetadata has no enabled plan_workflow', () => {
     expect(getPlanWorkflowMeta(null)).toBeNull();
     expect(getPlanWorkflowMeta({})).toBeNull();
-    expect(getPlanWorkflowMeta({ plan_workflow: { enabled: false } })).toBeNull();
+    expect(
+      getPlanWorkflowMeta({ plan_workflow: { enabled: false } })
+    ).toBeNull();
   });
 
   it('normalizes valid plan_workflow metadata and defaults invalid status to planning', () => {
@@ -45,5 +51,22 @@ describe('planWorkflow', () => {
     expect(isPlanArtifactPath('plan.md?v=123')).toBe(true);
     expect(isPlanArtifactPath('mockup.html')).toBe(false);
     expect(isPlanArtifactPath('README.md')).toBe(false);
+  });
+
+  it('recognizes HiveDeck artifact files separately from repo source files', () => {
+    expect(isHivedeckArtifactFilePath('plan.md')).toBe(true);
+    expect(isHivedeckArtifactFilePath('mockup.html')).toBe(true);
+    expect(
+      isHivedeckArtifactFilePath(
+        '/Users/louis/.hivedeck/artifacts/p1/i1/mockup-desktop-1440.png'
+      )
+    ).toBe(true);
+    expect(
+      isHivedeckArtifactFilePath('$HIVEDECK_ARTIFACTS_DIR/mockup.html')
+    ).toBe(true);
+    expect(isHivedeckArtifactFilePath('desktop/ui/app.js')).toBe(false);
+    expect(isHivedeckArtifactFilePath('src/components/MockupView.tsx')).toBe(
+      false
+    );
   });
 });

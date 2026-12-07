@@ -62,6 +62,15 @@ import {
   useShowAdvanced,
   useUiPreferencesStore,
 } from '@/shared/stores/useUiPreferencesStore';
+import { openInWorkbench } from '@/shared/stores/useWorkbenchInspectorStore';
+import {
+  getPlanWorkflowMeta,
+  isPlanArtifactPath,
+} from '@/shared/lib/planWorkflow';
+import {
+  isCancelledStatusName,
+  isDoneStatus,
+} from '@/features/kanban/model/useCollapsedStatuses';
 import { useIssueAttachments } from '@/shared/hooks/useIssueAttachments';
 import { attachmentsApi } from '@/shared/lib/api';
 import { ConfirmDialog } from '@vibe/ui/components/ConfirmDialog';
@@ -272,6 +281,7 @@ export function KanbanIssuePanelContainer({
       description?: string | null;
       tagIds?: string[];
       createDraftWorkspace?: boolean;
+      planFirst?: boolean;
     }) => {
       if (!kanbanCreateMode || !issueComposerKey) {
         return;
@@ -375,6 +385,7 @@ export function KanbanIssuePanelContainer({
       priority: kanbanCreateDefaultPriority ?? null,
       tagIds: [],
       createDraftWorkspace: createDraftWorkspaceByDefault,
+      planFirst: false,
     }),
     [
       defaultStatusId,
@@ -757,6 +768,7 @@ export function KanbanIssuePanelContainer({
           createDraftWorkspace:
             composerDraft.createDraftWorkspace ??
             createModeDefaults.createDraftWorkspace,
+          planFirst: composerDraft.planFirst ?? false,
         };
         restoredFromScratch = true;
       } else {
@@ -1000,6 +1012,14 @@ export function KanbanIssuePanelContainer({
                 },
               }
             : {}),
+          ...(displayData.planFirst
+            ? {
+                plan_workflow: {
+                  enabled: true,
+                  status: 'planning',
+                },
+              }
+            : {}),
         };
 
         const { persisted } = insertIssue({
@@ -1186,6 +1206,97 @@ export function KanbanIssuePanelContainer({
     });
   }, [selectedKanbanIssueId, projectId]);
 
+  const selectedStatus = useMemo(
+    () =>
+      selectedIssue
+        ? (statuses.find((s) => s.id === selectedIssue.status_id) ?? null)
+        : null,
+    [selectedIssue, statuses]
+  );
+
+  const isSelectedIssueFinished = selectedStatus
+    ? isDoneStatus(selectedStatus) || isCancelledStatusName(selectedStatus.name)
+    : false;
+
+  const selectedPlanWorkflow = useMemo(
+    () => getPlanWorkflowMeta(selectedIssue?.extension_metadata),
+    [selectedIssue?.extension_metadata]
+  );
+
+  const panelPlanWorkflowStatus =
+    mode === 'edit' && selectedPlanWorkflow?.enabled && !isSelectedIssueFinished
+      ? selectedPlanWorkflow.status
+      : null;
+
+  const canTogglePlanFirst =
+    mode === 'edit' &&
+    Boolean(selectedIssue) &&
+    !isSelectedIssueFinished &&
+    selectedPlanWorkflow?.status !== 'approved';
+
+  const issuePlanArtifact = useMemo(() => {
+    if (!selectedKanbanIssueId) return null;
+    const list = artifacts?.[selectedKanbanIssueId] ?? [];
+    return (
+      list.find((a) => /(^|\/)plan\.md$/i.test(a.path)) ??
+      list.find((a) => isPlanArtifactPath(a.path)) ??
+      null
+    );
+  }, [artifacts, selectedKanbanIssueId]);
+
+  const handleTogglePlanFirst = useCallback(
+    (enabled: boolean) => {
+      if (!selectedKanbanIssueId || !selectedIssue) return;
+      const base = asJsonObject(selectedIssue.extension_metadata) ?? {};
+      updateIssue(selectedKanbanIssueId, {
+        extension_metadata: {
+          ...base,
+          plan_workflow: enabled
+            ? {
+                enabled: true,
+                status: issuePlanArtifact ? 'awaiting_approval' : 'planning',
+                ...(issuePlanArtifact?.path
+                  ? { plan_path: issuePlanArtifact.path }
+                  : {}),
+              }
+            : { enabled: false },
+        },
+      });
+    },
+    [issuePlanArtifact, selectedIssue, selectedKanbanIssueId, updateIssue]
+  );
+
+  const reviewLocalWorkspaceId = useMemo(() => {
+    if (!selectedKanbanIssueId) return null;
+    const linked = getWorkspacesForIssue(selectedKanbanIssueId).filter(
+      (w) =>
+        Boolean(w.local_workspace_id) &&
+        localWorkspaceIds.has(w.local_workspace_id!)
+    );
+    const preferred = linked.find((w) => !w.archived) ?? linked[0];
+    return preferred?.local_workspace_id ?? null;
+  }, [getWorkspacesForIssue, localWorkspaceIds, selectedKanbanIssueId]);
+
+  const handleOpenPlanReview = useCallback(() => {
+    if (!reviewLocalWorkspaceId || !selectedKanbanIssueId) return;
+    if (issuePlanArtifact) {
+      openInWorkbench(reviewLocalWorkspaceId, {
+        type: 'artifact',
+        issueId: selectedKanbanIssueId,
+        path: issuePlanArtifact.path,
+        name: issuePlanArtifact.name,
+        mime: issuePlanArtifact.mime,
+        sizeBytes: issuePlanArtifact.size,
+      });
+    }
+    appNavigation.goToWorkspace(reviewLocalWorkspaceId);
+  }, [
+    appNavigation,
+    issuePlanArtifact,
+    reviewLocalWorkspaceId,
+    selectedKanbanIssueId,
+  ]);
+
   // Loading state
   const isLoading = projectLoading;
   const isResolvingExpectedIssue =
@@ -1226,6 +1337,12 @@ export function KanbanIssuePanelContainer({
       onFormChange={handlePropertyChange}
       statuses={sortedStatuses}
       tags={tags}
+      planWorkflowStatus={panelPlanWorkflowStatus}
+      canTogglePlanFirst={canTogglePlanFirst}
+      onTogglePlanFirst={handleTogglePlanFirst}
+      onOpenPlanReview={
+        reviewLocalWorkspaceId ? handleOpenPlanReview : undefined
+      }
       issueId={selectedKanbanIssueId}
       parentIssue={parentIssue}
       onParentIssueClick={handleParentIssueClick}

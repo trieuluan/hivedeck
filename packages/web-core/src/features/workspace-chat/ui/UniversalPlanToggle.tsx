@@ -12,6 +12,8 @@ interface UniversalPlanToggleProps {
   onOverrideChange: (partial: Partial<ExecutorConfig>) => void;
   variantOptions?: string[];
   onVariantChange?: (variant: string | null) => void;
+  issuePlanFirstActive?: boolean;
+  onIssuePlanFirstChange?: (enabled: boolean) => void;
   disabled?: boolean;
 }
 
@@ -22,6 +24,8 @@ export function UniversalPlanToggle({
   onOverrideChange,
   variantOptions,
   onVariantChange,
+  issuePlanFirstActive = false,
+  onIssuePlanFirstChange,
   disabled = false,
 }: UniversalPlanToggleProps) {
   const isStoredPlan = useUniversalPlanStore((s) =>
@@ -41,7 +45,12 @@ export function UniversalPlanToggle({
   const isNativePlan =
     supportsNative &&
     executorConfig?.permission_policy === PermissionPolicy.PLAN;
-  const isActive = isNativePlan || isStoredPlan;
+  const isVariantPlan = !supportsNative && executorConfig?.variant === 'PLAN';
+  const isActive =
+    isNativePlan ||
+    isVariantPlan ||
+    Boolean(issuePlanFirstActive) ||
+    isStoredPlan;
 
   const handleToggle = () => {
     if (disabled) return;
@@ -54,12 +63,13 @@ export function UniversalPlanToggle({
             ? PermissionPolicy.SUPERVISED
             : PermissionPolicy.AUTO;
         onOverrideChange({ permission_policy: restored });
-      } else if (supportsPlanVariant && executorConfig?.variant === 'PLAN') {
+      } else if (!supportsNative && executorConfig?.variant === 'PLAN') {
         const restoredVariant =
           previousVariant ??
           (variantOptions?.includes('DEFAULT') ? 'DEFAULT' : null);
         onVariantChange?.(restoredVariant);
       }
+      onIssuePlanFirstChange?.(false);
     } else {
       setPlanMode(
         workspaceId,
@@ -72,6 +82,7 @@ export function UniversalPlanToggle({
       } else if (supportsPlanVariant) {
         onVariantChange?.('PLAN');
       }
+      onIssuePlanFirstChange?.(true);
     }
   };
 

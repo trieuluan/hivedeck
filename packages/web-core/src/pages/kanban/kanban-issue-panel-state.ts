@@ -64,6 +64,7 @@ export function createBlankCreateFormData(
     priority: null,
     tagIds: [],
     createDraftWorkspace: createDraftWorkspaceByDefault,
+    planFirst: false,
   };
 }
 
@@ -174,6 +175,7 @@ export function selectDisplayData({
     priority: selectedIssue?.priority ?? null,
     tagIds: currentTagIds,
     createDraftWorkspace: false,
+    planFirst: false,
   };
 }
 
@@ -201,6 +203,8 @@ export function selectIsCreateDraftDirty({
       createModeDefaults.tagIds
     ) ||
     state.createFormData.createDraftWorkspace !==
-      createModeDefaults.createDraftWorkspace
+      createModeDefaults.createDraftWorkspace ||
+    Boolean(state.createFormData.planFirst) !==
+      Boolean(createModeDefaults.planFirst)
   );
 }

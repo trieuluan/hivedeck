@@ -165,9 +165,13 @@ export function usePlanWorkbenchSync({
     if (!workspaceId || !latestMilestone || planArtifact) return;
 
     const planWorkflow = getPlanWorkflowMeta(linkedIssue?.extension_metadata);
+    const isUnapprovedIssuePlanFirst = Boolean(
+      planWorkflow?.enabled && planWorkflow.status !== 'approved'
+    );
     const planFlowTabId = `plan-flow:${sessionId ?? workspaceId}`;
     const resolvedPlanStatus: 'pending_approval' | 'approved' | 'handed_off' =
-      latestMilestone.semanticKind === 'exit_approval'
+      latestMilestone.semanticKind === 'exit_approval' ||
+      isUnapprovedIssuePlanFirst
         ? isInlineApprovedLocally || planWorkflow?.status === 'approved'
           ? 'approved'
           : 'pending_approval'
@@ -208,7 +212,8 @@ export function usePlanWorkbenchSync({
     }
 
     const shouldAutoOpenInline =
-      latestMilestone.semanticKind === 'exit_approval' &&
+      (latestMilestone.semanticKind === 'exit_approval' ||
+        isUnapprovedIssuePlanFirst) &&
       (latestMilestone.status.status === 'pending_approval' ||
         planWorkflow?.status === 'awaiting_approval' ||
         (!isInlineApprovedLocally &&
@@ -255,9 +260,17 @@ export function usePlanWorkbenchSync({
 
   // 3. Flip single-card Plan-First metadata from `planning` -> `awaiting_approval`
   useEffect(() => {
-    if (!linkedIssue || isAttemptRunning || !planArtifact) return;
+    if (!linkedIssue) return;
     const wf = getPlanWorkflowMeta(linkedIssue.extension_metadata);
     if (!wf || wf.status !== 'planning') return;
+    const readyToPromote =
+      (!isAttemptRunning && Boolean(planArtifact || latestMilestone)) ||
+      Boolean(
+        latestMilestone &&
+          (latestMilestone.status.status === 'pending_approval' ||
+            pendingApproval)
+      );
+    if (!readyToPromote) return;
     if (markedAwaitingIssueIdRef.current === linkedIssue.id) return;
     markedAwaitingIssueIdRef.current = linkedIssue.id;
 
@@ -267,7 +280,7 @@ export function usePlanWorkbenchSync({
           plan_workflow: {
             enabled: true,
             status: 'awaiting_approval',
-            plan_path: planArtifact.path,
+            plan_path: planArtifact?.path ?? 'plan.md',
           },
         },
       })
@@ -279,5 +292,12 @@ export function usePlanWorkbenchSync({
       .catch(() => {
         markedAwaitingIssueIdRef.current = null;
       });
-  }, [isAttemptRunning, linkedIssue, planArtifact, queryClient]);
+  }, [
+    isAttemptRunning,
+    latestMilestone,
+    linkedIssue,
+    pendingApproval,
+    planArtifact,
+    queryClient,
+  ]);
 }

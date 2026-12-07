@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useDropzone } from 'react-dropzone';
 import {
   type AskUserQuestionItem,
@@ -891,13 +891,83 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     );
   }, [remoteWorkspaces, workspaceId]);
 
+  const { data: linkedIssue } = useQuery({
+    queryKey: ['issue', linkedIssueId],
+    queryFn: () => kanbanApi.getIssue(linkedIssueId!),
+    enabled: Boolean(linkedIssueId),
+  });
+
+  const linkedPlanWorkflow = useMemo(
+    () => getPlanWorkflowMeta(linkedIssue?.extension_metadata),
+    [linkedIssue?.extension_metadata]
+  );
+
+  const isIssuePlanFirstActive = Boolean(
+    linkedPlanWorkflow?.enabled && linkedPlanWorkflow.status !== 'approved'
+  );
+
+  const handleIssuePlanFirstChange = useCallback(
+    (enabled: boolean) => {
+      if (!linkedIssueId) return;
+      if (enabled) {
+        if (linkedPlanWorkflow?.status === 'approved') return;
+        const nextStatus =
+          linkedPlanWorkflow?.status === 'awaiting_approval'
+            ? 'awaiting_approval'
+            : 'planning';
+        void kanbanApi
+          .updateIssue(linkedIssueId, {
+            extension_metadata: {
+              plan_workflow: {
+                enabled: true,
+                status: nextStatus,
+                ...(linkedPlanWorkflow?.plan_path
+                  ? { plan_path: linkedPlanWorkflow.plan_path }
+                  : {}),
+              },
+            },
+          })
+          .then(() => {
+            void queryClient.invalidateQueries({
+              queryKey: ['issue', linkedIssueId],
+            });
+          });
+      } else if (
+        linkedPlanWorkflow?.enabled &&
+        linkedPlanWorkflow.status !== 'approved'
+      ) {
+        void kanbanApi
+          .updateIssue(linkedIssueId, {
+            extension_metadata: {
+              plan_workflow: { enabled: false },
+            },
+          })
+          .then(() => {
+            void queryClient.invalidateQueries({
+              queryKey: ['issue', linkedIssueId],
+            });
+          });
+      }
+    },
+    [
+      linkedIssueId,
+      linkedPlanWorkflow?.enabled,
+      linkedPlanWorkflow?.plan_path,
+      linkedPlanWorkflow?.status,
+      queryClient,
+    ]
+  );
+
   const handleSend = useCallback(async () => {
     const isUniversalPlanOn =
       !isCaptain &&
       Boolean(workspaceId) &&
       (useUniversalPlanStore.getState().planModeByWorkspace[workspaceId!] ||
+        isIssuePlanFirstActive ||
         (executorSupportsNativePlanPolicy(effectiveExecutor) &&
-          executorConfig?.permission_policy === PermissionPolicy.PLAN));
+          executorConfig?.permission_policy === PermissionPolicy.PLAN) ||
+        (!executorSupportsNativePlanPolicy(effectiveExecutor) &&
+          executorConfig?.variant === 'PLAN'));
     const planContextBlock =
       isUniversalPlanOn && !executorSupportsNativePlanPolicy(effectiveExecutor)
         ? buildPlanModeInstructionBlock()
@@ -928,8 +998,10 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
   }, [
     isCaptain,
     workspaceId,
+    isIssuePlanFirstActive,
     effectiveExecutor,
     executorConfig?.permission_policy,
+    executorConfig?.variant,
     onScrollToBottom,
     send,
     localMessage,
@@ -1437,6 +1509,9 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
             perform_git_reset: null,
           });
           onScrollToBottom('auto');
+        } else if (isAttemptRunning && nextExecutorConfig) {
+          await queueMessage(followUpPrompt, nextExecutorConfig);
+          onScrollToBottom('auto');
         }
       })();
     };
@@ -1464,6 +1539,7 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     pendingApproval?.approvalId,
     pendingApproval?.executionProcessId,
     queryClient,
+    queueMessage,
     sessionId,
     setExecutorOverrides,
     setSelectedVariant,
@@ -1754,6 +1830,10 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
                 onOverrideChange={setExecutorOverrides}
                 variantOptions={variantOptions}
                 onVariantChange={setSelectedVariant}
+                issuePlanFirstActive={isIssuePlanFirstActive}
+                onIssuePlanFirstChange={
+                  linkedIssueId ? handleIssuePlanFirstChange : undefined
+                }
                 disabled={isAttemptRunning}
               />
               <WorkspaceMcpSelector

@@ -1,6 +1,9 @@
 import type { PatchTypeWithKey } from '@/shared/hooks/useConversationHistory/types';
 import { extractTodoSnapshots } from '@/features/workspace-chat/model/hooks/useTodos';
-import { isPlanArtifactPath } from '@/shared/lib/planWorkflow';
+import {
+  isHivedeckArtifactFilePath,
+  isPlanArtifactPath,
+} from '@/shared/lib/planWorkflow';
 import type { TodoInspectorPayload } from '@/shared/stores/useWorkbenchInspectorStore';
 
 export type PlanLifecycleStage =
@@ -81,7 +84,8 @@ export function computeWorkspacePlanExecutionSummary(opts: {
       if (et.type !== 'tool_use') continue;
       const action = et.action_type;
       if (
-        (action.action === 'file_edit' && !isPlanArtifactPath(action.path)) ||
+        (action.action === 'file_edit' &&
+          !isHivedeckArtifactFilePath(action.path)) ||
         action.action === 'command_run' ||
         action.action === 'task_create'
       ) {
@@ -139,17 +143,20 @@ export function resolvePlanLifecycleStage(opts: {
     return 'awaiting_approval';
   }
 
+  const isUnapprovedPlanFirst =
+    !opts.isPlanApproved &&
+    (opts.planWorkflowStatus === 'planning' ||
+      opts.planWorkflowStatus === 'awaiting_approval');
+
   if (opts.isStartingExecution || opts.isAttemptRunning) {
-    if (
-      !opts.isStartingExecution &&
-      !opts.isInternalHandoff &&
-      !opts.isPlanApproved &&
-      !opts.executionSummary?.hasExecutionWorkAfterPlan &&
-      opts.planWorkflowStatus === 'planning'
-    ) {
+    if (!opts.isStartingExecution && isUnapprovedPlanFirst) {
       return 'awaiting_approval';
     }
     return 'running';
+  }
+
+  if (isUnapprovedPlanFirst) {
+    return 'awaiting_approval';
   }
 
   const hasImplementationOccurred =

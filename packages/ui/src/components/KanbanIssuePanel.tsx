@@ -57,6 +57,7 @@ export interface IssueFormData {
   priority: IssuePriority | null;
   tagIds: string[];
   createDraftWorkspace: boolean;
+  planFirst?: boolean;
 }
 
 export interface LinkedPullRequest extends IssueTagsLinkedPullRequest {}
@@ -167,6 +168,10 @@ export interface KanbanIssuePanelProps {
   renderCommentsSection?: (issueId: string) => ReactNode;
   renderArtifactsSection?: (issueId: string) => ReactNode;
   artifactCount?: number;
+  planWorkflowStatus?: 'planning' | 'awaiting_approval' | 'approved' | null;
+  canTogglePlanFirst?: boolean;
+  onTogglePlanFirst?: (enabled: boolean) => void;
+  onOpenPlanReview?: () => void;
 }
 
 export function KanbanIssuePanel({
@@ -212,6 +217,10 @@ export function KanbanIssuePanel({
   renderArtifactsSection,
   artifactCount,
   initialTab = 'details',
+  planWorkflowStatus = null,
+  canTogglePlanFirst = false,
+  onTogglePlanFirst,
+  onOpenPlanReview,
 }: KanbanIssuePanelProps) {
   const { t } = useTranslation('common');
   const isCreateMode = mode === 'create';
@@ -354,6 +363,76 @@ export function KanbanIssuePanel({
             onPriorityClick={() => onFormChange('priority', formData.priority)}
             disabled={isSubmitting}
           />
+          {!isCreateMode && planWorkflowStatus === 'awaiting_approval' && (
+            <button
+              type="button"
+              disabled={!onOpenPlanReview}
+              onClick={onOpenPlanReview}
+              title="Plan đã sẵn sàng chờ bạn duyệt — nhấn để mở Workspace & xem Plan"
+              className={cn(
+                'inline-flex items-center gap-1 rounded border border-amber-500/45 bg-amber-500/15 px-2 py-0.5 text-xs font-medium text-amber-300 transition-colors',
+                onOpenPlanReview
+                  ? 'hover:bg-amber-500/25 cursor-pointer'
+                  : 'cursor-default'
+              )}
+            >
+              <span>🟡 Chờ duyệt Plan</span>
+            </button>
+          )}
+          {!isCreateMode &&
+            planWorkflowStatus === 'planning' &&
+            (canTogglePlanFirst && onTogglePlanFirst ? (
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => onTogglePlanFirst(false)}
+                title="Thẻ đang bật Plan-First (lên Plan trước khi code). Nhấn để tắt."
+                className="inline-flex items-center gap-1 rounded border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-200/90 hover:bg-amber-500/20 transition-colors disabled:opacity-50"
+              >
+                <span>📋 Plan-First</span>
+                <XIcon className="size-3 text-amber-200/70" weight="bold" />
+              </button>
+            ) : (
+              <span
+                className="inline-flex items-center rounded border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-200/90"
+                title="Thẻ sẽ lên Plan trước khi Agent sửa code"
+              >
+                📋 Plan-First
+              </span>
+            ))}
+          {!isCreateMode &&
+            planWorkflowStatus === 'approved' &&
+            (onOpenPlanReview ? (
+              <button
+                type="button"
+                onClick={onOpenPlanReview}
+                title="Plan đã được duyệt — nhấn để mở Workspace"
+                className="inline-flex items-center gap-1 rounded border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 transition-colors"
+              >
+                <span>⚡ Plan đã duyệt</span>
+              </button>
+            ) : (
+              <span
+                className="inline-flex items-center rounded border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-300"
+                title="Plan đã được duyệt và đang triển khai"
+              >
+                ⚡ Plan đã duyệt
+              </span>
+            ))}
+          {!isCreateMode &&
+            !planWorkflowStatus &&
+            canTogglePlanFirst &&
+            onTogglePlanFirst && (
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => onTogglePlanFirst(true)}
+                title="Bật chế độ Lên Plan trước khi Code (Plan-First) cho thẻ này"
+                className="inline-flex items-center gap-1 rounded border border-dashed border-border px-2 py-0.5 text-xs font-medium text-low hover:border-amber-500/40 hover:bg-amber-500/10 hover:text-amber-200 transition-colors disabled:opacity-50"
+              >
+                <span>📋 + Plan-First</span>
+              </button>
+            )}
           <IssueTagsRow
             selectedTagIds={formData.tagIds}
             availableTags={tags}
@@ -394,6 +473,35 @@ export function KanbanIssuePanel({
           renderArtifactsSection &&
           renderArtifactsSection(issueId)}
         <div hidden={tab === 'artifacts'}>
+          {!isCreateMode && planWorkflowStatus === 'awaiting_approval' && (
+            <div className="mx-4 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2">
+              <span className="text-xs font-medium text-amber-200">
+                🟡 Bản kế hoạch (plan.md) đang chờ bạn duyệt trước khi triển
+                khai code.
+              </span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {onOpenPlanReview && (
+                  <button
+                    type="button"
+                    onClick={onOpenPlanReview}
+                    className="inline-flex items-center gap-1 rounded border border-amber-400/50 bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-100 hover:bg-amber-500/30 transition-colors"
+                  >
+                    Xem &amp; Duyệt Plan →
+                  </button>
+                )}
+                {canTogglePlanFirst && onTogglePlanFirst && (
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => onTogglePlanFirst(false)}
+                    className="inline-flex items-center rounded border border-border bg-primary/80 px-2 py-1 text-[11px] font-medium text-low hover:text-high transition-colors disabled:opacity-50"
+                  >
+                    Tắt Plan-First
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
           {!isCreateMode &&
             (specInfo.agent || specInfo.tier || specInfo.previewUrl) && (
               <div className="flex flex-wrap items-center gap-1.5 px-4 pt-3">
@@ -624,9 +732,18 @@ export function KanbanIssuePanel({
             instance above), so it isn't wrapped in another border-t div. */}
           {!isCreateMode && issueId && renderPipeline && renderPipeline()}
 
-          {/* Create Draft Workspace Toggle (Create mode only) */}
+          {/* Plan-First & Create Draft Workspace Toggles (Create mode only) */}
           {isCreateMode && (
-            <div className="p-base border-t">
+            <div className="p-base border-t flex flex-col gap-base">
+              <Toggle
+                checked={Boolean(formData.planFirst)}
+                onCheckedChange={(checked) =>
+                  onFormChange('planFirst', checked)
+                }
+                label="📋 Lên Plan trước khi Code (Plan-First)"
+                description="Agent khảo sát codebase chỉ đọc và xuất plan.md chờ duyệt trên Right Workbench trước khi viết code."
+                disabled={isSubmitting}
+              />
               <Toggle
                 checked={formData.createDraftWorkspace}
                 onCheckedChange={(checked) =>

@@ -1,4 +1,5 @@
 import {
+  useContext,
   useEffect,
   useMemo,
   useCallback,
@@ -12,6 +13,7 @@ import {
   ActionType,
   BaseAgentCapability,
   NormalizedEntry,
+  PermissionPolicy,
   ToolStatus,
   ToolResult,
   TodoItem,
@@ -52,6 +54,8 @@ import {
   extractPlanModeBlock,
   stripPlanModeBlock,
 } from '@/shared/lib/universalPlanPrompt';
+import { ExecutionProcessesContext } from '@/shared/hooks/useExecutionProcessesContext';
+import { executorConfigFromAction } from '@/shared/lib/executor';
 import { useUniversalPlanStore } from '@/shared/stores/useUniversalPlanStore';
 import { cn } from '@/shared/lib/utils';
 import {
@@ -1477,6 +1481,17 @@ function UserMessageEntry({
     false
   );
   const { resetProcess, canResetProcess, isResetPending } = resetAction;
+  const executionProcessesCtx = useContext(ExecutionProcessesContext);
+  const isNativePlanProcess = useMemo(() => {
+    if (!executionProcessId || !executionProcessesCtx?.executionProcessesAll) {
+      return false;
+    }
+    const proc = executionProcessesCtx.executionProcessesAll.find(
+      (p) => p.id === executionProcessId
+    );
+    const cfg = executorConfigFromAction(proc?.executor_action ?? null);
+    return cfg?.permission_policy === PermissionPolicy.PLAN;
+  }, [executionProcessId, executionProcessesCtx]);
 
   const isGreyed = isEntryGreyed(expansionKey);
 
@@ -1539,6 +1554,7 @@ function UserMessageEntry({
         // prompt for the agent; show them as compact chips so the user's own
         // request stays clean and readable.
         const hasPlanBlock = extractPlanModeBlock(content) !== null;
+        const showPlanBadge = hasPlanBlock || isNativePlanProcess;
         const withoutPlan = hasPlanBlock
           ? stripPlanModeBlock(content)
           : content;
@@ -1546,7 +1562,7 @@ function UserMessageEntry({
         const body = block ? stripPipelineBlock(withoutPlan) : withoutPlan;
         return (
           <>
-            {hasPlanBlock && (
+            {showPlanBadge && (
               <div className="mb-1.5 inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-medium text-amber-200">
                 <span>📋 Chế độ Lên Plan · Chỉ đọc &amp; xuất plan.md</span>
               </div>

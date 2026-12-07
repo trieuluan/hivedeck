@@ -15,6 +15,7 @@ export interface KanbanIssueComposerDraft {
   priority?: IssuePriority | null;
   tagIds?: string[];
   createDraftWorkspace?: boolean;
+  planFirst?: boolean;
   parentIssueId?: string;
 }
 
@@ -51,6 +52,7 @@ function normalizeComposerDraft(
     ...(draft.createDraftWorkspace !== undefined
       ? { createDraftWorkspace: draft.createDraftWorkspace }
       : {}),
+    ...(draft.planFirst !== undefined ? { planFirst: draft.planFirst } : {}),
     ...(draft.parentIssueId ? { parentIssueId: draft.parentIssueId } : {}),
   };
 }
