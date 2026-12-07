@@ -32,6 +32,7 @@ import { type BulkUpdateIssueItem } from '@/shared/lib/remoteApi';
 import { persistIssues, persistIssueSwap } from '@/shared/lib/persistIssues';
 import {
   ArrowLeftIcon,
+  BrainIcon,
   CheckIcon,
   ClipboardTextIcon,
   PlusIcon,
@@ -77,9 +78,9 @@ import { handleApiResponse } from '@/shared/lib/api';
 import { getPlanWorkflowMeta } from '@/shared/lib/planWorkflow';
 import { ConfirmDialog } from '@vibe/ui/components/ConfirmDialog';
 import { workspaceSummaryKeys } from '@/shared/hooks/workspaceSummaryKeys';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useArtifacts } from '@/pages/kanban/IssueArtifacts';
-import { workspacesApi } from '@/shared/lib/api';
+import { memoriesApi, workspacesApi } from '@/shared/lib/api';
 import { isDirectFolderBranch } from '@/shared/lib/directFolder';
 import { useProjectWorkspaceLineage } from '@/shared/hooks/useWorkspaceLineage';
 import { parsePipelineStages } from '@/shared/lib/pipeline/cardPipeline';
@@ -250,6 +251,16 @@ export function KanbanContainer() {
 
   // Get project name by finding the project matching current projectId
   const projectName = projects.find((p) => p.id === projectId)?.name ?? '';
+  const { data: memoryCounts } = useQuery({
+    queryKey: ['memories', 'counts'],
+    queryFn: memoriesApi.getCounts,
+    staleTime: 30_000,
+  });
+  const projectMemoryCount = useMemo(
+    () =>
+      memoryCounts?.projects.find((entry) => entry.project_id === projectId),
+    [memoryCounts, projectId]
+  );
   const { isCollapsed: isColumnCollapsed } = useCollapsedStatuses(projectId);
   // Cards slide to their new place when they change column or order.
   const boardRef = useRef<HTMLDivElement>(null);
@@ -1640,6 +1651,11 @@ export function KanbanContainer() {
                   {t('kanban.editProjectSettings', 'Edit project settings')}
                 </DropdownMenuItem>
                 <DropdownMenuItem
+                  onClick={() => appNavigation.goToProjectMemories(projectId)}
+                >
+                  {t('common:sidebar.projectMemory', 'Project memory')}
+                </DropdownMenuItem>
+                <DropdownMenuItem
                   disabled={
                     finishedCleanableWorkspaceIds.length === 0 ||
                     isCleaningFinished
@@ -1658,6 +1674,26 @@ export function KanbanContainer() {
               activeView={kanbanViewMode}
               onViewChange={setKanbanViewMode}
             />
+
+            <button
+              type="button"
+              onClick={() => appNavigation.goToProjectMemories(projectId)}
+              className="inline-flex items-center gap-1.5 rounded border border-border bg-secondary px-2.5 py-1 text-xs font-medium text-normal hover:border-brand/50 hover:text-high transition-colors cursor-pointer"
+              title={t('common:sidebar.projectMemory', 'Project memory')}
+            >
+              <BrainIcon className="size-icon-xs text-brand" weight="duotone" />
+              <span>{t('common:sidebar.projectMemory', 'Project memory')}</span>
+              {(projectMemoryCount?.active_count ?? 0) > 0 && (
+                <span className="font-ibm-plex-mono text-[11px] text-low">
+                  {projectMemoryCount?.active_count}
+                </span>
+              )}
+              {(projectMemoryCount?.pending_proposals_count ?? 0) > 0 && (
+                <span className="rounded bg-amber-500/20 px-1 font-ibm-plex-mono text-[11px] text-amber-300">
+                  +{projectMemoryCount?.pending_proposals_count}
+                </span>
+              )}
+            </button>
           </div>
 
           <KanbanFilterBar
@@ -1903,11 +1939,13 @@ export function KanbanContainer() {
                               cardPlanWorkflowStatus === 'awaiting_approval' &&
                                 'border-l-2 border-l-amber-400',
                               issueWorkspaces.some((w) => w.isRunning) &&
-                                cardPlanWorkflowStatus !== 'awaiting_approval' &&
+                                cardPlanWorkflowStatus !==
+                                  'awaiting_approval' &&
                                 'border-l-2 border-l-sky-500',
                               !issueWorkspaces.some((w) => w.isRunning) &&
                                 status.id === reviewStatusId &&
-                                cardPlanWorkflowStatus !== 'awaiting_approval' &&
+                                cardPlanWorkflowStatus !==
+                                  'awaiting_approval' &&
                                 'border-l-2 border-l-amber-500',
                               isCancelledStatusName(status.name) &&
                                 'border-l-2 border-l-rose-500/70 opacity-75 hover:opacity-100',

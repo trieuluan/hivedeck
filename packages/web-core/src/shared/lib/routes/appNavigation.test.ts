@@ -81,3 +81,29 @@ describe('ADR-016 orchestrator-prompt destination', () => {
     expect(state.isWorkspaceCreateMode).toBe(false);
   });
 });
+
+describe('ADR-048 project-memories destination', () => {
+  it('is classified as a project destination', () => {
+    expect(
+      isProjectDestination({
+        kind: 'project-memories',
+        projectId: 'p-1',
+      })
+    ).toBe(true);
+  });
+
+  it('resolveKanbanRouteState maps to projectId with sidebarMode: closed', () => {
+    const state = resolveKanbanRouteState({
+      kind: 'project-memories',
+      projectId: 'p-1',
+    });
+    expect(state.projectId).toBe('p-1');
+    expect(state.issueId).toBeNull();
+    expect(state.workspaceId).toBeNull();
+    expect(state.draftId).toBeNull();
+    expect(state.sidebarMode).toBe('closed');
+    expect(state.isPanelOpen).toBe(false);
+    expect(state.isCreateMode).toBe(false);
+    expect(state.isWorkspaceCreateMode).toBe(false);
+  });
+});

@@ -120,6 +120,10 @@ mod tests {
             "list_pending_approvals",
             "respond_to_approval",
             "stop_execution",
+            "list_memories",
+            "upsert_memory",
+            "review_memory_proposal",
+            "delete_memory",
         ] {
             assert!(BUNDLED_PROMPT.contains(tool), "{tool} missing");
         }

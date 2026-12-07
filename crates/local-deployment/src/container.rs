@@ -77,6 +77,7 @@ const WORKSPACE_TOUCH_DEBOUNCE: Duration = Duration::from_mins(2);
 /// How often the detached liveness poller checks whether the tmux session is
 /// still alive.
 const DETACHED_POLL_INTERVAL: Duration = Duration::from_secs(2);
+const INTERNAL_PROJECT_MEMORY_ENV: &str = "HIVEDECK_INTERNAL_PROJECT_MEMORY";
 
 /// Runtime tracking for an interactive (detached tmux) execution. Unlike owned
 /// child processes (`child_store`), a detached tmux session is not an
@@ -2298,10 +2299,16 @@ impl LocalContainerService {
                             "cannot start the captain: backend port unknown ({e})"
                         ))
                     })?;
+                let memory_block = env
+                    .vars
+                    .get(INTERNAL_PROJECT_MEMORY_ENV)
+                    .map(String::as_str);
                 let pos = argv.len().saturating_sub(1);
                 for arg in [
                     "--agents".to_string(),
-                    services::services::captain::agents_json_with_prompt(&build_captain_prompt()),
+                    services::services::captain::agents_json_with_prompt(
+                        &build_captain_prompt_with_memory(memory_block),
+                    ),
                     // `=` form: `--mcp-config` is variadic and would
                     // otherwise swallow the prompt.
                     format!(
@@ -2378,6 +2385,7 @@ impl LocalContainerService {
             // NPM_CONFIG_LOGLEVEL), and unset ANTHROPIC_API_KEY if requested.
             let env = env.with_profile(&claude.cmd);
             let mut env_map = env.vars.clone();
+            env_map.remove(INTERNAL_PROJECT_MEMORY_ENV);
             env_map.insert("NPM_CONFIG_LOGLEVEL".to_string(), "error".to_string());
             let env_remove: Vec<String> = if claude.disable_api_key.unwrap_or(false) {
                 vec!["ANTHROPIC_API_KEY".to_string()]
@@ -3417,6 +3425,38 @@ impl ContainerService for LocalContainerService {
             ExecutorActionType::ScriptRequest(_) => "",
         };
         let prompt_mentions = executors::plugins::extract_prompt_mentions(raw_prompt);
+        let captain = workspace.kind == Some(WorkspaceKind::Orchestrator);
+        let memory_project_id = if captain {
+            Workspace::captain_project_id(&self.db.pool, workspace.id).await?
+        } else {
+            artifact_issue.map(|(_, project)| project)
+        };
+        let mut memory_mention_source = raw_prompt.to_string();
+        if !captain
+            && let Some((issue_id, _)) = artifact_issue
+            && let Ok(Some(issue)) = Issue::find_by_id(&self.db.pool, issue_id).await
+            && let Some(desc) = issue.description.as_deref()
+        {
+            memory_mention_source.push('\n');
+            memory_mention_source.push_str(desc);
+        }
+        let mut selected_memories = Workspace::get_selected_memories(&self.db().pool, workspace.id)
+            .await
+            .unwrap_or_default();
+        let mut memories_changed = false;
+        for mem_slug in executors::plugins::extract_prompt_mentions(&memory_mention_source).memories
+        {
+            let normalized = db::models::project_memory::normalize_memory_slug(&mem_slug);
+            if !selected_memories.iter().any(|s| s == &normalized) {
+                selected_memories.push(normalized);
+                memories_changed = true;
+            }
+        }
+        if !captain && memories_changed {
+            let _ =
+                Workspace::set_selected_memories(&self.db().pool, workspace.id, &selected_memories)
+                    .await;
+        }
 
         let registry_cli = executor_action
             .base_executor()
@@ -3427,16 +3467,8 @@ impl ContainerService for LocalContainerService {
                 .map_err(|error| anyhow!("Invalid plugins registry: {error}"))?;
             let plugin_secrets = executors::plugins::read_plugin_secrets(&dir)
                 .map_err(|error| anyhow!("Invalid plugin secrets: {error}"))?;
-            let captain = workspace.kind == Some(WorkspaceKind::Orchestrator);
             let role = if captain { "captain" } else { "crew" };
-            let board = if captain {
-                Workspace::captain_project_id(&self.db.pool, workspace.id).await?
-            } else {
-                IssueWorkspace::find_issue_and_project_by_workspace(&self.db.pool, workspace.id)
-                    .await?
-                    .map(|(_, project)| project)
-            }
-            .map(|id| id.to_string());
+            let board = memory_project_id.map(|id| id.to_string());
             let _ = executors::mcp_oauth::ensure_fresh_tokens(&dir, &plugins).await;
             let mut selected_on_demand =
                 Workspace::get_selected_mcp_servers(&self.db().pool, workspace.id)
@@ -3449,20 +3481,10 @@ impl ContainerService for LocalContainerService {
             let mut mcp_changed = false;
             let mut skills_changed = false;
 
-            let mut mention_source_text = raw_prompt.to_string();
-            if !captain
-                && let Some((issue_id, _)) = artifact_issue
-                && let Ok(Some(issue)) = Issue::find_by_id(&self.db.pool, issue_id).await
-                && let Some(desc) = issue.description.as_deref()
-            {
-                mention_source_text.push('\n');
-                mention_source_text.push_str(desc);
-            }
-
             let (mentioned_mcps, mentioned_skills) =
                 executors::plugins::resolve_mentioned_role_on_demand(
                     &plugins,
-                    &mention_source_text,
+                    &memory_mention_source,
                     role,
                     board.as_deref(),
                 );
@@ -3561,6 +3583,26 @@ impl ContainerService for LocalContainerService {
                     });
                 }
             }
+            if !captain && !servers.iter().any(|s| s.name == "hivedeck-memory") {
+                if let Ok(port) = utils::port_file::read_port_file("hivedeck").await {
+                    servers.push(executors::mcp_registry::InjectedMcpServer {
+                        name: "hivedeck-memory".to_string(),
+                        transport: "http".to_string(),
+                        command: None,
+                        args: vec![],
+                        url: Some(format!(
+                            "http://127.0.0.1:{port}/mcp/memory/{}",
+                            workspace.id
+                        )),
+                        headers: Default::default(),
+                        env: Default::default(),
+                        instructions: Some(
+                            "Shared cross-agent project memory. Use `search_memories` to look up `on_demand` rules or subsystem conventions when needed. Only call `propose_memory` when you solved a non-obvious bug or uncovered a durable pitfall/command useful to future agents — never propose transient card status."
+                                .to_string(),
+                        ),
+                    });
+                }
+            }
             executors::mcp_oauth::spawn_background_instruction_probe(dir.clone(), plugins.clone());
             if matches!(cli, "gemini" | "qwen_code") && !servers.is_empty() {
                 let qwen = cli == "qwen_code";
@@ -3649,7 +3691,8 @@ impl ContainerService for LocalContainerService {
         let has_any_mentions = !prompt_mentions.plugins.is_empty()
             || !prompt_mentions.skills.is_empty()
             || !prompt_mentions.files.is_empty()
-            || !prompt_mentions.tags.is_empty();
+            || !prompt_mentions.tags.is_empty()
+            || !prompt_mentions.memories.is_empty();
         if has_any_mentions {
             let tag_contents: std::collections::HashMap<String, String> =
                 if !prompt_mentions.tags.is_empty() {
@@ -3721,6 +3764,52 @@ impl ContainerService for LocalContainerService {
                 prompt.push_str(&mcp_guidance);
             }
         }
+        let resolved_memories = db::models::project_memory::ProjectMemory::resolve_stack(
+            &self.db.pool,
+            memory_project_id,
+            &selected_memories,
+        )
+        .await?;
+        let memory_block = resolved_memories.rendered_block;
+        let is_follow_up_turn = matches!(
+            artifact_action.typ,
+            ExecutorActionType::CodingAgentFollowUpRequest(_)
+        );
+        let memory_delta = project_memory_delta_for_turn(
+            execution_process.session_id,
+            is_follow_up_turn,
+            &memory_block,
+        );
+        if !is_follow_up_turn {
+            if !memory_block.is_empty() {
+                if artifact_action.base_executor() == Some(BaseCodingAgent::Codex) {
+                    env.insert(
+                        executors::executors::codex::PROJECT_MEMORY_ENV,
+                        &memory_block,
+                    );
+                } else if captain
+                    && matches!(
+                        artifact_action.base_executor(),
+                        Some(BaseCodingAgent::ClaudeCode | BaseCodingAgent::ClaudeCodeHeaded)
+                    )
+                {
+                    env.insert(INTERNAL_PROJECT_MEMORY_ENV, &memory_block);
+                } else if let ExecutorActionType::CodingAgentInitialRequest(request) =
+                    &mut artifact_action.typ
+                    && !request.prompt.trim_start().starts_with('/')
+                {
+                    request.prompt.push_str("\n\n");
+                    request.prompt.push_str(&memory_block);
+                }
+            }
+        } else if let Some(delta) = memory_delta
+            && let ExecutorActionType::CodingAgentFollowUpRequest(request) =
+                &mut artifact_action.typ
+            && !request.prompt.trim_start().starts_with('/')
+        {
+            request.prompt.push_str(&delta);
+        }
+
         if workspace.kind == Some(WorkspaceKind::Orchestrator) {
             if !matches!(
                 artifact_action.base_executor(),
@@ -3782,7 +3871,12 @@ impl ContainerService for LocalContainerService {
                     services::services::captain::MCP_PATH
                 ),
             );
-            env.insert(codex::CAPTAIN_INSTRUCTIONS_ENV, build_captain_prompt());
+            env.insert(
+                codex::CAPTAIN_INSTRUCTIONS_ENV,
+                build_captain_prompt_with_memory(
+                    (!memory_block.is_empty()).then_some(memory_block.as_str()),
+                ),
+            );
         }
 
         // ADR-033: a headless Claude captain gets its definition and the MCP
@@ -3800,8 +3894,13 @@ impl ContainerService for LocalContainerService {
                 })?;
             env.insert(
                 claude::CAPTAIN_AGENTS_ENV,
-                services::services::captain::agents_json_with_prompt(&build_captain_prompt()),
+                services::services::captain::agents_json_with_prompt(
+                    &build_captain_prompt_with_memory(
+                        (!memory_block.is_empty()).then_some(memory_block.as_str()),
+                    ),
+                ),
             );
+            env.vars.remove(INTERNAL_PROJECT_MEMORY_ENV);
             env.insert(
                 claude::CAPTAIN_MCP_CONFIG_ENV,
                 services::services::captain::mcp_config_json(port),
@@ -3834,6 +3933,7 @@ impl ContainerService for LocalContainerService {
             .iter()
             .flat_map(|r| [r.path.clone(), current_dir.join(&r.name)])
             .collect();
+
         if workspace.kind == Some(WorkspaceKind::Orchestrator) {
             if !env.additional_dirs.is_empty() {
                 sync_repo_roots.extend(env.additional_dirs.iter().cloned());
@@ -4571,9 +4671,47 @@ fn build_captain_on_demand_section() -> String {
 }
 
 fn build_captain_prompt() -> String {
+    build_captain_prompt_with_memory(None)
+}
+
+fn build_captain_prompt_with_memory(memory_block: Option<&str>) -> String {
     let mut captain_prompt = services::services::captain::prompt();
     captain_prompt.push_str(&build_captain_on_demand_section());
+    if let Some(block) = memory_block.map(str::trim).filter(|s| !s.is_empty()) {
+        captain_prompt.push_str("\n\n");
+        captain_prompt.push_str(block);
+    }
     captain_prompt
+}
+
+fn project_memory_delta_for_turn_with_block(
+    cache: &std::sync::Mutex<std::collections::HashMap<Uuid, u64>>,
+    session_id: Uuid,
+    is_follow_up: bool,
+    memory_block: &str,
+) -> Option<String> {
+    let hash = hash_on_demand_section(memory_block);
+    let prev = {
+        let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+        guard.insert(session_id, hash)
+    };
+    if !is_follow_up || prev == Some(hash) || memory_block.trim().is_empty() {
+        return None;
+    }
+    Some(format!(
+        "\n\n<!-- hivedeck:project-memory-update -->\nUpdated Project Memory (replaces earlier <project_memory> in this session):\n{memory_block}"
+    ))
+}
+
+fn project_memory_delta_for_turn(
+    session_id: Uuid,
+    is_follow_up: bool,
+    memory_block: &str,
+) -> Option<String> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<Uuid, u64>>> =
+        std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    project_memory_delta_for_turn_with_block(cache, session_id, is_follow_up, memory_block)
 }
 
 fn hash_on_demand_section(section: &str) -> u64 {
@@ -4643,6 +4781,33 @@ mod captain_on_demand_delta_tests {
 
         assert_eq!(
             captain_on_demand_delta_for_turn_with_section(&cache, sid, true, updated_section),
+            None
+        );
+    }
+
+    #[test]
+    fn project_memory_delta_preserves_cache_when_unchanged() {
+        let cache = std::sync::Mutex::new(std::collections::HashMap::new());
+        let sid = Uuid::new_v4();
+        let block =
+            "<project_memory>\n- [project/pitfall] (sqlx): Never drop tables.\n</project_memory>";
+
+        assert_eq!(
+            project_memory_delta_for_turn_with_block(&cache, sid, false, block),
+            None
+        );
+        assert_eq!(
+            project_memory_delta_for_turn_with_block(&cache, sid, true, block),
+            None
+        );
+
+        let updated = "<project_memory>\n- [project/pitfall] (sqlx): Never drop tables or edit committed files.\n</project_memory>";
+        let delta = project_memory_delta_for_turn_with_block(&cache, sid, true, updated)
+            .expect("changed memory block should emit delta");
+        assert!(delta.contains("Never drop tables or edit committed files."));
+
+        assert_eq!(
+            project_memory_delta_for_turn_with_block(&cache, sid, true, updated),
             None
         );
     }

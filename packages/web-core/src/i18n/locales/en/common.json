@@ -581,6 +581,7 @@
     "expand": "Expand",
     "createChildBoard": "Create child board",
     "createProject": "Create project",
+    "projectMemory": "Project memory",
     "router": "Router",
     "settings": "Settings",
     "bottomBarLabel": "Sidebar actions",

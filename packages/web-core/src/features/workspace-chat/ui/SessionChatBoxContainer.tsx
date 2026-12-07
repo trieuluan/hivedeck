@@ -38,7 +38,18 @@ import {
 } from '@/shared/lib/universalPlanPrompt';
 import { getPlanWorkflowMeta } from '@/shared/lib/planWorkflow';
 import { useUniversalPlanStore } from '@/shared/stores/useUniversalPlanStore';
-import { kanbanApi } from '@/shared/lib/api';
+import {
+  BrainIcon,
+  CheckIcon,
+  PencilSimpleIcon,
+  TrashIcon,
+  XIcon,
+} from '@phosphor-icons/react';
+import {
+  kanbanApi,
+  memoriesApi,
+  type LearnMemoryResponse,
+} from '@/shared/lib/api';
 import { useExecutorConfig } from '@/shared/hooks/useExecutorConfig';
 import { useSessionMessageEditor } from '../model/hooks/useSessionMessageEditor';
 import { useSessionQueueInteraction } from '../model/hooks/useSessionQueueInteraction';
@@ -975,7 +986,112 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     ]
   );
 
+  const [isLearningMemory, setIsLearningMemory] = useState(false);
+  const [lastLearnedMemory, setLastLearnedMemory] =
+    useState<LearnMemoryResponse | null>(null);
+  const [learnError, setLearnError] = useState<string | null>(null);
+  const [isEditingLearned, setIsEditingLearned] = useState(false);
+  const [learnedContentDraft, setLearnedContentDraft] = useState('');
+  const [isUpdatingLearned, setIsUpdatingLearned] = useState(false);
+
+  const tryHandleUniversalLearn = useCallback(
+    async (rawInput: string): Promise<boolean> => {
+      const match = rawInput.trim().match(/^\/learn(?:\s+([\s\S]*))?$/i);
+      if (!match || !workspaceId) return false;
+      const instruction = (match[1] ?? '').trim();
+      setIsLearningMemory(true);
+      setLearnError(null);
+      setIsEditingLearned(false);
+      try {
+        const res = await memoriesApi.learnFromWorkspace(workspaceId, {
+          instruction: instruction || null,
+          source_cli: effectiveExecutor ?? null,
+        });
+        setLastLearnedMemory(res);
+        setLearnedContentDraft(res.memory.content);
+        cancelDebouncedSave();
+        setLocalMessage('');
+        await queryClient.invalidateQueries({ queryKey: ['memories'] });
+      } catch (err) {
+        setLearnError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setIsLearningMemory(false);
+      }
+      return true;
+    },
+    [
+      workspaceId,
+      effectiveExecutor,
+      cancelDebouncedSave,
+      setLocalMessage,
+      queryClient,
+    ]
+  );
+
+  const handleToggleLearnedInjectMode = useCallback(async () => {
+    if (!lastLearnedMemory || isUpdatingLearned) return;
+    setIsUpdatingLearned(true);
+    setLearnError(null);
+    try {
+      const updated = await memoriesApi.update(lastLearnedMemory.memory.id, {
+        inject_mode:
+          lastLearnedMemory.memory.inject_mode === 'always'
+            ? 'on_demand'
+            : 'always',
+      });
+      setLastLearnedMemory((prev) =>
+        prev ? { ...prev, memory: updated } : null
+      );
+      await queryClient.invalidateQueries({ queryKey: ['memories'] });
+    } catch (err) {
+      setLearnError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsUpdatingLearned(false);
+    }
+  }, [lastLearnedMemory, isUpdatingLearned, queryClient]);
+
+  const handleSaveLearnedContent = useCallback(async () => {
+    if (!lastLearnedMemory || isUpdatingLearned) return;
+    const trimmed = learnedContentDraft.trim();
+    if (!trimmed) return;
+    setIsUpdatingLearned(true);
+    setLearnError(null);
+    try {
+      const updated = await memoriesApi.update(lastLearnedMemory.memory.id, {
+        content: trimmed,
+      });
+      setLastLearnedMemory((prev) =>
+        prev ? { ...prev, memory: updated } : null
+      );
+      setIsEditingLearned(false);
+      await queryClient.invalidateQueries({ queryKey: ['memories'] });
+    } catch (err) {
+      setLearnError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsUpdatingLearned(false);
+    }
+  }, [lastLearnedMemory, learnedContentDraft, isUpdatingLearned, queryClient]);
+
+  const handleUndoLearnedMemory = useCallback(async () => {
+    if (!lastLearnedMemory || isUpdatingLearned) return;
+    setIsUpdatingLearned(true);
+    setLearnError(null);
+    try {
+      await memoriesApi.delete(lastLearnedMemory.memory.id);
+      setLastLearnedMemory(null);
+      setIsEditingLearned(false);
+      await queryClient.invalidateQueries({ queryKey: ['memories'] });
+    } catch (err) {
+      setLearnError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsUpdatingLearned(false);
+    }
+  }, [lastLearnedMemory, isUpdatingLearned, queryClient]);
+
   const handleSend = useCallback(async () => {
+    if (await tryHandleUniversalLearn(localMessage)) {
+      return;
+    }
     const isUniversalPlanOn =
       !isCaptain &&
       Boolean(workspaceId) &&
@@ -1029,6 +1145,7 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     isNewSessionMode,
     clearDraft,
     reviewContext,
+    tryHandleUniversalLearn,
   ]);
 
   // --- Headed (interactive tmux) live input ---------------------------------
@@ -1080,6 +1197,9 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
   const handleSendLive = useCallback(async () => {
     const text = localMessage.trim();
     if (!text || isSendingLiveInput || !headedLiveProcess) return;
+    if (await tryHandleUniversalLearn(text)) {
+      return;
+    }
     setIsSendingLiveInput(true);
     setLiveSendError(null);
     try {
@@ -1098,6 +1218,7 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     cancelDebouncedSave,
     setLocalMessage,
     onScrollToBottom,
+    tryHandleUniversalLearn,
   ]);
 
   // Track previous process count for queue refresh
@@ -1813,6 +1934,131 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
 
   return (
     <>
+      {(isLearningMemory || lastLearnedMemory || learnError) && (
+        <div className="mb-2 rounded border border-border bg-secondary px-3 py-2 text-xs text-normal">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <BrainIcon className="h-3.5 w-3.5 text-brand" weight="duotone" />
+              {isLearningMemory ? (
+                <span className="text-high">Saving project memory rule…</span>
+              ) : lastLearnedMemory ? (
+                <>
+                  <span className="font-medium text-high">Memory saved</span>
+                  <span className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 font-ibm-plex-mono text-[11px] text-amber-300">
+                    @[memory:{lastLearnedMemory.memory.slug}]
+                  </span>
+                  <span className="rounded border border-border bg-panel px-1.5 py-0.5 text-[11px]">
+                    {lastLearnedMemory.memory.category}
+                  </span>
+                  <span className="font-ibm-plex-mono text-[11px] text-low">
+                    {lastLearnedMemory.mode}
+                  </span>
+                </>
+              ) : (
+                <span className="font-medium text-red-300">
+                  Failed to save memory
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {lastLearnedMemory && !isLearningMemory && (
+                <>
+                  <button
+                    type="button"
+                    disabled={isUpdatingLearned}
+                    onClick={handleToggleLearnedInjectMode}
+                    className={`rounded border px-2 py-0.5 text-[11px] cursor-pointer ${
+                      lastLearnedMemory.memory.inject_mode === 'always'
+                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                        : 'border-border bg-panel text-low hover:text-normal'
+                    }`}
+                  >
+                    {lastLearnedMemory.memory.inject_mode === 'always'
+                      ? 'Always'
+                      : 'On-demand'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsEditingLearned((prev) => !prev);
+                      setLearnedContentDraft(lastLearnedMemory.memory.content);
+                    }}
+                    className="inline-flex items-center gap-1 rounded border border-border bg-panel px-2 py-0.5 text-[11px] text-normal hover:text-high cursor-pointer"
+                  >
+                    <PencilSimpleIcon className="h-3 w-3" />
+                    Edit
+                  </button>
+                  {lastLearnedMemory.memory.project_id && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        appNavigation.goToProjectMemories(
+                          lastLearnedMemory.memory.project_id!
+                        )
+                      }
+                      className="rounded border border-border bg-panel px-2 py-0.5 text-[11px] text-normal hover:text-high cursor-pointer"
+                    >
+                      Open Project Memory
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={isUpdatingLearned}
+                    onClick={handleUndoLearnedMemory}
+                    className="inline-flex items-center gap-1 rounded border border-border bg-panel px-2 py-0.5 text-[11px] text-low hover:text-red-300 cursor-pointer"
+                  >
+                    <TrashIcon className="h-3 w-3" />
+                    Undo
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setLastLearnedMemory(null);
+                  setLearnError(null);
+                  setIsEditingLearned(false);
+                }}
+                className="rounded p-0.5 text-low hover:text-high cursor-pointer"
+                aria-label="Dismiss"
+              >
+                <XIcon className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {learnError && (
+            <div className="mt-1 text-[11px] text-red-300">{learnError}</div>
+          )}
+
+          {lastLearnedMemory &&
+            !isLearningMemory &&
+            (isEditingLearned ? (
+              <div className="mt-1.5 flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={learnedContentDraft}
+                  onChange={(e) => setLearnedContentDraft(e.target.value)}
+                  className="flex-1 rounded border border-border bg-primary px-2 py-1 text-xs text-high outline-none focus:border-brand"
+                />
+                <button
+                  type="button"
+                  disabled={isUpdatingLearned || !learnedContentDraft.trim()}
+                  onClick={handleSaveLearnedContent}
+                  className="inline-flex items-center gap-1 rounded bg-brand px-2 py-1 text-[11px] font-medium text-white hover:opacity-90 cursor-pointer"
+                >
+                  <CheckIcon className="h-3 w-3" />
+                  Save
+                </button>
+              </div>
+            ) : (
+              <div className="mt-1 text-xs text-high">
+                {lastLearnedMemory.memory.content}
+              </div>
+            ))}
+        </div>
+      )}
       <SessionChatBox<BaseCodingAgent>
         isCaptain={isCaptain}
         composerLocked={isBaseLocked}

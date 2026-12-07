@@ -6,8 +6,12 @@ import { SyncErrorProvider } from '@/shared/providers/SyncErrorProvider';
 import { useIsMobile } from '@/shared/hooks/useIsMobile';
 import { useUiPreferencesStore } from '@/shared/stores/useUiPreferencesStore';
 import { cn } from '@/shared/lib/utils';
-import { workspacesApi } from '@/shared/lib/api';
-import { useQueries } from '@tanstack/react-query';
+import {
+  memoriesApi,
+  workspacesApi,
+  type ProjectMemoryCountEntry,
+} from '@/shared/lib/api';
+import { useQueries, useQuery } from '@tanstack/react-query';
 import { useWorkspacesContext } from '@/shared/hooks/useWorkspacesContext';
 import { orchestratorStatusKey } from '@/shared/dialogs/orchestrator/SpawnOrchestratorDialog';
 import type { CaptainState } from '@vibe/ui/components/outliner/types';
@@ -171,6 +175,10 @@ export function SharedAppLayout() {
     currentDestination?.kind === 'project-orchestrator-prompt'
       ? currentDestination.projectId
       : null;
+  const activeProjectMemoriesId =
+    currentDestination?.kind === 'project-memories'
+      ? currentDestination.projectId
+      : null;
 
   // Persist last selected project to scratch store
   const setSelectedProjectId = useUiPreferencesStore(
@@ -241,6 +249,27 @@ export function SharedAppLayout() {
     },
     [appNavigation]
   );
+
+  const handleSelectProjectMemories = useCallback(
+    (projectId: string) => {
+      appNavigation.goToProjectMemories(projectId);
+    },
+    [appNavigation]
+  );
+
+  const { data: memoryCounts } = useQuery({
+    queryKey: ['memories', 'counts'],
+    queryFn: memoriesApi.getCounts,
+    staleTime: 30_000,
+  });
+
+  const memoryCountByProjectId = useMemo(() => {
+    const map = new Map<string, ProjectMemoryCountEntry>();
+    for (const entry of memoryCounts?.projects ?? []) {
+      map.set(entry.project_id, entry);
+    }
+    return map;
+  }, [memoryCounts]);
 
   const handleCreateProject = useCallback(async () => {
     try {
@@ -610,8 +639,11 @@ export function SharedAppLayout() {
         // never ships on the list shape — the editor's `resolve` GET
         // fetches the resolved value with provenance.
         hasOrchestratorPrompt: p.has_orchestrator_prompt,
+        activeMemoryCount: memoryCountByProjectId.get(p.id)?.active_count ?? 0,
+        pendingMemoryProposalsCount:
+          memoryCountByProjectId.get(p.id)?.pending_proposals_count ?? 0,
       })),
-    [orderedProjects]
+    [orderedProjects, memoryCountByProjectId]
   );
   const realProjectIds = useMemo(
     () => sidebarProjects.map((project) => project.id),
@@ -829,6 +861,7 @@ export function SharedAppLayout() {
         projects={sidebarProjects}
         activeProjectId={activeProjectId}
         activeProjectPromptId={activeProjectPromptId}
+        activeProjectMemoriesId={activeProjectMemoriesId}
         activeWorkspaceId={workspaceId ?? null}
         activeIssueId={activeIssueId}
         tasksByProject={tasksByProject}
@@ -850,6 +883,7 @@ export function SharedAppLayout() {
           showAdvanced ? handleOrchestratorQuickAction : undefined
         }
         onSelectOrchestratorPrompt={handleSelectOrchestratorPrompt}
+        onSelectProjectMemories={handleSelectProjectMemories}
         onCreateChildBoard={showAdvanced ? handleCreateChildBoard : undefined}
         onDeleteProject={handleDeleteProject}
         onManageRepos={handleManageRepos}
@@ -1008,132 +1042,139 @@ export function SharedAppLayout() {
                     </>
                   )
                 ) : (
-                <>
-                  {!isMobile && (
-                    <>
-                      {desktopSidebar}
-                      {/* Content column: Navbar on top (except split workspace route where Navbar sits above Chat so Right Workbench runs 100vh), Outlet below. */}
-                      <div className="flex flex-col h-full min-h-0 min-w-0 overflow-hidden">
-                        {!isSplitWorkspaceRoute && (
-                          <NavbarContainer
-                            onOpenDrawer={() => setIsDrawerOpen(true)}
-                          />
-                        )}
-                        <div className="relative flex-1 min-h-0 overflow-hidden">
+                  <>
+                    {!isMobile && (
+                      <>
+                        {desktopSidebar}
+                        {/* Content column: Navbar on top (except split workspace route where Navbar sits above Chat so Right Workbench runs 100vh), Outlet below. */}
+                        <div className="flex flex-col h-full min-h-0 min-w-0 overflow-hidden">
+                          {!isSplitWorkspaceRoute && (
+                            <NavbarContainer
+                              onOpenDrawer={() => setIsDrawerOpen(true)}
+                            />
+                          )}
+                          <div className="relative flex-1 min-h-0 overflow-hidden">
+                            <Outlet />
+                          </div>
+                        </div>
+                      </>
+                    )}
+
+                    {isMobile && (
+                      <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
+                        <NavbarContainer
+                          mobileMode={isMobile}
+                          onOpenDrawer={() => setIsDrawerOpen(true)}
+                        />
+                        <div className="flex-1 min-h-0 overflow-hidden">
                           <Outlet />
                         </div>
                       </div>
-                    </>
-                  )}
+                    )}
+                  </>
+                )}
 
-                  {isMobile && (
-                    <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
-                      <NavbarContainer
-                        mobileMode={isMobile}
-                        onOpenDrawer={() => setIsDrawerOpen(true)}
-                      />
-                      <div className="flex-1 min-h-0 overflow-hidden">
-                        <Outlet />
+                {/* Mobile project navigation drawer (rebuilt on the same Sidebar
+            primitives). */}
+                {/* Mounted on mobile only: its Sidebar holds a second tree, and
+                  two trees can't each own a drag-and-drop backend. */}
+                {isMobile && (
+                  <MobileDrawer
+                    open={isDrawerOpen}
+                    onClose={() => setIsDrawerOpen(false)}
+                  >
+                    <div className="flex flex-col h-full">
+                      {/* Header: drawer close button. ADR-018 — no org name display. */}
+                      <div className="flex items-center justify-end p-4 border-b border-border">
+                        <button
+                          type="button"
+                          onClick={() => setIsDrawerOpen(false)}
+                          className="p-1 rounded-sm text-low hover:text-normal cursor-pointer"
+                          aria-label={t('common:ui.close')}
+                        >
+                          <XIcon className="h-4 w-4" weight="bold" />
+                        </button>
+                      </div>
+
+                      <div className="flex-1 min-h-0 overflow-y-auto">
+                        <ProjectColorTransformContext.Provider
+                          value={themedProjectColor.transform}
+                        >
+                          <Sidebar
+                            projects={sidebarProjects}
+                            activeProjectId={activeProjectId}
+                            activeProjectPromptId={activeProjectPromptId}
+                            activeProjectMemoriesId={activeProjectMemoriesId}
+                            activeWorkspaceId={workspaceId ?? null}
+                            activeIssueId={activeIssueId}
+                            tasksByProject={tasksByProject}
+                            loadingTasksProjectIds={loadingTasksProjectIds}
+                            onSelectIssue={handleSelectIssue}
+                            workspaces={outlinerWorkspaces}
+                            workspaceByIssueId={workspaceByIssueId}
+                            captainByProject={captainByProject}
+                            attentionOnlyWorkspaces={captainOutlinerWorkspaces}
+                            onMarkSeen={handleMarkSeen}
+                            archivedWorkspaces={outlinerArchivedWorkspaces}
+                            membership={membership}
+                            isLoadingProjects={isLoading}
+                            isLoadingWorkspaces={isWorkspacesListLoading}
+                            onSelectWorkspace={(id) =>
+                              appNavigation.goToWorkspace(id)
+                            }
+                            onOpenProjectPage={(id) => {
+                              handleProjectClick(id);
+                              setIsDrawerOpen(false);
+                            }}
+                            onOpenWorkspacesPage={(projectId) => {
+                              handleOpenWorkspacesPage(projectId);
+                              setIsDrawerOpen(false);
+                            }}
+                            onOpenLastWorkspace={
+                              showAdvanced
+                                ? () => {
+                                    handleOrchestratorQuickAction();
+                                    setIsDrawerOpen(false);
+                                  }
+                                : undefined
+                            }
+                            onSelectOrchestratorPrompt={(id) => {
+                              handleSelectOrchestratorPrompt(id);
+                              setIsDrawerOpen(false);
+                            }}
+                            onSelectProjectMemories={(id) => {
+                              handleSelectProjectMemories(id);
+                              setIsDrawerOpen(false);
+                            }}
+                            onCreateChildBoard={
+                              showAdvanced ? handleCreateChildBoard : undefined
+                            }
+                            onDeleteProject={handleDeleteProject}
+                            onManageRepos={handleManageRepos}
+                            onArchiveWorkspace={handleArchiveWorkspace}
+                            onDeleteWorkspace={handleDeleteWorkspace}
+                            isMultiSelectActive={isMultiSelectActive}
+                            headerActions={
+                              <CreateProjectButton
+                                onClick={handleCreateProject}
+                              />
+                            }
+                            railHeader={
+                              isDesktopApp ? undefined : <SidebarRailHeader />
+                            }
+                            railNav={
+                              <SidebarRailNav
+                                activeProjectId={activeProjectId}
+                              />
+                            }
+                            railFooter={<SidebarRailFooter />}
+                            bottomActions={<SidebarBottomActions />}
+                          />
+                        </ProjectColorTransformContext.Provider>
                       </div>
                     </div>
-                  )}
-                </>
-              )}
-
-              {/* Mobile project navigation drawer (rebuilt on the same Sidebar
-            primitives). */}
-              {/* Mounted on mobile only: its Sidebar holds a second tree, and
-                  two trees can't each own a drag-and-drop backend. */}
-              {isMobile && (
-                <MobileDrawer
-                  open={isDrawerOpen}
-                  onClose={() => setIsDrawerOpen(false)}
-                >
-                  <div className="flex flex-col h-full">
-                    {/* Header: drawer close button. ADR-018 — no org name display. */}
-                    <div className="flex items-center justify-end p-4 border-b border-border">
-                      <button
-                        type="button"
-                        onClick={() => setIsDrawerOpen(false)}
-                        className="p-1 rounded-sm text-low hover:text-normal cursor-pointer"
-                        aria-label={t('common:ui.close')}
-                      >
-                        <XIcon className="h-4 w-4" weight="bold" />
-                      </button>
-                    </div>
-
-                    <div className="flex-1 min-h-0 overflow-y-auto">
-                      <ProjectColorTransformContext.Provider
-                        value={themedProjectColor.transform}
-                      >
-                        <Sidebar
-                          projects={sidebarProjects}
-                          activeProjectId={activeProjectId}
-                          activeProjectPromptId={activeProjectPromptId}
-                          activeWorkspaceId={workspaceId ?? null}
-                          activeIssueId={activeIssueId}
-                          tasksByProject={tasksByProject}
-                          loadingTasksProjectIds={loadingTasksProjectIds}
-                          onSelectIssue={handleSelectIssue}
-                          workspaces={outlinerWorkspaces}
-                          workspaceByIssueId={workspaceByIssueId}
-                          captainByProject={captainByProject}
-                          attentionOnlyWorkspaces={captainOutlinerWorkspaces}
-                          onMarkSeen={handleMarkSeen}
-                          archivedWorkspaces={outlinerArchivedWorkspaces}
-                          membership={membership}
-                          isLoadingProjects={isLoading}
-                          isLoadingWorkspaces={isWorkspacesListLoading}
-                          onSelectWorkspace={(id) =>
-                            appNavigation.goToWorkspace(id)
-                          }
-                          onOpenProjectPage={(id) => {
-                            handleProjectClick(id);
-                            setIsDrawerOpen(false);
-                          }}
-                          onOpenWorkspacesPage={(projectId) => {
-                            handleOpenWorkspacesPage(projectId);
-                            setIsDrawerOpen(false);
-                          }}
-                          onOpenLastWorkspace={
-                            showAdvanced
-                              ? () => {
-                                  handleOrchestratorQuickAction();
-                                  setIsDrawerOpen(false);
-                                }
-                              : undefined
-                          }
-                          onSelectOrchestratorPrompt={(id) => {
-                            handleSelectOrchestratorPrompt(id);
-                            setIsDrawerOpen(false);
-                          }}
-                          onCreateChildBoard={
-                            showAdvanced ? handleCreateChildBoard : undefined
-                          }
-                          onDeleteProject={handleDeleteProject}
-                          onManageRepos={handleManageRepos}
-                          onArchiveWorkspace={handleArchiveWorkspace}
-                          onDeleteWorkspace={handleDeleteWorkspace}
-                          isMultiSelectActive={isMultiSelectActive}
-                          headerActions={
-                            <CreateProjectButton
-                              onClick={handleCreateProject}
-                            />
-                          }
-                          railHeader={
-                            isDesktopApp ? undefined : <SidebarRailHeader />
-                          }
-                          railNav={
-                            <SidebarRailNav activeProjectId={activeProjectId} />
-                          }
-                          railFooter={<SidebarRailFooter />}
-                          bottomActions={<SidebarBottomActions />}
-                        />
-                      </ProjectColorTransformContext.Provider>
-                    </div>
-                  </div>
-                </MobileDrawer>
-              )}
+                  </MobileDrawer>
+                )}
               </div>
             </DesktopShellContext.Provider>
           </ProjectProvider>

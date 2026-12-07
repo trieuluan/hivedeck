@@ -113,6 +113,24 @@ import {
   PipelineValidation,
   AgentExtensionsResponse,
   CliExtensionPrefs,
+  MemoryCategory,
+  MemoryInjectMode,
+  MemoryStatus,
+  MemorySource,
+  MemoryScopeKind,
+  ProjectMemory,
+  ResolvedMemoryItem,
+  ResolvedProjectMemories,
+  ProjectMemoryCountEntry,
+  ProjectMemoryCountsResponse,
+  UpsertProjectMemoryRequest,
+  UpdateProjectMemoryRequest,
+  ApproveMemoryProposalRequest,
+  ProposeWorkspaceMemoryRequest,
+  ProjectMemoriesPageResponse,
+  LearnMemoryMode,
+  LearnMemoryRequest,
+  LearnMemoryResponse,
 } from 'shared/types';
 import type { WorkspaceWithSession } from '@/shared/types/attempt';
 import type { Issue as RemoteIssue } from 'shared/remote-types';
@@ -2128,4 +2146,173 @@ export const kanbanApi = {
     );
     return result.data;
   },
+};
+
+function buildMemoryQueryString(filter?: {
+  status?: string;
+  category?: string;
+  q?: string;
+}): string {
+  if (!filter) return '';
+  const params = new URLSearchParams();
+  if (filter.status) params.set('status', filter.status);
+  if (filter.category) params.set('category', filter.category);
+  if (filter.q) params.set('q', filter.q);
+  const query = params.toString();
+  return query ? `?${query}` : '';
+}
+
+export const memoriesApi = {
+  getCounts: async (): Promise<ProjectMemoryCountsResponse> => {
+    const response = await makeRequest('/api/memories/counts');
+    return handleApiResponse<ProjectMemoryCountsResponse>(response);
+  },
+
+  listGlobal: async (filter?: {
+    status?: string;
+    category?: string;
+    q?: string;
+  }): Promise<ProjectMemory[]> => {
+    const response = await makeRequest(
+      `/api/memories/global${buildMemoryQueryString(filter)}`
+    );
+    return handleApiResponse<ProjectMemory[]>(response);
+  },
+
+  upsertGlobal: async (
+    data: Pick<UpsertProjectMemoryRequest, 'slug' | 'content'> &
+      Partial<Omit<UpsertProjectMemoryRequest, 'slug' | 'content'>>
+  ): Promise<ProjectMemory> => {
+    const response = await makeRequest('/api/memories/global', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+    return handleApiResponse<ProjectMemory>(response);
+  },
+
+  resolveGlobal: async (): Promise<ResolvedProjectMemories> => {
+    const response = await makeRequest('/api/memories/global/resolve');
+    return handleApiResponse<ResolvedProjectMemories>(response);
+  },
+
+  getProjectPage: async (
+    projectId: string,
+    filter?: {
+      status?: string;
+      category?: string;
+      q?: string;
+    }
+  ): Promise<ProjectMemoriesPageResponse> => {
+    const response = await makeRequest(
+      `/api/projects/${encodeURIComponent(projectId)}/memories${buildMemoryQueryString(filter)}`
+    );
+    return handleApiResponse<ProjectMemoriesPageResponse>(response);
+  },
+
+  upsertProject: async (
+    projectId: string,
+    data: Pick<UpsertProjectMemoryRequest, 'slug' | 'content'> &
+      Partial<Omit<UpsertProjectMemoryRequest, 'slug' | 'content'>>
+  ): Promise<ProjectMemory> => {
+    const response = await makeRequest(
+      `/api/projects/${encodeURIComponent(projectId)}/memories`,
+      {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }
+    );
+    return handleApiResponse<ProjectMemory>(response);
+  },
+
+  resolveProject: async (
+    projectId: string
+  ): Promise<ResolvedProjectMemories> => {
+    const response = await makeRequest(
+      `/api/projects/${encodeURIComponent(projectId)}/memories/resolve`
+    );
+    return handleApiResponse<ResolvedProjectMemories>(response);
+  },
+
+  update: async (
+    memoryId: string,
+    data: Partial<UpdateProjectMemoryRequest>
+  ): Promise<ProjectMemory> => {
+    const response = await makeRequest(
+      `/api/memories/${encodeURIComponent(memoryId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(data),
+      }
+    );
+    return handleApiResponse<ProjectMemory>(response);
+  },
+
+  approve: async (
+    memoryId: string,
+    data?: Partial<ApproveMemoryProposalRequest>
+  ): Promise<ProjectMemory> => {
+    const response = await makeRequest(
+      `/api/memories/${encodeURIComponent(memoryId)}/approve`,
+      {
+        method: 'POST',
+        body: JSON.stringify(data ?? {}),
+      }
+    );
+    return handleApiResponse<ProjectMemory>(response);
+  },
+
+  delete: async (memoryId: string): Promise<void> => {
+    const response = await makeRequest(
+      `/api/memories/${encodeURIComponent(memoryId)}`,
+      {
+        method: 'DELETE',
+      }
+    );
+    await handleApiResponse<void>(response);
+  },
+
+  searchWorkspace: async (
+    workspaceId: string,
+    filter?: { category?: string; q?: string }
+  ): Promise<ResolvedMemoryItem[]> => {
+    const response = await makeRequest(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/memories/search${buildMemoryQueryString(filter)}`
+    );
+    return handleApiResponse<ResolvedMemoryItem[]>(response);
+  },
+
+  learnFromWorkspace: async (
+    workspaceId: string,
+    data: Partial<LearnMemoryRequest>
+  ): Promise<LearnMemoryResponse> => {
+    const response = await makeRequest(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/learn`,
+      {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }
+    );
+    return handleApiResponse<LearnMemoryResponse>(response);
+  },
+};
+
+export type {
+  MemoryCategory,
+  MemoryInjectMode,
+  MemoryStatus,
+  MemorySource,
+  MemoryScopeKind,
+  ProjectMemory,
+  ResolvedMemoryItem,
+  ResolvedProjectMemories,
+  ProjectMemoryCountEntry,
+  ProjectMemoryCountsResponse,
+  UpsertProjectMemoryRequest,
+  UpdateProjectMemoryRequest,
+  ApproveMemoryProposalRequest,
+  ProposeWorkspaceMemoryRequest,
+  ProjectMemoriesPageResponse,
+  LearnMemoryMode,
+  LearnMemoryRequest,
+  LearnMemoryResponse,
 };

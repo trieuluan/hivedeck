@@ -41,6 +41,7 @@ mod context;
 mod issue_relationships;
 mod issue_tags;
 mod issues;
+mod memories;
 mod orchestrator_prompt;
 mod preview;
 mod projects;
@@ -66,6 +67,7 @@ impl McpServer {
             + Self::task_attempts_tools_router()
             + Self::session_tools_router()
             + Self::approvals_tools_router()
+            + Self::captain_memories_tools_router()
             // ADR-016 (reachability amendment): per-tick orchestrator prompt
             // lookup. Every real client — including the sombra_plugins
             // orchestrator, whose `.mcp.json` passes no `--mode` — connects
@@ -83,6 +85,7 @@ impl McpServer {
             // Orchestrators need to answer questions / approve plans (and stop
             // runaway executions) for the headed agents they drive.
             + Self::approvals_tools_router()
+            + Self::captain_memories_tools_router()
             // ADR-016: per-tick orchestrator prompt lookup. Kept here as well
             // so orchestrator mode stays coherent if a client is ever
             // launched with `--mode orchestrator`; the reachable surface is
@@ -95,6 +98,10 @@ impl McpServer {
 
     pub fn preview_mode_router() -> rmcp::handler::server::tool::ToolRouter<Self> {
         Self::preview_tools_router()
+    }
+
+    pub fn memory_mode_router() -> rmcp::handler::server::tool::ToolRouter<Self> {
+        Self::crew_memories_tools_router()
     }
 }
 
@@ -492,22 +499,26 @@ mod tests {
         let actual = tool_names(McpServer::orchestrator_mode_router());
         let expected = BTreeSet::from([
             "create_session".to_string(),
+            "delete_memory".to_string(),
             "get_context".to_string(),
             "get_execution".to_string(),
             // ADR-016: per-tick orchestrator prompt lookup. Card-scoped
             // agents must NOT read sibling prompts, so this lives only
             // in the orchestrator router.
             "get_orchestrator_prompt".to_string(),
+            "list_memories".to_string(),
             "list_sessions".to_string(),
             // Approval-control tools so the orchestrator can read, unblock, and
             // stop the agents it drives (mirrors global mode).
             "list_pending_approvals".to_string(),
             "respond_to_approval".to_string(),
+            "review_memory_proposal".to_string(),
             "run_issue_in_workspace".to_string(),
             "run_session_prompt".to_string(),
             "stop_execution".to_string(),
             "update_session".to_string(),
             "update_workspace".to_string(),
+            "upsert_memory".to_string(),
         ]);
 
         assert_eq!(actual, expected);
@@ -552,6 +563,7 @@ mod tests {
             "create_tag".to_string(),
             "delete_issue".to_string(),
             "delete_issue_relationship".to_string(),
+            "delete_memory".to_string(),
             "delete_workspace".to_string(),
             "get_context".to_string(),
             "get_execution".to_string(),
@@ -567,6 +579,7 @@ mod tests {
             "list_issue_priorities".to_string(),
             "list_issue_tags".to_string(),
             "list_issues".to_string(),
+            "list_memories".to_string(),
             "list_pending_approvals".to_string(),
             "list_project_statuses".to_string(),
             "list_projects".to_string(),
@@ -579,6 +592,7 @@ mod tests {
             "read_artifact".to_string(),
             "remove_issue_tag".to_string(),
             "respond_to_approval".to_string(),
+            "review_memory_proposal".to_string(),
             "run_issue_in_workspace".to_string(),
             "run_session_prompt".to_string(),
             "start_workspace".to_string(),
@@ -591,6 +605,7 @@ mod tests {
             "update_session".to_string(),
             "update_setup_script".to_string(),
             "update_workspace".to_string(),
+            "upsert_memory".to_string(),
         ]);
 
         assert_eq!(actual, expected);
@@ -783,6 +798,14 @@ mod tests {
             "preview_snapshot".to_string(),
             "preview_type".to_string(),
         ]);
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn memory_mode_exposes_only_crew_safe_memory_tools() {
+        let actual = tool_names(McpServer::memory_mode_router());
+        let expected =
+            BTreeSet::from(["propose_memory".to_string(), "search_memories".to_string()]);
         assert_eq!(actual, expected);
     }
 }

@@ -42,6 +42,7 @@ pub mod llm_proxy;
 pub mod local_kanban;
 pub mod local_mcp_registry;
 pub mod mcp_http;
+pub mod memories;
 pub mod nine_router;
 pub mod pipelines;
 pub mod plugins;
@@ -76,6 +77,7 @@ pub fn router(deployment: DeploymentImpl) -> IntoMakeService<Router> {
         .merge(telegram::router())
         .merge(nine_router::router())
         .merge(local_mcp_registry::router())
+        .merge(memories::router())
         .merge(plugins::router())
         .merge(filesystem::router())
         .merge(repo::router())

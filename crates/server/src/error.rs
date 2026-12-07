@@ -5,8 +5,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use db::models::{
-    execution_process::ExecutionProcessError, repo::RepoError, scratch::ScratchError,
-    session::SessionError, workspace::WorkspaceError,
+    execution_process::ExecutionProcessError, project_memory::ProjectMemoryError, repo::RepoError,
+    scratch::ScratchError, session::SessionError, workspace::WorkspaceError,
 };
 use deployment::DeploymentError;
 use executors::{command::CommandBuildError, executors::ExecutorError};
@@ -49,6 +49,8 @@ pub enum ApiError {
     Executor(#[from] ExecutorError),
     #[error(transparent)]
     Database(#[from] sqlx::Error),
+    #[error(transparent)]
+    ProjectMemory(#[from] ProjectMemoryError),
     #[error(transparent)]
     Worktree(WorktreeError),
     #[error(transparent)]
@@ -391,6 +393,27 @@ impl IntoResponse for ApiError {
             ApiError::Executor(_) => ErrorInfo::internal("ExecutorError"),
             ApiError::CommandBuilder(_) => ErrorInfo::internal("CommandBuildError"),
             ApiError::Database(_) => ErrorInfo::internal("DatabaseError"),
+            ApiError::ProjectMemory(ProjectMemoryError::NotFound) => {
+                ErrorInfo::not_found("ProjectMemoryNotFound", "Memory entry not found.")
+            }
+            ApiError::ProjectMemory(ProjectMemoryError::Validation(msg)) => {
+                ErrorInfo::bad_request("ProjectMemoryValidationError", msg.clone())
+            }
+            ApiError::ProjectMemory(ProjectMemoryError::DuplicateSlug(slug)) => {
+                ErrorInfo::conflict(
+                    "ProjectMemoryDuplicateSlug",
+                    format!("Active memory with slug '{slug}' already exists in this scope."),
+                )
+            }
+            ApiError::ProjectMemory(ProjectMemoryError::ProposalLimitReached(max)) => {
+                ErrorInfo::conflict(
+                    "ProjectMemoryProposalLimitReached",
+                    format!("Too many pending memory proposals for this workspace (max {max})."),
+                )
+            }
+            ApiError::ProjectMemory(ProjectMemoryError::Database(_)) => {
+                ErrorInfo::internal("DatabaseError")
+            }
             ApiError::Worktree(err) => ErrorInfo::with_status(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "WorktreeError",

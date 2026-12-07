@@ -27,6 +27,9 @@ impl ServerHandler for McpServer {
             McpMode::Preview => {
                 "A HiveDeck Chromium CDP Preview Browser MCP server scoped to the workspace's Auxiliary Pane browser."
             }
+            McpMode::Memory => {
+                "A scoped HiveDeck Project Memory MCP server exposing only search_memories and propose_memory for crew agents."
+            }
         };
         let mut instruction = format!(
             "{} Use list/read tools first when you need IDs or current state. TOOLS: {}.",

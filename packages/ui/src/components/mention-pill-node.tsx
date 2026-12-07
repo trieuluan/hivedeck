@@ -18,6 +18,7 @@ import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext
 import { useLexicalNodeSelection } from '@lexical/react/useLexicalNodeSelection';
 import {
   ArrowsOutSimpleIcon,
+  BrainIcon,
   FileCodeIcon,
   PlugsIcon,
   PuzzlePieceIcon,
@@ -42,7 +43,7 @@ import {
   useMentionFileOpenHandler,
 } from './WorkspaceContext';
 
-export type MentionPillKind = 'plugin' | 'skill' | 'file' | 'tag';
+export type MentionPillKind = 'plugin' | 'skill' | 'file' | 'tag' | 'memory';
 
 export interface MentionPillData {
   kind: MentionPillKind;
@@ -62,14 +63,11 @@ function parseFileValue(rawValue: string): {
   const match = FILE_LINE_FRAGMENT_RE.exec(clean);
   const filePath = match ? clean.slice(0, match.index) : clean;
   const lineStart = match ? Number.parseInt(match[1], 10) : undefined;
-  const lineEnd =
-    match && match[2] ? Number.parseInt(match[2], 10) : undefined;
+  const lineEnd = match && match[2] ? Number.parseInt(match[2], 10) : undefined;
   const baseName = filePath.split('/').pop() || filePath;
   const lineLabel =
     lineStart !== undefined && Number.isFinite(lineStart)
-      ? lineEnd !== undefined &&
-        Number.isFinite(lineEnd) &&
-        lineEnd > lineStart
+      ? lineEnd !== undefined && Number.isFinite(lineEnd) && lineEnd > lineStart
         ? `:${lineStart}–${lineEnd}`
         : `:${lineStart}`
       : null;
@@ -111,14 +109,20 @@ function MentionPillComponent({
     data.kind === 'tag'
       ? catalog.tags?.find((t) => t.tag_name === data.value)
       : undefined;
+  const memoryInfo =
+    data.kind === 'memory'
+      ? catalog.memories?.find((m) => m.slug === data.value)
+      : undefined;
   const fileInfo = data.kind === 'file' ? parseFileValue(data.value) : null;
 
-  const isClickableFile = !isEditable && data.kind === 'file' && !!openMentionFile;
+  const isClickableFile =
+    !isEditable && data.kind === 'file' && !!openMentionFile;
   const canExpandTag =
     isEditable && data.kind === 'tag' && Boolean(tagInfo?.content);
   const isAlwaysMention =
     (data.kind === 'plugin' && pluginInfo?.isOnDemand === false) ||
-    (data.kind === 'skill' && skillInfo?.isOnDemand === false);
+    (data.kind === 'skill' && skillInfo?.isOnDemand === false) ||
+    (data.kind === 'memory' && memoryInfo?.isOnDemand === false);
 
   const pillClasses = cn(
     'group/pill relative inline-flex items-center gap-1.5 rounded-md border px-1.5 py-0.5 text-xs leading-4 align-baseline select-none transition-colors',
@@ -129,12 +133,19 @@ function MentionPillComponent({
     !isAlwaysMention &&
       data.kind === 'skill' &&
       'border-[#38bdf8]/35 bg-[#38bdf8]/12 text-[#7dd3fc] hover:border-[#38bdf8]/60 hover:bg-[#38bdf8]/18',
+    !isAlwaysMention &&
+      data.kind === 'memory' &&
+      'border-[#ea762a]/40 bg-[#ea762a]/14 text-[#fdba74] hover:border-[#ea762a]/65 hover:bg-[#ea762a]/20',
     data.kind === 'tag' &&
       'border-[#a78bfa]/35 bg-[#a78bfa]/12 text-[#ddd6fe] hover:border-[#a78bfa]/60 hover:bg-[#a78bfa]/18',
     data.kind === 'file' &&
       'border-border bg-secondary/85 text-high hover:border-normal/45 hover:bg-secondary',
     isEditable && isSelected && 'ring-2 ring-brand/80',
-    isEditable ? 'cursor-default' : isClickableFile ? 'cursor-pointer' : 'cursor-default'
+    isEditable
+      ? 'cursor-default'
+      : isClickableFile
+        ? 'cursor-pointer'
+        : 'cursor-default'
   );
 
   const handleClick = (event: React.MouseEvent) => {
@@ -197,9 +208,12 @@ function MentionPillComponent({
   let tooltipSubtitle = '';
   if (data.kind === 'plugin') {
     const isMcpPlugin = (pluginInfo?.mcp_count ?? 1) > 0;
-    tooltipTitle = isMcpPlugin ? `MCP · @${data.value}` : `Plugin · @${data.value}`;
+    tooltipTitle = isMcpPlugin
+      ? `MCP · @${data.value}`
+      : `Plugin · @${data.value}`;
     const counts: string[] = [];
-    if (pluginInfo?.skills_count) counts.push(`${pluginInfo.skills_count} skills`);
+    if (pluginInfo?.skills_count)
+      counts.push(`${pluginInfo.skills_count} skills`);
     if (pluginInfo?.mcp_count) counts.push(`${pluginInfo.mcp_count} MCP`);
     if (isCrewHandoff) {
       tooltipSubtitle =
@@ -236,6 +250,14 @@ function MentionPillComponent({
         ? `Thuộc bộ ${packName}${skillInfo?.description ? ` — ${skillInfo.description}` : ''}`
         : skillInfo?.description || 'Tự động kích hoạt skill khi gửi';
     }
+  } else if (data.kind === 'memory') {
+    tooltipTitle = `Memory · ${data.value}`;
+    const preview = memoryInfo?.content?.trim() ?? '';
+    const truncated =
+      preview.length > 220 ? `${preview.slice(0, 220)}…` : preview;
+    tooltipSubtitle = isAlwaysMention
+      ? `Đã tự động bơm sẵn (Always)${truncated ? ` — ${truncated}` : ''}`
+      : truncated || 'Đính kèm quy tắc On-demand này cho agent khi spawn';
   } else if (data.kind === 'tag') {
     tooltipTitle = `Tag · @${data.value}`;
     const preview = tagInfo?.content?.trim() ?? '';
@@ -304,6 +326,15 @@ function MentionPillComponent({
                 className={cn(
                   'size-3.5 shrink-0',
                   isAlwaysMention ? 'text-emerald-400' : 'text-[#38bdf8]'
+                )}
+                weight="regular"
+              />
+            )}
+            {data.kind === 'memory' && (
+              <BrainIcon
+                className={cn(
+                  'size-3.5 shrink-0',
+                  isAlwaysMention ? 'text-emerald-400' : 'text-[#ea762a]'
                 )}
                 weight="regular"
               />
@@ -414,7 +445,7 @@ const config: DecoratorNodeConfig<MentionPillData> = {
   type: 'mention-pill',
   serialization: {
     format: 'inline',
-    pattern: /@\[(plugin|skill|file|tag):([^\][\r\n]+)\]/,
+    pattern: /@\[(plugin|skill|file|tag|memory):([^\][\r\n]+)\]/,
     trigger: ']',
     serialize: (data) => `@[${data.kind}:${data.value}]`,
     deserialize: (match) => ({
@@ -476,7 +507,11 @@ export function MentionPillKeyboardPlugin() {
       const anchor = selection.anchor;
       const anchorNode = anchor.getNode();
 
-      if (anchor.type === 'element' && anchor.offset > 0 && $isElementNode(anchorNode)) {
+      if (
+        anchor.type === 'element' &&
+        anchor.offset > 0 &&
+        $isElementNode(anchorNode)
+      ) {
         const prevChild = anchorNode.getChildAtIndex(anchor.offset - 1);
         if ($isMentionPillNode(prevChild)) {
           return selectPillNode(prevChild);
@@ -520,7 +555,10 @@ export function MentionPillKeyboardPlugin() {
         return false;
       }
 
-      if (anchor.type === 'text' && anchor.offset === anchorNode.getTextContentSize()) {
+      if (
+        anchor.type === 'text' &&
+        anchor.offset === anchorNode.getTextContentSize()
+      ) {
         const nextSibling = anchorNode.getNextSibling();
         if ($isMentionPillNode(nextSibling)) {
           return selectPillNode(nextSibling);

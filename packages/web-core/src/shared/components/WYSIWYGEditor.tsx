@@ -56,12 +56,15 @@ import {
 import { TypeaheadOpenProvider } from '@vibe/ui/components/TypeaheadOpenContext';
 import {
   FileTagTypeaheadPlugin,
+  type MemoryMentionLike,
   type PluginMentionLike,
   type RepoLike,
   type SearchResultItemLike,
   type SkillMentionLike,
 } from '@vibe/ui/components/FileTagTypeaheadPlugin';
+import { useParams } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { memoriesApi } from '@/shared/lib/api';
 import { pluginsApi } from '@/shared/dialogs/settings/settings/plugins/pluginsApi';
 import { SlashCommandTypeaheadPlugin } from '@vibe/ui/components/SlashCommandTypeaheadPlugin';
 import { KeyboardCommandsPlugin } from '@vibe/ui/components/KeyboardCommandsPlugin';
@@ -410,6 +413,59 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
       staleTime: 60_000,
     });
 
+    const routeParams = useParams({ strict: false }) as {
+      projectId?: string;
+    };
+    const activeProjectId = routeParams?.projectId;
+
+    const { data: memoryMentions = [] } = useQuery({
+      queryKey: [
+        'memories',
+        'catalog',
+        workspaceId ?? activeProjectId ?? 'global',
+      ],
+      queryFn: async (): Promise<MemoryMentionLike[]> => {
+        if (workspaceId) {
+          const items = await memoriesApi.searchWorkspace(workspaceId);
+          return items.map((item) => ({
+            slug: item.memory.slug,
+            category: item.memory.category,
+            content: item.memory.content,
+            scope: item.scope_kind,
+            isOnDemand: item.memory.inject_mode === 'on_demand',
+          }));
+        }
+        if (activeProjectId) {
+          const page = await memoriesApi.getProjectPage(activeProjectId);
+          return [
+            ...page.direct.map((memory) => ({
+              slug: memory.slug,
+              category: memory.category,
+              content: memory.content,
+              scope: 'project',
+              isOnDemand: memory.inject_mode === 'on_demand',
+            })),
+            ...page.inherited.map((item) => ({
+              slug: item.memory.slug,
+              category: item.memory.category,
+              content: item.memory.content,
+              scope: item.scope_kind,
+              isOnDemand: item.memory.inject_mode === 'on_demand',
+            })),
+          ];
+        }
+        const globals = await memoriesApi.listGlobal({ status: 'active' });
+        return globals.map((memory) => ({
+          slug: memory.slug,
+          category: memory.category,
+          content: memory.content,
+          scope: 'global',
+          isOnDemand: memory.inject_mode === 'on_demand',
+        }));
+      },
+      staleTime: 60_000,
+    });
+
     const tagCatalogItems = useMemo(
       () =>
         (savedTags ?? []).map((t) => ({
@@ -567,8 +623,15 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
         plugins: pluginMentions,
         skills: skillMentions,
         tags: tagCatalogItems,
+        memories: memoryMentions,
       }),
-      [pluginMentions, pluginRole, skillMentions, tagCatalogItems]
+      [
+        pluginMentions,
+        pluginRole,
+        skillMentions,
+        tagCatalogItems,
+        memoryMentions,
+      ]
     );
     const attachmentNodeDefinition = useMemo(
       () => createAttachmentNode(imageNodeDefinition.ImageComponent),
@@ -796,6 +859,7 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
                               searchTagsAndFiles={searchFileTags}
                               plugins={mcpMentions}
                               skills={skillMentions}
+                              memories={memoryMentions}
                             />
                             {executor && (
                               <SlashCommandTypeaheadPlugin

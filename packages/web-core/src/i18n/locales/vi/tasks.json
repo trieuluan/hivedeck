@@ -566,6 +566,10 @@
       "nudge-stuck": {
         "label": "Nhắc agent bị kẹt",
         "description": "Nếu một agent đang chạy không có tin nhắn mới trong khoảng 30 phút (một nhịp kiểm tra của thuyền trưởng), hỏi nó tình hình và bước tiếp theo; lần kiểm tra sau vẫn im lặng thì dừng nó."
+      },
+      "auto-curate-memory": {
+        "label": "Tự duyệt bộ nhớ kỹ thuật từ Crew",
+        "description": "Cho phép thuyền trưởng tự duyệt các đề xuất pitfall hoặc command rõ ràng từ Crew ở chế độ on-demand; các quy ước hay rule bơm always vẫn chờ bạn duyệt."
       }
     },
     "existingIdle": "Thuyền trưởng đang nghỉ. Khởi động mặc định sẽ tiếp tục phiên gần nhất.",

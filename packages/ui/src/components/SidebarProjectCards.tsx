@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState } from 'react';
 import {
+  BrainIcon,
   CaretRightIcon,
   CheckCircleIcon,
   DotsThreeIcon,
@@ -9,27 +10,28 @@ import {
   SpinnerIcon,
   TrashIcon,
   XCircleIcon,
-} from "@phosphor-icons/react";
-import { cn } from "../lib/cn";
+} from '@phosphor-icons/react';
+import { cn } from '../lib/cn';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "./DropdownMenu";
-import { isDoneStatusName } from "./outliner/buildTreeData";
-import type {
-  CaptainState,
-  OutlinerWorkspace,
-  ProjectTasksData,
-  SidebarProject,
-  WorkspaceProjectMembership,
-} from "./outliner/types";
+} from './DropdownMenu';
+import {
+  isDoneStatusName,
+  type CaptainState,
+  type OutlinerWorkspace,
+  type ProjectTasksData,
+  type SidebarProject,
+  type WorkspaceProjectMembership,
+} from './outliner/types';
 
 export interface SidebarProjectCardsProps {
   projects: readonly SidebarProject[];
   activeProjectId: string | null;
+  activeProjectMemoriesId?: string | null;
   workspaces: OutlinerWorkspace[];
   archivedWorkspaces?: OutlinerWorkspace[];
   membership: WorkspaceProjectMembership;
@@ -44,13 +46,14 @@ export interface SidebarProjectCardsProps {
   onSelectIssue?: (
     projectId: string,
     issueId: string,
-    parentIssueId?: string | null,
+    parentIssueId?: string | null
   ) => void;
   onOpenProjectPage?: (projectId: string) => void;
   onCreateChildBoard?: (parentId: string) => void;
   onDeleteProject?: (projectId: string) => void;
   onManageRepos?: (projectId: string) => void;
   onSelectOrchestratorPrompt?: (projectId: string) => void;
+  onSelectProjectMemories?: (projectId: string) => void;
 }
 
 export function SidebarProjectCards({
@@ -73,9 +76,11 @@ export function SidebarProjectCards({
   onDeleteProject,
   onManageRepos,
   onSelectOrchestratorPrompt,
+  onSelectProjectMemories,
+  activeProjectMemoriesId,
 }: SidebarProjectCardsProps) {
   const [expandedProjects, setExpandedProjects] = useState<Set<string>>(
-    () => new Set(activeProjectId ? [activeProjectId] : []),
+    () => new Set(activeProjectId ? [activeProjectId] : [])
   );
   const [standaloneOpen, setStandaloneOpen] = useState(false);
 
@@ -85,12 +90,12 @@ export function SidebarProjectCards({
         .filter((p) => !p.parentId)
         .slice()
         .sort((a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id)),
-    [projects],
+    [projects]
   );
 
   const standaloneWorkspaces = useMemo(() => {
     return [...workspaces, ...archivedWorkspaces].filter((ws) => {
-      if (ws.kind === "orchestrator" || ws.kind === "recurrent") return false;
+      if (ws.kind === 'orchestrator' || ws.kind === 'recurrent') return false;
       const memberProjects = membership.get(ws.id);
       return !memberProjects || memberProjects.size === 0;
     });
@@ -116,48 +121,53 @@ export function SidebarProjectCards({
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-0.5">
       {rootProjects.map((project) => {
-        const isActive = project.id === activeProjectId;
+        const isActive =
+          project.id === activeProjectId ||
+          project.id === activeProjectMemoriesId;
+        const isMemoryActive = project.id === activeProjectMemoriesId;
+        const activeMemCount = project.activeMemoryCount ?? 0;
+        const pendingMemCount = project.pendingMemoryProposalsCount ?? 0;
         const isExpanded = isActive || expandedProjects.has(project.id);
         const captain = captainByProject?.get(project.id);
         const captainStatus =
-          captain === "running"
+          captain === 'running'
             ? {
-                label: "Đang chạy",
+                label: 'Đang chạy',
                 pillClass:
-                  "bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25",
-                dotClass: "bg-emerald-400 animate-pulse",
+                  'bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25',
+                dotClass: 'bg-emerald-400 animate-pulse',
               }
-            : captain === "watching"
+            : captain === 'watching'
               ? {
-                  label: "Đang chạy",
+                  label: 'Đang chạy',
                   pillClass:
-                    "bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25",
-                  dotClass: "bg-emerald-400",
+                    'bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25',
+                  dotClass: 'bg-emerald-400',
                 }
-              : captain === "waiting"
+              : captain === 'waiting'
                 ? {
-                    label: "Chờ duyệt",
+                    label: 'Chờ duyệt',
                     pillClass:
-                      "bg-amber-500/15 text-amber-400 hover:bg-amber-500/25",
-                    dotClass: "bg-amber-400 animate-pulse",
+                      'bg-amber-500/15 text-amber-400 hover:bg-amber-500/25',
+                    dotClass: 'bg-amber-400 animate-pulse',
                   }
-                : captain === "error"
+                : captain === 'error'
                   ? {
-                      label: "Lỗi",
+                      label: 'Lỗi',
                       pillClass:
-                        "bg-rose-500/15 text-rose-400 hover:bg-rose-500/25",
-                      dotClass: "bg-rose-400",
+                        'bg-rose-500/15 text-rose-400 hover:bg-rose-500/25',
+                      dotClass: 'bg-rose-400',
                     }
                   : {
-                      label: "Đã dừng",
-                      pillClass: "bg-secondary text-low hover:text-normal",
-                      dotClass: "bg-low/60",
+                      label: 'Đã dừng',
+                      pillClass: 'bg-secondary text-low hover:text-normal',
+                      dotClass: 'bg-low/60',
                     };
         const tasksData = tasksByProject?.get(project.id);
         const isTasksLoading = loadingTasksProjectIds?.has(project.id) ?? false;
 
         const statusMap = new Map(
-          (tasksData?.statuses ?? []).map((s) => [s.id, s]),
+          (tasksData?.statuses ?? []).map((s) => [s.id, s])
         );
         const issues = tasksData?.issues ?? [];
 
@@ -167,7 +177,7 @@ export function SidebarProjectCards({
         for (const issue of issues) {
           if (issue.parent_issue_id) continue;
           const st = statusMap.get(issue.status_id);
-          const name = st?.name ?? "";
+          const name = st?.name ?? '';
           if (/^cancel/i.test(name.trim())) {
             cancelledCount += 1;
           } else if (st?.is_terminal || isDoneStatusName(name)) {
@@ -189,10 +199,10 @@ export function SidebarProjectCards({
           <div
             key={project.id}
             className={cn(
-              "rounded-xl border p-2.5 transition-[background-color,border-color,box-shadow,transform] duration-200 ease-out hover:shadow-sm motion-reduce:transition-none",
+              'rounded-xl border p-2.5 transition-[background-color,border-color,box-shadow,transform] duration-200 ease-out hover:shadow-sm motion-reduce:transition-none',
               isActive
-                ? !accentColor && "border-brand/70 bg-brand/[0.06]"
-                : "border-border/80 bg-overlay/70 hover:border-border-strong",
+                ? !accentColor && 'border-brand/70 bg-brand/[0.06]'
+                : 'border-border/80 bg-overlay/70 hover:border-border-strong'
             )}
             style={
               isActive && accentColor
@@ -212,8 +222,8 @@ export function SidebarProjectCards({
               >
                 <FolderIcon
                   className={cn(
-                    "size-4 shrink-0",
-                    !accentColor && (isActive ? "text-brand" : "text-low"),
+                    'size-4 shrink-0',
+                    !accentColor && (isActive ? 'text-brand' : 'text-low')
                   )}
                   style={
                     accentColor ? { color: `hsl(${accentColor})` } : undefined
@@ -236,8 +246,8 @@ export function SidebarProjectCards({
                   >
                     <CaretRightIcon
                       className={cn(
-                        "size-3 transition-transform duration-200 ease-out motion-reduce:transition-none",
-                        isExpanded && "rotate-90",
+                        'size-3 transition-transform duration-200 ease-out motion-reduce:transition-none',
+                        isExpanded && 'rotate-90'
                       )}
                       weight="bold"
                     />
@@ -275,6 +285,14 @@ export function SidebarProjectCards({
                         Prompt Thuyền trưởng
                       </DropdownMenuItem>
                     )}
+                    {onSelectProjectMemories && (
+                      <DropdownMenuItem
+                        onSelect={() => onSelectProjectMemories(project.id)}
+                      >
+                        <BrainIcon className="size-3.5 mr-2" />
+                        Bộ nhớ dự án
+                      </DropdownMenuItem>
+                    )}
                     {onManageRepos && (
                       <DropdownMenuItem
                         onSelect={() => onManageRepos(project.id)}
@@ -299,25 +317,51 @@ export function SidebarProjectCards({
               </div>
             </div>
 
-            {/* Captain status row */}
-            <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-low">
+            {/* Captain & Memory status row */}
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-low">
               <span>Captain:</span>
               <button
                 type="button"
                 onClick={() => onOpenProjectPage?.(project.id)}
                 className={cn(
-                  "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium transition-[transform,background-color,color] duration-150 active:scale-95 motion-reduce:transition-none",
-                  captainStatus.pillClass,
+                  'inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium transition-[transform,background-color,color] duration-150 active:scale-95 motion-reduce:transition-none',
+                  captainStatus.pillClass
                 )}
               >
                 <span
                   className={cn(
-                    "h-1.5 w-1.5 rounded-full",
-                    captainStatus.dotClass,
+                    'h-1.5 w-1.5 rounded-full',
+                    captainStatus.dotClass
                   )}
                 />
                 <span>{captainStatus.label}</span>
               </button>
+              {onSelectProjectMemories && (
+                <button
+                  type="button"
+                  onClick={() => onSelectProjectMemories(project.id)}
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium transition-[transform,background-color,color] duration-150 active:scale-95 motion-reduce:transition-none',
+                    isMemoryActive || pendingMemCount > 0
+                      ? 'bg-brand/15 text-brand hover:bg-brand/25'
+                      : 'bg-secondary text-low hover:text-normal'
+                  )}
+                  title="Quản lý bộ nhớ dự án (Project Memory)"
+                >
+                  <BrainIcon className="size-3 shrink-0" weight="duotone" />
+                  <span>Bộ nhớ</span>
+                  {activeMemCount > 0 && (
+                    <span className="font-ibm-plex-mono text-[10px]">
+                      {activeMemCount}
+                    </span>
+                  )}
+                  {pendingMemCount > 0 && (
+                    <span className="rounded bg-amber-500/20 px-1 font-ibm-plex-mono text-[10px] text-amber-300">
+                      +{pendingMemCount}
+                    </span>
+                  )}
+                </button>
+              )}
             </div>
 
             {/* Expanded items */}
@@ -325,103 +369,103 @@ export function SidebarProjectCards({
               <div
                 aria-hidden={!isExpanded}
                 className={cn(
-                  "grid transition-[grid-template-rows,opacity,margin] duration-200 ease-out motion-reduce:transition-none",
+                  'grid transition-[grid-template-rows,opacity,margin] duration-200 ease-out motion-reduce:transition-none',
                   isExpanded
-                    ? "mt-2.5 grid-rows-[1fr] opacity-100"
-                    : "mt-0 grid-rows-[0fr] opacity-0 pointer-events-none",
+                    ? 'mt-2.5 grid-rows-[1fr] opacity-100'
+                    : 'mt-0 grid-rows-[0fr] opacity-0 pointer-events-none'
                 )}
               >
                 <div className="min-h-0 overflow-hidden">
                   <div className="flex flex-col gap-1 border-t border-border/60 pt-2">
-                {isTasksLoading && issues.length === 0 ? (
-                  <div className="flex items-center gap-1.5 px-1 py-1 text-[11px] text-low">
-                    <SpinnerIcon className="size-3 animate-spin" />
-                    <span>Đang tải...</span>
-                  </div>
-                ) : (
-                  <>
-                    {openIssues.slice(0, 6).map((issue) => {
-                      const linkedWs = workspaceByIssueId?.get(issue.id);
-                      const isRowActive =
-                        issue.id === activeIssueId ||
-                        (linkedWs && linkedWs.id === activeWorkspaceId);
-                      const isWsRunning = linkedWs?.isRunning ?? false;
-                      return (
-                        <button
-                          key={issue.id}
-                          type="button"
-                          onClick={() =>
-                            onSelectIssue?.(project.id, issue.id, null)
-                          }
-                          className={cn(
-                            "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-[transform,background-color,color] duration-150 ease-out active:scale-[0.985] motion-reduce:transition-none",
-                            isRowActive
-                              ? "bg-brand/15 text-high font-medium"
-                              : "text-normal hover:bg-secondary/70",
-                          )}
-                        >
-                          <span
-                            className={cn(
-                              "h-2 w-2 shrink-0 rounded-full",
-                              isWsRunning
-                                ? "bg-emerald-400 animate-pulse"
-                                : isRowActive
-                                  ? "bg-brand"
-                                  : "bg-brand/70",
-                            )}
-                          />
-                          <span className="truncate">
-                            {issue.simple_id} · {issue.title}
-                          </span>
-                        </button>
-                      );
-                    })}
-                    {openIssues.length > 6 && (
-                      <button
-                        type="button"
-                        onClick={() => onOpenProjectPage?.(project.id)}
-                        className="px-2 py-0.5 text-left text-[11px] text-low hover:text-brand transition-colors"
-                      >
-                        +{openIssues.length - 6} issue khác...
-                      </button>
-                    )}
-
-                    {(doneCount > 0 || cancelledCount > 0) && (
-                      <div className="mt-0.5 flex flex-col gap-0.5">
-                        {doneCount > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => onOpenProjectPage?.(project.id)}
-                            className="flex items-center justify-between rounded-md px-2 py-1 text-[11px] text-low hover:bg-secondary/50 hover:text-normal transition-colors"
-                          >
-                            <span className="inline-flex items-center gap-1.5">
-                              <CheckCircleIcon
-                                className="size-3.5 text-emerald-400"
-                                weight="fill"
-                              />
-                              <span>Done ({doneCount})</span>
-                            </span>
-                          </button>
-                        )}
-                        {cancelledCount > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => onOpenProjectPage?.(project.id)}
-                            className="flex items-center justify-between rounded-md px-2 py-1 text-[11px] text-low hover:bg-secondary/50 hover:text-normal transition-colors"
-                          >
-                            <span className="inline-flex items-center gap-1.5">
-                              <XCircleIcon
-                                className="size-3.5 text-low/70"
-                                weight="fill"
-                              />
-                              <span>Cancelled ({cancelledCount})</span>
-                            </span>
-                          </button>
-                        )}
+                    {isTasksLoading && issues.length === 0 ? (
+                      <div className="flex items-center gap-1.5 px-1 py-1 text-[11px] text-low">
+                        <SpinnerIcon className="size-3 animate-spin" />
+                        <span>Đang tải...</span>
                       </div>
+                    ) : (
+                      <>
+                        {openIssues.slice(0, 6).map((issue) => {
+                          const linkedWs = workspaceByIssueId?.get(issue.id);
+                          const isRowActive =
+                            issue.id === activeIssueId ||
+                            (linkedWs && linkedWs.id === activeWorkspaceId);
+                          const isWsRunning = linkedWs?.isRunning ?? false;
+                          return (
+                            <button
+                              key={issue.id}
+                              type="button"
+                              onClick={() =>
+                                onSelectIssue?.(project.id, issue.id, null)
+                              }
+                              className={cn(
+                                'flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-[transform,background-color,color] duration-150 ease-out active:scale-[0.985] motion-reduce:transition-none',
+                                isRowActive
+                                  ? 'bg-brand/15 text-high font-medium'
+                                  : 'text-normal hover:bg-secondary/70'
+                              )}
+                            >
+                              <span
+                                className={cn(
+                                  'h-2 w-2 shrink-0 rounded-full',
+                                  isWsRunning
+                                    ? 'bg-emerald-400 animate-pulse'
+                                    : isRowActive
+                                      ? 'bg-brand'
+                                      : 'bg-brand/70'
+                                )}
+                              />
+                              <span className="truncate">
+                                {issue.simple_id} · {issue.title}
+                              </span>
+                            </button>
+                          );
+                        })}
+                        {openIssues.length > 6 && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenProjectPage?.(project.id)}
+                            className="px-2 py-0.5 text-left text-[11px] text-low hover:text-brand transition-colors"
+                          >
+                            +{openIssues.length - 6} issue khác...
+                          </button>
+                        )}
+
+                        {(doneCount > 0 || cancelledCount > 0) && (
+                          <div className="mt-0.5 flex flex-col gap-0.5">
+                            {doneCount > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenProjectPage?.(project.id)}
+                                className="flex items-center justify-between rounded-md px-2 py-1 text-[11px] text-low hover:bg-secondary/50 hover:text-normal transition-colors"
+                              >
+                                <span className="inline-flex items-center gap-1.5">
+                                  <CheckCircleIcon
+                                    className="size-3.5 text-emerald-400"
+                                    weight="fill"
+                                  />
+                                  <span>Done ({doneCount})</span>
+                                </span>
+                              </button>
+                            )}
+                            {cancelledCount > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenProjectPage?.(project.id)}
+                                className="flex items-center justify-between rounded-md px-2 py-1 text-[11px] text-low hover:bg-secondary/50 hover:text-normal transition-colors"
+                              >
+                                <span className="inline-flex items-center gap-1.5">
+                                  <XCircleIcon
+                                    className="size-3.5 text-low/70"
+                                    weight="fill"
+                                  />
+                                  <span>Cancelled ({cancelledCount})</span>
+                                </span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </>
                     )}
-                  </>
-                )}
                   </div>
                 </div>
               </div>
@@ -441,8 +485,8 @@ export function SidebarProjectCards({
           >
             <CaretRightIcon
               className={cn(
-                "size-3 shrink-0 transition-transform duration-200 ease-out motion-reduce:transition-none",
-                standaloneOpen && "rotate-90",
+                'size-3 shrink-0 transition-transform duration-200 ease-out motion-reduce:transition-none',
+                standaloneOpen && 'rotate-90'
               )}
               weight="bold"
             />
@@ -451,10 +495,10 @@ export function SidebarProjectCards({
           <div
             aria-hidden={!standaloneOpen}
             className={cn(
-              "grid transition-[grid-template-rows,opacity,margin] duration-200 ease-out motion-reduce:transition-none",
+              'grid transition-[grid-template-rows,opacity,margin] duration-200 ease-out motion-reduce:transition-none',
               standaloneOpen
-                ? "mt-1 grid-rows-[1fr] opacity-100"
-                : "mt-0 grid-rows-[0fr] opacity-0 pointer-events-none",
+                ? 'mt-1 grid-rows-[1fr] opacity-100'
+                : 'mt-0 grid-rows-[0fr] opacity-0 pointer-events-none'
             )}
           >
             <div className="min-h-0 overflow-hidden">
@@ -465,10 +509,10 @@ export function SidebarProjectCards({
                     type="button"
                     onClick={() => onSelectWorkspace(ws.id)}
                     className={cn(
-                      "flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs transition-[transform,background-color,color] duration-150 ease-out active:scale-[0.985] motion-reduce:transition-none",
+                      'flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs transition-[transform,background-color,color] duration-150 ease-out active:scale-[0.985] motion-reduce:transition-none',
                       ws.id === activeWorkspaceId
-                        ? "bg-brand/15 text-high font-medium"
-                        : "text-low hover:bg-secondary/60 hover:text-normal",
+                        ? 'bg-brand/15 text-high font-medium'
+                        : 'text-low hover:bg-secondary/60 hover:text-normal'
                     )}
                   >
                     <FolderSimpleIcon className="size-3.5 shrink-0" />

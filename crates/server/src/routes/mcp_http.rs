@@ -53,6 +53,10 @@ pub(super) fn router(deployment: &DeploymentImpl) -> Router {
             "/mcp/preview/{workspace_id}",
             any(handle_preview_mcp).with_state(deployment.clone()),
         )
+        .route(
+            "/mcp/memory/{workspace_id}",
+            any(handle_memory_mcp).with_state(deployment.clone()),
+        )
 }
 
 async fn handle_preview_mcp(
@@ -70,6 +74,34 @@ async fn handle_preview_mcp(
     let service = StreamableHttpService::new(
         move || {
             Ok(McpServer::new_preview(
+                &format!("http://127.0.0.1:{port}"),
+                Some(workspace_id),
+            ))
+        },
+        Arc::new(LocalSessionManager::default()),
+        StreamableHttpServerConfig::default()
+            .with_stateful_mode(false)
+            .with_json_response(true),
+    );
+    let Ok(res) = service.oneshot(request).await;
+    res.into_response()
+}
+
+async fn handle_memory_mcp(
+    AxumPath(workspace_id): AxumPath<Uuid>,
+    State(deployment): State<DeploymentImpl>,
+    request: Request<Body>,
+) -> Response {
+    let Some(port) = deployment.client_info().get_server_addr().map(|a| a.port()) else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "server address not known yet",
+        )
+            .into_response();
+    };
+    let service = StreamableHttpService::new(
+        move || {
+            Ok(McpServer::new_memory(
                 &format!("http://127.0.0.1:{port}"),
                 Some(workspace_id),
             ))

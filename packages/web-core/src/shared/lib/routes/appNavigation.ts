@@ -40,6 +40,7 @@ export type AppDestination =
   // panel. Wired to the prompt row's onActivate and the `+` menu's
   // "Orchestrator prompt" item.
   | { kind: 'project-orchestrator-prompt'; projectId: string }
+  | { kind: 'project-memories'; projectId: string }
   // Sub-issue board (2026-08-07): a full-page kanban of one parent issue's
   // children grouped by status. `parentIssueId` is the parent whose
   // children are shown; `selectedIssueId` optionally opens one child's panel
@@ -96,6 +97,10 @@ export interface AppNavigation {
     projectId: string,
     transition?: NavigationTransition
   ): void;
+  goToProjectMemories(
+    projectId: string,
+    transition?: NavigationTransition
+  ): void;
   goToProjectIssueSubBoard(
     projectId: string,
     parentIssueId: string,
@@ -111,6 +116,7 @@ type ProjectDestinationKind =
   | 'project-issue-workspace-create'
   | 'project-workspace-create'
   | 'project-orchestrator-prompt'
+  | 'project-memories'
   | 'project-issue-sub-board';
 
 type WorkspaceDestinationKind =
@@ -175,6 +181,7 @@ export function isProjectDestination(
     case 'project-issue-workspace-create':
     case 'project-workspace-create':
     case 'project-orchestrator-prompt':
+    case 'project-memories':
     case 'project-issue-sub-board':
       return true;
     default:
@@ -294,6 +301,7 @@ export function resolveKanbanRouteState(
     switch (projectDestination.kind) {
       case 'project':
       case 'project-orchestrator-prompt':
+      case 'project-memories':
       case 'project-issue-sub-board':
         // ADR-016 / sub-issue board: the page IS the content.
         // `sidebarMode: 'closed'` collapses the kanban side panel — there's
@@ -327,6 +335,7 @@ export function resolveKanbanRouteState(
       !!projectDestination &&
       projectDestination.kind !== 'project' &&
       projectDestination.kind !== 'project-orchestrator-prompt' &&
+      projectDestination.kind !== 'project-memories' &&
       projectDestination.kind !== 'project-issue-sub-board',
     // Sub-issue board: the parent whose children the board is filtered to.
     parentIssueId:

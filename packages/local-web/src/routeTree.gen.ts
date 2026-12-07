@@ -22,6 +22,7 @@ import { Route as AppWorkspacesCreateRouteImport } from './routes/_app.workspace
 import { Route as AppWorkspacesWorkspaceIdRouteImport } from './routes/_app.workspaces_.$workspaceId'
 import { Route as AppProjectsProjectIdRouteImport } from './routes/_app.projects.$projectId'
 import { Route as AppProjectsProjectIdOrchestratorPromptRouteImport } from './routes/_app.projects.$projectId_.orchestrator-prompt'
+import { Route as AppProjectsProjectIdMemoriesRouteImport } from './routes/_app.projects.$projectId_.memories'
 import { Route as AppHostsHostIdWorkspacesRouteImport } from './routes/_app.hosts.$hostId.workspaces'
 import { Route as HostsHostIdWorkspacesWorkspaceIdVscodeRouteImport } from './routes/hosts.$hostId.workspaces.$workspaceId.vscode'
 import { Route as AppProjectsProjectIdSpeckitFeatureIdRouteImport } from './routes/_app.projects.$projectId_.speckit.$featureId'
@@ -101,6 +102,12 @@ const AppProjectsProjectIdOrchestratorPromptRoute =
   AppProjectsProjectIdOrchestratorPromptRouteImport.update({
     id: '/projects/$projectId_/orchestrator-prompt',
     path: '/projects/$projectId/orchestrator-prompt',
+    getParentRoute: () => AppRoute,
+  } as any)
+const AppProjectsProjectIdMemoriesRoute =
+  AppProjectsProjectIdMemoriesRouteImport.update({
+    id: '/projects/$projectId_/memories',
+    path: '/projects/$projectId/memories',
     getParentRoute: () => AppRoute,
   } as any)
 const AppHostsHostIdWorkspacesRoute =
@@ -199,6 +206,7 @@ export interface FileRoutesByFullPath {
   '/workspaces/create': typeof AppWorkspacesCreateRoute
   '/workspaces/$workspaceId/vscode': typeof WorkspacesWorkspaceIdVscodeRoute
   '/hosts/$hostId/workspaces': typeof AppHostsHostIdWorkspacesRoute
+  '/projects/$projectId/memories': typeof AppProjectsProjectIdMemoriesRoute
   '/projects/$projectId/orchestrator-prompt': typeof AppProjectsProjectIdOrchestratorPromptRoute
   '/hosts/$hostId/workspaces/$workspaceId': typeof AppHostsHostIdWorkspacesWorkspaceIdRoute
   '/hosts/$hostId/workspaces/create': typeof AppHostsHostIdWorkspacesCreateRoute
@@ -226,6 +234,7 @@ export interface FileRoutesByTo {
   '/workspaces/create': typeof AppWorkspacesCreateRoute
   '/workspaces/$workspaceId/vscode': typeof WorkspacesWorkspaceIdVscodeRoute
   '/hosts/$hostId/workspaces': typeof AppHostsHostIdWorkspacesRoute
+  '/projects/$projectId/memories': typeof AppProjectsProjectIdMemoriesRoute
   '/projects/$projectId/orchestrator-prompt': typeof AppProjectsProjectIdOrchestratorPromptRoute
   '/hosts/$hostId/workspaces/$workspaceId': typeof AppHostsHostIdWorkspacesWorkspaceIdRoute
   '/hosts/$hostId/workspaces/create': typeof AppHostsHostIdWorkspacesCreateRoute
@@ -255,6 +264,7 @@ export interface FileRoutesById {
   '/_app/workspaces_/create': typeof AppWorkspacesCreateRoute
   '/workspaces/$workspaceId/vscode': typeof WorkspacesWorkspaceIdVscodeRoute
   '/_app/hosts/$hostId/workspaces': typeof AppHostsHostIdWorkspacesRoute
+  '/_app/projects/$projectId_/memories': typeof AppProjectsProjectIdMemoriesRoute
   '/_app/projects/$projectId_/orchestrator-prompt': typeof AppProjectsProjectIdOrchestratorPromptRoute
   '/_app/hosts/$hostId/workspaces_/$workspaceId': typeof AppHostsHostIdWorkspacesWorkspaceIdRoute
   '/_app/hosts/$hostId/workspaces_/create': typeof AppHostsHostIdWorkspacesCreateRoute
@@ -284,6 +294,7 @@ export interface FileRouteTypes {
     | '/workspaces/create'
     | '/workspaces/$workspaceId/vscode'
     | '/hosts/$hostId/workspaces'
+    | '/projects/$projectId/memories'
     | '/projects/$projectId/orchestrator-prompt'
     | '/hosts/$hostId/workspaces/$workspaceId'
     | '/hosts/$hostId/workspaces/create'
@@ -311,6 +322,7 @@ export interface FileRouteTypes {
     | '/workspaces/create'
     | '/workspaces/$workspaceId/vscode'
     | '/hosts/$hostId/workspaces'
+    | '/projects/$projectId/memories'
     | '/projects/$projectId/orchestrator-prompt'
     | '/hosts/$hostId/workspaces/$workspaceId'
     | '/hosts/$hostId/workspaces/create'
@@ -339,6 +351,7 @@ export interface FileRouteTypes {
     | '/_app/workspaces_/create'
     | '/workspaces/$workspaceId/vscode'
     | '/_app/hosts/$hostId/workspaces'
+    | '/_app/projects/$projectId_/memories'
     | '/_app/projects/$projectId_/orchestrator-prompt'
     | '/_app/hosts/$hostId/workspaces_/$workspaceId'
     | '/_app/hosts/$hostId/workspaces_/create'
@@ -455,6 +468,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppProjectsProjectIdOrchestratorPromptRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/projects/$projectId_/memories': {
+      id: '/_app/projects/$projectId_/memories'
+      path: '/projects/$projectId/memories'
+      fullPath: '/projects/$projectId/memories'
+      preLoaderRoute: typeof AppProjectsProjectIdMemoriesRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/hosts/$hostId/workspaces': {
       id: '/_app/hosts/$hostId/workspaces'
       path: '/hosts/$hostId/workspaces'
@@ -559,6 +579,7 @@ interface AppRouteChildren {
   AppWorkspacesWorkspaceIdRoute: typeof AppWorkspacesWorkspaceIdRoute
   AppWorkspacesCreateRoute: typeof AppWorkspacesCreateRoute
   AppHostsHostIdWorkspacesRoute: typeof AppHostsHostIdWorkspacesRoute
+  AppProjectsProjectIdMemoriesRoute: typeof AppProjectsProjectIdMemoriesRoute
   AppProjectsProjectIdOrchestratorPromptRoute: typeof AppProjectsProjectIdOrchestratorPromptRoute
   AppHostsHostIdWorkspacesWorkspaceIdRoute: typeof AppHostsHostIdWorkspacesWorkspaceIdRoute
   AppHostsHostIdWorkspacesCreateRoute: typeof AppHostsHostIdWorkspacesCreateRoute
@@ -583,6 +604,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppWorkspacesWorkspaceIdRoute: AppWorkspacesWorkspaceIdRoute,
   AppWorkspacesCreateRoute: AppWorkspacesCreateRoute,
   AppHostsHostIdWorkspacesRoute: AppHostsHostIdWorkspacesRoute,
+  AppProjectsProjectIdMemoriesRoute: AppProjectsProjectIdMemoriesRoute,
   AppProjectsProjectIdOrchestratorPromptRoute:
     AppProjectsProjectIdOrchestratorPromptRoute,
   AppHostsHostIdWorkspacesWorkspaceIdRoute:

@@ -94,6 +94,8 @@ export interface SidebarProject {
   // old test fixtures / pre-wired consumers; the buildTreeData path
   // defaults to `false` when missing.
   hasOrchestratorPrompt?: boolean;
+  activeMemoryCount?: number;
+  pendingMemoryProposalsCount?: number;
 }
 
 export interface ProjectNode {
@@ -107,6 +109,7 @@ export interface ProjectNode {
     | SectionNode
     | ProjectNode
     | OrchestratorPromptNode
+    | ProjectMemoryNode
     | CaptainNode
     | StatusNode
   )[];
@@ -191,6 +194,21 @@ export const makeOrchestratorPromptNodeId = (
   projectId: string
 ): OrchestratorPromptNodeId => `${projectId}:orchestrator-prompt`;
 
+export interface ProjectMemoryNode {
+  id: ProjectMemoryNodeId;
+  type: 'project-memory';
+  projectId: string;
+  label: string;
+  activeCount: number;
+  pendingProposalsCount: number;
+}
+
+export type ProjectMemoryNodeId = `${string}:project-memory`;
+
+export const makeProjectMemoryNodeId = (
+  projectId: string
+): ProjectMemoryNodeId => `${projectId}:project-memory`;
+
 export interface StatusNode {
   id: string; // `${projectId}:status:${statusId}`
   type: 'status';
@@ -228,6 +246,7 @@ export type SidebarTreeNode =
   | CaptainNode
   | SectionNode
   | OrchestratorPromptNode
+  | ProjectMemoryNode
   | BucketNode
   | StatusNode
   | CardNode
@@ -244,3 +263,12 @@ export const makeStatusNodeId = (projectId: string, statusId: string): string =>
   `${projectId}:status:${statusId}`;
 export const makeCardNodeId = (projectId: string, issueId: string): string =>
   `${projectId}:card:${issueId}`;
+
+/**
+ * A status is treated as "done" when its name matches a common completion term.
+ */
+export function isDoneStatusName(name: string): boolean {
+  return /^(done|complete|completed|close|closed|resolved|finished)$/i.test(
+    name.trim()
+  );
+}

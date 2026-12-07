@@ -102,8 +102,18 @@ export function useSlashCommands(
     opts
   );
 
+  const discovered = options?.slash_commands ?? [];
+  const commands = [
+    {
+      name: 'learn',
+      description:
+        'Save a project memory rule across all CLIs (or distill recent turn if empty)',
+    },
+    ...discovered.filter((cmd) => cmd.name.toLowerCase() !== 'learn'),
+  ];
+
   return {
-    commands: options?.slash_commands ?? [],
+    commands,
     discovering: options?.loading_slash_commands ?? false,
     error,
     isConnected,

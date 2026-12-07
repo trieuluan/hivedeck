@@ -2882,6 +2882,7 @@ pub struct PromptMentions {
     pub skills: Vec<String>,
     pub files: Vec<String>,
     pub tags: Vec<String>,
+    pub memories: Vec<String>,
 }
 
 fn push_unique_mention(target: &mut Vec<String>, value: &str) {
@@ -2902,7 +2903,7 @@ fn parse_mention_token(slice: &str) -> Option<(usize, &str, &str)> {
     } else if let Some(v) = rest.strip_prefix("tag:") {
         ("tag", v)
     } else {
-        return None;
+        ("memory", rest.strip_prefix("memory:")?)
     };
     let close_idx = after_kind.find(']')?;
     let raw_val = &after_kind[..close_idx];
@@ -2927,6 +2928,7 @@ pub fn extract_prompt_mentions(prompt: &str) -> PromptMentions {
                 "skill" => push_unique_mention(&mut mentions.skills, val),
                 "file" => push_unique_mention(&mut mentions.files, val),
                 "tag" => push_unique_mention(&mut mentions.tags, val),
+                "memory" => push_unique_mention(&mut mentions.memories, val),
                 _ => {}
             }
             cursor = idx + token_len;
@@ -3092,6 +3094,10 @@ pub fn expand_prompt_mentions_for_agent(
                 }
                 "skill" => {
                     out.push_str(&format!("`@skill:{val}`"));
+                    cursor = idx + token_len;
+                }
+                "memory" => {
+                    out.push_str(&format!("`@memory:{val}`"));
                     cursor = idx + token_len;
                 }
                 "tag" => {
@@ -4214,10 +4220,11 @@ mod tests {
 
     #[test]
     fn prompt_mentions_extract_and_expand_safely() {
-        let prompt = "Dùng @[plugin:codemap] và @[skill:impeccable] kiểm tra @[file:GEMINI ULTRA V2/Hướng_dẫn.sh#L10-L24] cùng @[plugin:codemap].";
+        let prompt = "Dùng @[plugin:codemap], @[skill:impeccable], và @[memory:sqlx-migration-guard] kiểm tra @[file:GEMINI ULTRA V2/Hướng_dẫn.sh#L10-L24] cùng @[plugin:codemap].";
         let extracted = extract_prompt_mentions(prompt);
         assert_eq!(extracted.plugins, vec!["codemap"]);
         assert_eq!(extracted.skills, vec!["impeccable"]);
+        assert_eq!(extracted.memories, vec!["sqlx-migration-guard"]);
         assert_eq!(
             extracted.files,
             vec!["GEMINI ULTRA V2/Hướng_dẫn.sh#L10-L24"]
@@ -4226,6 +4233,7 @@ mod tests {
         let expanded = expand_prompt_mentions_for_headless_agent(prompt);
         assert!(expanded.contains("`@plugin:codemap`"));
         assert!(expanded.contains("`@skill:impeccable`"));
+        assert!(expanded.contains("`@memory:sqlx-migration-guard`"));
         assert!(expanded.contains("`@GEMINI ULTRA V2/Hướng_dẫn.sh#L10-L24`"));
         assert!(expanded.contains("Explicit @mention in user request"));
         assert!(expanded.contains("plugin:codemap, skill:impeccable"));

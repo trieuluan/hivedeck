@@ -586,6 +586,7 @@
     "expand": "Mở rộng",
     "createChildBoard": "Tạo board con",
     "createProject": "Tạo project",
+    "projectMemory": "Bộ nhớ dự án",
     "router": "Router",
     "settings": "Settings",
     "bottomBarLabel": "Thao tác sidebar",

@@ -20,6 +20,42 @@ key: string | null, color: string, sort_order: bigint, parent_id: string | null,
  */
 orchestrator_prompt: string, created_at: Date, updated_at: Date, };
 
+export type MemoryCategory = "convention" | "pitfall" | "architecture" | "command" | "preference";
+
+export type MemoryInjectMode = "always" | "on_demand";
+
+export type MemoryStatus = "active" | "proposed";
+
+export type MemorySource = "owner_learn" | "captain" | "crew";
+
+export type MemoryScopeKind = "global" | "project" | "board";
+
+export type ProjectMemory = { id: string, project_id: string | null, slug: string, category: MemoryCategory, content: string, rationale: string | null, inject_mode: MemoryInjectMode, status: MemoryStatus, source: MemorySource, source_cli: string | null, source_issue_id: string | null, source_workspace_id: string | null, created_at: Date, updated_at: Date, };
+
+export type ResolvedMemoryItem = { memory: ProjectMemory, scope_kind: MemoryScopeKind, scope_name: string, overridden_lower_count: number, };
+
+export type ResolvedProjectMemories = { project_id: string | null, always_memories: Array<ResolvedMemoryItem>, attached_on_demand: Array<ResolvedMemoryItem>, overflow_always_slugs: Array<string>, available_on_demand_slugs: Array<string>, estimated_always_tokens: number, budget_tokens: number, rendered_block: string, };
+
+export type ProjectMemoryCountEntry = { project_id: string, active_count: number, pending_proposals_count: number, };
+
+export type ProjectMemoryCountsResponse = { global_active_count: number, projects: Array<ProjectMemoryCountEntry>, };
+
+export type UpsertProjectMemoryRequest = { slug: string, category: MemoryCategory | null, content: string, rationale: string | null, inject_mode: MemoryInjectMode | null, source: MemorySource | null, source_cli: string | null, source_issue_id: string | null, source_workspace_id: string | null, };
+
+export type UpdateProjectMemoryRequest = { slug: string | null, category: MemoryCategory | null, content: string | null, rationale: string | null | null, inject_mode: MemoryInjectMode | null, };
+
+export type ApproveMemoryProposalRequest = { slug: string | null, category: MemoryCategory | null, content: string | null, inject_mode: MemoryInjectMode | null, };
+
+export type ProposeWorkspaceMemoryRequest = { slug: string, category: MemoryCategory | null, content: string, rationale: string | null, inject_mode: MemoryInjectMode | null, };
+
+export type ProjectMemoriesPageResponse = { project_id: string, project_name: string, direct: Array<ProjectMemory>, inherited: Array<ResolvedMemoryItem>, proposals: Array<ProjectMemory>, resolved: ResolvedProjectMemories, };
+
+export type LearnMemoryMode = "direct" | "distilled9_router" | "distilled_fallback";
+
+export type LearnMemoryRequest = { instruction: string | null, source_cli: string | null, inject_mode: MemoryInjectMode | null, scope_global: boolean | null, };
+
+export type LearnMemoryResponse = { memory: ProjectMemory, mode: LearnMemoryMode, };
+
 export type UpdateRepo = { display_name?: string | null, setup_script?: string | null, cleanup_script?: string | null, archive_script?: string | null, copy_files?: string | null, parallel_setup_script?: boolean | null, dev_server_script?: string | null, default_target_branch?: string | null, default_working_dir?: string | null, };
 
 export type SearchResult = { path: string, is_file: boolean, match_type: SearchMatchType, 

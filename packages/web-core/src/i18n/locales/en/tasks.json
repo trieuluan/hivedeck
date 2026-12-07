@@ -567,6 +567,10 @@
       "nudge-stuck": {
         "label": "Nudge stuck agents",
         "description": "If a running agent shows no new message for about 30 minutes (one captain heartbeat), ask it for a status and next step; stop it if it is still silent at the next check."
+      },
+      "auto-curate-memory": {
+        "label": "Auto-curate Crew memories",
+        "description": "Let the captain auto-approve clearly reusable technical pitfall or command proposals from Crew in on-demand mode; policy, convention, and always-inject rules stay queued for you."
       }
     },
     "existingIdle": "The captain is idle. Starting resumes its latest session by default.",

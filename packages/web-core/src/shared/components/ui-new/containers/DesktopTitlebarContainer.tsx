@@ -38,6 +38,8 @@ function getProjectSubRouteLabel(kind: string): string {
       return 'Workspace';
     case 'project-orchestrator-prompt':
       return 'Captain Prompt';
+    case 'project-memories':
+      return 'Project Memory';
     case 'project-issue-sub-board':
       return 'Sub-board';
     default:

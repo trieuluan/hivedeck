@@ -61,6 +61,12 @@ export const ORCHESTRATOR_DIRECTIVES: OrchestratorDirective[] = [
     descriptionKey: 'spawnOrchestrator.options.nudge-stuck.description',
     defaultEnabled: false,
   },
+  {
+    id: 'auto-curate-memory',
+    labelKey: 'spawnOrchestrator.options.auto-curate-memory.label',
+    descriptionKey: 'spawnOrchestrator.options.auto-curate-memory.description',
+    defaultEnabled: false,
+  },
 ];
 
 /** The orchestrator's ACTIVE cadence — the interval the `/loop` timer is armed at.

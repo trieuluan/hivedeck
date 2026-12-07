@@ -10,6 +10,7 @@ pub mod issue_workspace;
 pub mod kanban_tag;
 pub mod merge;
 pub mod project;
+pub mod project_memory;
 pub mod project_repo;
 pub mod project_status;
 pub mod pull_request;

@@ -50,6 +50,7 @@ pub enum McpMode {
     Global,
     Orchestrator,
     Preview,
+    Memory,
 }
 
 #[derive(Debug, Clone)]
@@ -101,6 +102,18 @@ impl McpServer {
             context: None,
             default_workspace_id,
             mode: McpMode::Preview,
+            headed_local_control: false,
+        }
+    }
+
+    pub fn new_memory(base_url: &str, default_workspace_id: Option<Uuid>) -> Self {
+        Self {
+            client: reqwest::Client::new(),
+            base_url: base_url.to_string(),
+            tool_router: Self::memory_mode_router(),
+            context: None,
+            default_workspace_id,
+            mode: McpMode::Memory,
             headed_local_control: false,
         }
     }

@@ -82,11 +82,20 @@ export interface MentionCatalogTagItem {
   content: string;
 }
 
+export interface MentionCatalogMemoryItem {
+  slug: string;
+  category: string;
+  content: string;
+  scope?: string;
+  isOnDemand?: boolean;
+}
+
 export interface MentionCatalogData {
   editorRole?: 'captain' | 'crew';
   plugins?: MentionCatalogPluginItem[];
   skills?: MentionCatalogSkillItem[];
   tags?: MentionCatalogTagItem[];
+  memories?: MentionCatalogMemoryItem[];
 }
 
 export const MentionCatalogContext = createContext<MentionCatalogData>({});

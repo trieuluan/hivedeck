@@ -12,10 +12,16 @@ const DIRECTIVES_BLOCK_HEADER =
   "apply each one's behavior as defined in your instructions";
 
 describe('orchestrator directives', () => {
-  it('registers nudge-stuck as an opt-in directive', () => {
+  it('registers nudge-stuck and auto-curate-memory as opt-in directives', () => {
     const d = ORCHESTRATOR_DIRECTIVES.find((x) => x.id === 'nudge-stuck');
     expect(d).toBeDefined();
     expect(d?.defaultEnabled).toBe(false);
+
+    const m = ORCHESTRATOR_DIRECTIVES.find(
+      (x) => x.id === 'auto-curate-memory'
+    );
+    expect(m).toBeDefined();
+    expect(m?.defaultEnabled).toBe(false);
   });
 
   it('emits the nudge-stuck flag when enabled', () => {

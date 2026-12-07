@@ -5,7 +5,6 @@ import { SidebarBar } from './SidebarBar';
 import { SidebarBucketBar } from './SidebarBucketBar';
 import { SidebarSectionHeader } from './SidebarSectionHeader';
 import { SidebarSeparator } from './SidebarSeparator';
-import { SidebarProjectTree } from './SidebarProjectTree';
 import { SidebarProjectCards } from './SidebarProjectCards';
 import type { CaptainState, ProjectTasksData } from './outliner/types';
 import type { SidebarProject } from './outliner/types';
@@ -70,9 +69,11 @@ interface SidebarProps {
   /** ADR-016: opens the per-project orchestrator-prompt editor pane.
    *  Triggered by the tree's `+` menu item and the prompt row's click. */
   onSelectOrchestratorPrompt?: (projectId: string) => void;
+  onSelectProjectMemories?: (projectId: string) => void;
   /** ADR-016: project id whose prompt editor is currently open. Drives
    *  the rendered row's `aria-current` and active styling. */
   activeProjectPromptId?: string | null;
+  activeProjectMemoriesId?: string | null;
 
   /** When >1 issues are selected, disable card drag-and-drop in the tree.
    * Mirrors KanbanCard's `dragDisabled={isMultiSelectActive}` (PLAN §7.5). */
@@ -92,7 +93,7 @@ interface SidebarProps {
 export function Sidebar({
   projects,
   activeProjectId,
-  activeProjectPromptId,
+  activeProjectMemoriesId,
   workspaces,
   archivedWorkspaces = [],
   membership,
@@ -100,21 +101,16 @@ export function Sidebar({
   tasksByProject,
   loadingTasksProjectIds,
   activeIssueId,
-  onTasksExpansionChange,
   onSelectIssue,
   isLoadingProjects,
   isLoadingWorkspaces,
   onSelectWorkspace,
   onOpenProjectPage,
-  onOpenWorkspacesPage,
-  onOpenLastWorkspace,
   onCreateChildBoard,
   onDeleteProject,
   onManageRepos,
-  onArchiveWorkspace,
-  onDeleteWorkspace,
   onSelectOrchestratorPrompt,
-  isMultiSelectActive,
+  onSelectProjectMemories,
   headerActions,
   bottomActions,
   railHeader,
@@ -183,59 +179,29 @@ export function Sidebar({
           actions={headerActions}
         />
 
-        {hasRail ? (
-          <SidebarProjectCards
-            projects={projects}
-            activeProjectId={activeProjectId}
-            workspaces={workspaces}
-            archivedWorkspaces={archivedWorkspaces}
-            membership={membership}
-            activeWorkspaceId={activeWorkspaceId}
-            tasksByProject={tasksByProject}
-            workspaceByIssueId={workspaceByIssueId}
-            captainByProject={captainByProject}
-            loadingTasksProjectIds={loadingTasksProjectIds}
-            activeIssueId={activeIssueId}
-            isLoading={isLoadingProjects || isLoadingWorkspaces}
-            onSelectWorkspace={onSelectWorkspace}
-            onSelectIssue={onSelectIssue}
-            onOpenProjectPage={onOpenProjectPage}
-            onCreateChildBoard={onCreateChildBoard}
-            onDeleteProject={onDeleteProject}
-            onManageRepos={onManageRepos}
-            onSelectOrchestratorPrompt={onSelectOrchestratorPrompt}
-          />
-        ) : (
-          <SidebarProjectTree
-            projects={projects}
-            activeProjectId={activeProjectId}
-            activeProjectPromptId={activeProjectPromptId}
-            workspaces={workspaces}
-            archivedWorkspaces={archivedWorkspaces}
-            membership={membership}
-            activeWorkspaceId={activeWorkspaceId}
-            tasksByProject={tasksByProject}
-            workspaceByIssueId={workspaceByIssueId}
-            captainByProject={captainByProject}
-            loadingTasksProjectIds={loadingTasksProjectIds}
-            activeIssueId={activeIssueId}
-            onTasksExpansionChange={onTasksExpansionChange}
-            onSelectIssue={onSelectIssue}
-            isLoading={isLoadingProjects || isLoadingWorkspaces}
-            onSelectWorkspace={onSelectWorkspace}
-            onOpenProjectPage={onOpenProjectPage}
-            onOpenWorkspacesPage={onOpenWorkspacesPage}
-            onOpenLastWorkspace={onOpenLastWorkspace}
-            onCreateChildBoard={onCreateChildBoard}
-            onDeleteProject={onDeleteProject}
-            onManageRepos={onManageRepos}
-            onArchiveWorkspace={onArchiveWorkspace}
-            onDeleteWorkspace={onDeleteWorkspace}
-            onSelectOrchestratorPrompt={onSelectOrchestratorPrompt}
-            isMultiSelectActive={isMultiSelectActive}
-            ariaLabelledBy={titleId}
-          />
-        )}
+        <SidebarProjectCards
+          projects={projects}
+          activeProjectId={activeProjectId}
+          activeProjectMemoriesId={activeProjectMemoriesId}
+          workspaces={workspaces}
+          archivedWorkspaces={archivedWorkspaces}
+          membership={membership}
+          activeWorkspaceId={activeWorkspaceId}
+          tasksByProject={tasksByProject}
+          workspaceByIssueId={workspaceByIssueId}
+          captainByProject={captainByProject}
+          loadingTasksProjectIds={loadingTasksProjectIds}
+          activeIssueId={activeIssueId}
+          isLoading={isLoadingProjects || isLoadingWorkspaces}
+          onSelectWorkspace={onSelectWorkspace}
+          onSelectIssue={onSelectIssue}
+          onOpenProjectPage={onOpenProjectPage}
+          onCreateChildBoard={onCreateChildBoard}
+          onDeleteProject={onDeleteProject}
+          onManageRepos={onManageRepos}
+          onSelectOrchestratorPrompt={onSelectOrchestratorPrompt}
+          onSelectProjectMemories={onSelectProjectMemories}
+        />
 
         {!hasRail && bottomActions && (
           <SidebarBar

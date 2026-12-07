@@ -94,6 +94,10 @@ function resolveLocalDestinationFromPath(path: string): AppDestination | null {
         ? { kind: 'project-orchestrator-prompt', projectId }
         : null;
     }
+    case '/_app/projects/$projectId_/memories': {
+      const projectId = getPathParam(routeParams, 'projectId');
+      return projectId ? { kind: 'project-memories', projectId } : null;
+    }
     case '/_app/projects/$projectId_/issues/$issueId': {
       const projectId = getPathParam(routeParams, 'projectId');
       const issueId = getPathParam(routeParams, 'issueId');
@@ -338,6 +342,11 @@ function destinationToLocalTarget(
         to: '/projects/$projectId/orchestrator-prompt',
         params: { projectId: destination.projectId },
       } as const;
+    case 'project-memories':
+      return {
+        to: '/projects/$projectId/memories',
+        params: { projectId: destination.projectId },
+      } as const;
     case 'project-issue-sub-board':
       return {
         to: '/projects/$projectId/issues/$issueId/sub-board',
@@ -416,6 +425,8 @@ export function createLocalAppNavigation(): AppNavigation {
         { kind: 'project-orchestrator-prompt', projectId },
         transition
       ),
+    goToProjectMemories: (projectId, transition) =>
+      navigateTo({ kind: 'project-memories', projectId }, transition),
     goToProjectIssueSubBoard: (
       projectId,
       parentIssueId,
