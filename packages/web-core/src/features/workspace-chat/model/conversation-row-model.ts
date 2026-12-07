@@ -6,6 +6,9 @@
  */
 
 import type { DisplayEntry } from '@/shared/hooks/useConversationHistory/types';
+import { isAutoTickMessage } from './autoTick';
+import { stripPlanModeBlock } from '@/shared/lib/universalPlanPrompt';
+import { stripPipelineBlock } from '@/shared/lib/pipeline/cardPipeline';
 
 // ---------------------------------------------------------------------------
 // Row Family
@@ -196,12 +199,15 @@ const LINE_HEIGHT_PX = 22;
 const MESSAGE_CHROME_PX = 64; // avatar + timestamp + margins
 const MESSAGE_HORIZONTAL_PADDING_PX = 100; // avatar + padding + scrollbar
 const MIN_TEXT_ESTIMATE_PX = 60;
-const MAX_TEXT_ESTIMATE_PX = 12_000;
+const AUTO_TICK_ESTIMATE_PX = 32;
+const MAX_COLLAPSED_MESSAGE_ESTIMATE_PX = 396;
+const MAX_THINKING_ESTIMATE_PX = 320;
 
 function estimateTextRowHeight(
   textLength: number,
   containerWidthPx: number,
-  fallback: number
+  fallback: number,
+  maxEstimatePx = MAX_COLLAPSED_MESSAGE_ESTIMATE_PX
 ): number {
   if (textLength <= 0 || containerWidthPx <= 0) return fallback;
 
@@ -216,10 +222,7 @@ function estimateTextRowHeight(
   const lineCount = Math.max(1, Math.ceil(textLength / charsPerLine));
   const estimated = MESSAGE_CHROME_PX + lineCount * LINE_HEIGHT_PX;
 
-  return Math.min(
-    Math.max(estimated, MIN_TEXT_ESTIMATE_PX),
-    MAX_TEXT_ESTIMATE_PX
-  );
+  return Math.min(Math.max(estimated, MIN_TEXT_ESTIMATE_PX), maxEstimatePx);
 }
 
 function getEntryTextLength(
@@ -236,13 +239,50 @@ export function estimateSizeForRow(
   const base = SIZE_ESTIMATE_PX[row.estimationHint];
 
   if (
+    row.rowFamily === 'user_message' &&
+    row.entry.type === 'NORMALIZED_ENTRY'
+  ) {
+    const rawContent = row.entry.content.content ?? '';
+    if (isAutoTickMessage(rawContent)) {
+      return AUTO_TICK_ESTIMATE_PX;
+    }
+    if (containerWidthPx != null && containerWidthPx > 0) {
+      const afterPlan = stripPlanModeBlock(rawContent);
+      const visible = stripPipelineBlock(afterPlan);
+      const hasChip =
+        afterPlan.length !== rawContent.length ||
+        visible.length !== afterPlan.length;
+      if (visible.length > 0) {
+        const textEstimate = estimateTextRowHeight(
+          visible.length,
+          containerWidthPx,
+          base,
+          MAX_COLLAPSED_MESSAGE_ESTIMATE_PX
+        );
+        return Math.min(
+          textEstimate + (hasChip ? 28 : 0),
+          MAX_COLLAPSED_MESSAGE_ESTIMATE_PX
+        );
+      }
+      if (hasChip) {
+        return MIN_TEXT_ESTIMATE_PX;
+      }
+    }
+    return base;
+  }
+
+  if (
     containerWidthPx != null &&
     containerWidthPx > 0 &&
     TEXT_CONTENT_FAMILIES.has(row.rowFamily)
   ) {
     const textLength = getEntryTextLength(row.entry);
     if (textLength > 0) {
-      return estimateTextRowHeight(textLength, containerWidthPx, base);
+      const cap =
+        row.rowFamily === 'thinking'
+          ? MAX_THINKING_ESTIMATE_PX
+          : MAX_COLLAPSED_MESSAGE_ESTIMATE_PX;
+      return estimateTextRowHeight(textLength, containerWidthPx, base, cap);
     }
   }
 
@@ -382,13 +422,22 @@ export function buildConversationRowsIncremental(
 ): ConversationRow[] {
   const len = entries.length;
   const rows: ConversationRow[] = new Array(len);
+  let prevByEntry: Map<DisplayEntry, ConversationRow> | null = null;
 
   for (let i = 0; i < len; i++) {
-    if (i < prevRows.length && entries[i] === prevEntries[i]) {
+    const entry = entries[i];
+    if (i < prevRows.length && entry === prevEntries[i]) {
       rows[i] = prevRows[i];
-    } else {
-      rows[i] = buildConversationRow(entries[i]);
+      continue;
     }
+    if (prevByEntry === null) {
+      prevByEntry = new Map();
+      const prevBound = Math.min(prevEntries.length, prevRows.length);
+      for (let j = 0; j < prevBound; j++) {
+        prevByEntry.set(prevEntries[j], prevRows[j]);
+      }
+    }
+    rows[i] = prevByEntry.get(entry) ?? buildConversationRow(entry);
   }
 
   return rows;

@@ -224,25 +224,13 @@ export function useConversationVirtualizer({
         scrollElement?.scrollHeight ?? instance.getTotalSize();
       const remainingDistance =
         totalScrollableSize - (scrollOffset + viewportHeight);
-      const isItemFullyAboveViewport = item.end <= scrollOffset;
+      const isItemAboveViewportTop = item.start < scrollOffset;
       const isBottomLocked = bottomLockedRef.current;
-      // Only compensate the item that sits at the top edge of the viewport.
-      // Without this band, a single measurement pass can cascade: compensating
-      // one resized row above shifts `scrollOffset`, which makes the next
-      // resized row above it look "at the edge" too, triggering another
-      // compensation in the same batch — the continuous scroll jumps during
-      // streaming. Compensating only the boundary row breaks the cascade: the
-      // rest measure silently and only move the viewport when the user scrolls.
-      // ~1-3 typical rows above the fold.
-      const TOP_EDGE_COMPENSATION_BAND_PX = 120;
-      const atViewportEdge =
-        Math.abs(item.end - scrollOffset) < TOP_EDGE_COMPENSATION_BAND_PX;
 
       const shouldAdjust =
         !isBottomLocked &&
         !shouldSuppressSizeAdjustment?.() &&
-        isItemFullyAboveViewport &&
-        atViewportEdge &&
+        isItemAboveViewportTop &&
         remainingDistance > NEAR_BOTTOM_THRESHOLD_PX;
 
       return shouldAdjust;
@@ -251,7 +239,7 @@ export function useConversationVirtualizer({
     return () => {
       virtualizer.shouldAdjustScrollPositionOnItemSizeChange = undefined;
     };
-  }, [shouldSuppressSizeAdjustment, virtualizer]);
+  }, [scrollContainerRef, shouldSuppressSizeAdjustment, virtualizer]);
 
   // -------------------------------------------------------------------------
   // Reactive isAtBottom state
@@ -289,8 +277,10 @@ export function useConversationVirtualizer({
     if (!el) return;
 
     prevScrollTopRef.current = el.scrollTop;
+    let prevScrollHeight = el.scrollHeight;
 
     let userScrollDeadline = 0;
+    let isPointerDownOnScroller = false;
     let touchY = 0;
     const markUserScroll = () => {
       userScrollDeadline = performance.now() + 1000;
@@ -327,25 +317,45 @@ export function useConversationVirtualizer({
       }
     };
     const handlePointerDown = (event: PointerEvent) => {
-      if (event.target === el) markUserScroll();
+      if (event.target === el) {
+        isPointerDownOnScroller = true;
+        markUserScroll();
+      }
+    };
+    const handlePointerUp = () => {
+      isPointerDownOnScroller = false;
     };
     const handleScroll = () => {
       const currentScrollTop = el.scrollTop;
+      const currentScrollHeight = el.scrollHeight;
+      const guarded =
+        performance.now() <= smoothScrollDeadlineRef.current ||
+        Boolean(shouldSuppressSizeAdjustment?.());
+      const userActive =
+        isPointerDownOnScroller || performance.now() < userScrollDeadline;
 
       if (
         bottomLockedRef.current &&
-        shouldReleaseBottomLock(
+        (shouldReleaseBottomLock(
           prevScrollTopRef.current,
           currentScrollTop,
-          performance.now() < userScrollDeadline,
-          performance.now() <= smoothScrollDeadlineRef.current ||
-            Boolean(shouldSuppressSizeAdjustment?.())
-        )
+          userActive,
+          guarded
+        ) ||
+          (!guarded &&
+            currentScrollTop < prevScrollTopRef.current - 5 &&
+            currentScrollHeight >= prevScrollHeight - 1 &&
+            !isNearBottom(
+              currentScrollTop,
+              el.clientHeight,
+              currentScrollHeight
+            )))
       ) {
         bottomLockedRef.current = false;
       }
 
       prevScrollTopRef.current = currentScrollTop;
+      prevScrollHeight = currentScrollHeight;
       syncIsAtBottom();
     };
 
@@ -355,6 +365,8 @@ export function useConversationVirtualizer({
     el.addEventListener('touchmove', handleTouchMove, { passive: true });
     document.addEventListener('keydown', handleKeyDown);
     el.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
     handleScroll();
 
     return () => {
@@ -364,6 +376,8 @@ export function useConversationVirtualizer({
       el.removeEventListener('touchmove', handleTouchMove);
       document.removeEventListener('keydown', handleKeyDown);
       el.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
     };
   }, [scrollContainerRef, shouldSuppressSizeAdjustment, syncIsAtBottom]);
 

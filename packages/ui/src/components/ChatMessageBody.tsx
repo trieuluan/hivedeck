@@ -1,4 +1,10 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { CaretDownIcon } from '@phosphor-icons/react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../lib/cn';
@@ -60,18 +66,21 @@ export function ChatMessageBody({
   const [expanded, setExpanded] = useState(false);
   const [overflows, setOverflows] = useState(false);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = contentRef.current;
     if (!element) return;
 
-    // Observe the unrestricted body, not the clipped viewport, as tokens arrive.
-    const measure = () =>
-      setOverflows(
-        element.getBoundingClientRect().height > MAX_COLLAPSED_HEIGHT
-      );
+    // Measure synchronously before first paint so tall messages mount
+    // already clamped to MAX_COLLAPSED_HEIGHT instead of flashing full height.
+    const measure = () => {
+      const rectHeight = element.getBoundingClientRect().height;
+      const measuredHeight = rectHeight > 0 ? rectHeight : element.scrollHeight;
+      setOverflows(measuredHeight > MAX_COLLAPSED_HEIGHT);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(measure);
     observer.observe(element);
-    measure();
     return () => observer.disconnect();
   }, []);
 

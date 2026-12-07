@@ -272,6 +272,7 @@ export const ConversationList = forwardRef<
     addType: AddEntryType;
     loading: boolean;
     isInitialLoad: boolean;
+    hasHistoricPrepend: boolean;
   } | null>(null);
   // rAF throttle: at most one state update per animation frame.
   // Replaces the previous 100ms trailing debounce which never fired during
@@ -331,7 +332,8 @@ export const ConversationList = forwardRef<
       rafIdRef.current = null;
     }
     pendingUpdateRef.current = null;
-    historyPrependStateRef.current = null;
+    pendingPrependAnchorRef.current = null;
+    lastHistoryLoadFinishedAtRef.current = 0;
     scriptOutputCacheRef.current.clear();
     if (planRevealSpacerRef.current) {
       planRevealSpacerRef.current.style.height = '0px';
@@ -360,10 +362,41 @@ export const ConversationList = forwardRef<
   // ---- TanStack Virtual plumbing ----
   const tanstackScrollRef = useRef<HTMLDivElement | null>(null);
   const unvirtualizedTailRef = useRef<HTMLDivElement | null>(null);
-  const historyPrependStateRef = useRef<{
-    lastScrollHeight: number;
+  const pendingPrependAnchorRef = useRef<{
+    semanticKey: string;
+    offsetFromTop: number;
+    remainingFrames: number;
     deadline: number;
   } | null>(null);
+  const lastHistoryLoadFinishedAtRef = useRef(0);
+
+  const captureTopVisibleRowAnchor = useCallback((scrollEl: HTMLDivElement) => {
+    const containerTop = scrollEl.getBoundingClientRect().top;
+    const rowNodes = scrollEl.querySelectorAll<HTMLElement>(
+      '[data-row-index][data-semantic-key]'
+    );
+    let fallbackNode: HTMLElement | null = null;
+    for (const node of rowNodes) {
+      if (!fallbackNode) fallbackNode = node;
+      const rect = node.getBoundingClientRect();
+      if (rect.bottom > containerTop + 4) {
+        const semanticKey = node.dataset.semanticKey;
+        if (semanticKey) {
+          return {
+            semanticKey,
+            offsetFromTop: rect.top - containerTop,
+          };
+        }
+      }
+    }
+    if (fallbackNode?.dataset.semanticKey) {
+      return {
+        semanticKey: fallbackNode.dataset.semanticKey,
+        offsetFromTop: fallbackNode.getBoundingClientRect().top - containerTop,
+      };
+    }
+    return null;
+  }, []);
 
   const clearPendingInteractionAnchor = useCallback(() => {
     if (pendingInteractionAnchorFrameRef.current !== null) {
@@ -379,8 +412,8 @@ export const ConversationList = forwardRef<
   const shouldSuppressInteractionDrivenSizeAdjustment = useCallback(
     () =>
       performance.now() < programmaticScrollDeadlineRef.current ||
-      (historyPrependStateRef.current !== null &&
-        performance.now() <= historyPrependStateRef.current.deadline) ||
+      (pendingPrependAnchorRef.current !== null &&
+        performance.now() <= pendingPrependAnchorRef.current.deadline) ||
       (pendingInteractionAnchorRef.current !== null &&
         performance.now() < pendingInteractionAnchorDeadlineRef.current),
     []
@@ -443,6 +476,7 @@ export const ConversationList = forwardRef<
     rafIdRef.current = null;
     const pending = pendingUpdateRef.current;
     if (!pending) return;
+    pendingUpdateRef.current = null;
 
     const derivedEntries = deriveConversationEntries({
       source: pending.source,
@@ -466,21 +500,51 @@ export const ConversationList = forwardRef<
     );
     setBackgroundWaitMessage(derivedTimeline.backgroundWaitMessage);
 
+    const isHistoricPrepend =
+      pending.hasHistoricPrepend && !pending.isInitialLoad;
+
+    const firstPrevKey = prevRowsRef.current[0]?.semanticKey;
+    const shiftedFirstPrevIndex =
+      firstPrevKey != null && prevRowsRef.current.length > 0
+        ? derivedTimeline.rows.findIndex((r) => r.semanticKey === firstPrevKey)
+        : -1;
+    const prependedRowCount =
+      shiftedFirstPrevIndex > 0 ? shiftedFirstPrevIndex : 0;
+
+    if (
+      prependedRowCount > 0 &&
+      lastSettledTailStartIndexRef.current !== null
+    ) {
+      lastSettledTailStartIndexRef.current += prependedRowCount;
+    }
+
     // History prepends and streaming patches are not new messages.
     if (
       !loading &&
       pending.addType === 'running' &&
+      !isHistoricPrepend &&
+      prependedRowCount === 0 &&
       derivedTimeline.displayEntries.length > prevEntriesRef.current.length &&
       !conversationVirtualizer.isAtBottom
     ) {
       onNewMessages?.();
     }
 
-    if (pending.addType === 'historic' && tanstackScrollRef.current) {
-      historyPrependStateRef.current = {
-        lastScrollHeight: tanstackScrollRef.current.scrollHeight,
-        deadline: performance.now() + 350,
-      };
+    if (
+      (isHistoricPrepend || prependedRowCount > 0) &&
+      !pending.isInitialLoad &&
+      tanstackScrollRef.current
+    ) {
+      conversationVirtualizer.releaseBottomLock();
+      const captured = captureTopVisibleRowAnchor(tanstackScrollRef.current);
+      if (captured) {
+        pendingPrependAnchorRef.current = {
+          ...captured,
+          remainingFrames: 3,
+          deadline: performance.now() + 180,
+        };
+      }
+      lastHistoryLoadFinishedAtRef.current = performance.now();
     }
 
     prevEntriesRef.current = derivedTimeline.displayEntries;
@@ -490,7 +554,10 @@ export const ConversationList = forwardRef<
     setDataVersion((current) => current + 1);
     setEntries(derivedEntries.entries);
 
-    if (pending.addType !== 'historic') {
+    if (
+      pending.isInitialLoad ||
+      (!isHistoricPrepend && prependedRowCount === 0)
+    ) {
       scrollOnEntriesChangedRef.current?.(
         pending.addType,
         pending.isInitialLoad
@@ -507,11 +574,21 @@ export const ConversationList = forwardRef<
     addType: AddEntryType,
     newLoading: boolean
   ) => {
+    const prevPending = pendingUpdateRef.current;
+    const resolvedAddType: AddEntryType =
+      prevPending?.addType === 'initial'
+        ? 'initial'
+        : addType === 'historic' || prevPending?.hasHistoricPrepend
+          ? 'historic'
+          : addType;
     pendingUpdateRef.current = {
       source,
-      addType,
+      addType: resolvedAddType,
       loading: newLoading,
-      isInitialLoad: addType === 'initial',
+      isInitialLoad:
+        (prevPending?.isInitialLoad ?? false) || addType === 'initial',
+      hasHistoricPrepend:
+        (prevPending?.hasHistoricPrepend ?? false) || addType === 'historic',
     };
 
     if (rafIdRef.current === null) {
@@ -525,39 +602,6 @@ export const ConversationList = forwardRef<
       onTimelineUpdated,
       scopeKey: conversationScopeKey,
     });
-
-  const applyHistoryPrependCompensation = useCallback(() => {
-    const prependState = historyPrependStateRef.current;
-    const scrollEl = tanstackScrollRef.current;
-    if (!prependState || !scrollEl) return;
-
-    if (performance.now() > prependState.deadline) {
-      historyPrependStateRef.current = null;
-      return;
-    }
-
-    const deltaHeight = scrollEl.scrollHeight - prependState.lastScrollHeight;
-    if (deltaHeight !== 0) {
-      scrollEl.scrollTop = Math.max(0, scrollEl.scrollTop + deltaHeight);
-      prependState.lastScrollHeight = scrollEl.scrollHeight;
-    }
-  }, []);
-
-  useLayoutEffect(() => {
-    applyHistoryPrependCompensation();
-  }, [applyHistoryPrependCompensation, dataVersion]);
-
-  useEffect(() => {
-    const tailEl = unvirtualizedTailRef.current;
-    if (!tailEl || typeof ResizeObserver === 'undefined') return;
-
-    const observer = new ResizeObserver(() => {
-      applyHistoryPrependCompensation();
-    });
-
-    observer.observe(tailEl);
-    return () => observer.disconnect();
-  }, [applyHistoryPrependCompensation]);
 
   const prevEntriesRef = useRef<DisplayEntry[]>([]);
   const prevRowsRef = useRef<ConversationRow[]>([]);
@@ -633,6 +677,69 @@ export const ConversationList = forwardRef<
     onAtBottomChange,
     shouldSuppressSizeAdjustment: shouldSuppressInteractionDrivenSizeAdjustment,
   });
+
+  const { virtualItems, totalSize, measureElement } = conversationVirtualizer;
+
+  useLayoutEffect(() => {
+    const anchor = pendingPrependAnchorRef.current;
+    const scrollEl = tanstackScrollRef.current;
+    if (!anchor || !scrollEl) return;
+
+    if (performance.now() > anchor.deadline) {
+      pendingPrependAnchorRef.current = null;
+      return;
+    }
+
+    const rowNodes = scrollEl.querySelectorAll<HTMLElement>(
+      '[data-row-index][data-semantic-key]'
+    );
+    let anchorNode: HTMLElement | null = null;
+    for (const node of rowNodes) {
+      if (node.dataset.semanticKey === anchor.semanticKey) {
+        anchorNode = node;
+        break;
+      }
+    }
+
+    if (anchorNode) {
+      const containerTop = scrollEl.getBoundingClientRect().top;
+      const currentOffset =
+        anchorNode.getBoundingClientRect().top - containerTop;
+      const delta = currentOffset - anchor.offsetFromTop;
+      if (Math.abs(delta) >= 0.5) {
+        scrollEl.scrollTop = Math.max(0, scrollEl.scrollTop + delta);
+      }
+      anchor.remainingFrames -= 1;
+      if (Math.abs(delta) < 1 || anchor.remainingFrames <= 0) {
+        pendingPrependAnchorRef.current = null;
+      }
+      return;
+    }
+
+    const anchorIndex = conversationRows.findIndex(
+      (row) => row.semanticKey === anchor.semanticKey
+    );
+    if (anchorIndex >= 0 && anchorIndex < virtualizedRows.length) {
+      conversationVirtualizer.virtualizer.scrollToIndex(anchorIndex, {
+        align: 'start',
+        behavior: 'auto',
+      });
+      if (anchor.offsetFromTop !== 0) {
+        scrollEl.scrollTop = Math.max(
+          0,
+          scrollEl.scrollTop - anchor.offsetFromTop
+        );
+      }
+    } else {
+      pendingPrependAnchorRef.current = null;
+    }
+  }, [
+    conversationRows,
+    conversationVirtualizer,
+    dataVersion,
+    virtualItems,
+    virtualizedRows.length,
+  ]);
 
   // NOTE: Do NOT call conversationVirtualizer.virtualizer.measure() when
   // firstUnvirtualizedRowIndex changes. measure() wipes ALL cached item sizes,
@@ -721,6 +828,9 @@ export const ConversationList = forwardRef<
   const handleScrollContainerWheel = useCallback(
     (event: WheelEvent<HTMLDivElement>) => {
       if (event.deltaY >= 0 || !hasMoreHistory || isLoadingHistory || loading) {
+        return;
+      }
+      if (performance.now() - lastHistoryLoadFinishedAtRef.current < 220) {
         return;
       }
       const scrollEl = tanstackScrollRef.current;
@@ -990,7 +1100,6 @@ export const ConversationList = forwardRef<
   const showLoader = loading && conversationRows.length === 0;
   const showEmptyState =
     !loading && !hasRunningProcess && conversationRows.length === 0;
-  const { virtualItems, totalSize, measureElement } = conversationVirtualizer;
 
   useEffect(() => {
     return () => {
@@ -1045,6 +1154,7 @@ export const ConversationList = forwardRef<
               ) : (
                 <button
                   type="button"
+                  data-scroll-anchor-ignore
                   onClick={handleLoadOlderMessages}
                   className="rounded-full border border-border bg-secondary/40 px-3 py-1 text-xs text-low transition-colors hover:bg-secondary hover:text-normal"
                 >
