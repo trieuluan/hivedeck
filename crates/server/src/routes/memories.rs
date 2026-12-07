@@ -243,7 +243,7 @@ async fn try_distill_via_9router(
             "messages": [
                 {
                     "role": "system",
-                    "content": "You extract durable cross-agent engineering memory for HiveDeck. Output raw JSON only, no markdown fences."
+                    "content": "You extract durable cross-agent engineering memory for HiveKanban. Output raw JSON only, no markdown fences."
                 },
                 {
                     "role": "user",

@@ -1,10 +1,10 @@
 {
-  "name": "hivedeck",
+  "name": "hivekanban",
   "private": false,
   "version": "0.3.0",
   "main": "index.js",
   "bin": {
-    "hivedeck": "bin/cli.js"
+    "hivekanban": "bin/cli.js"
   },
   "scripts": {
     "build": "esbuild src/cli.ts --bundle --platform=node --target=node20 --format=cjs --outfile=bin/cli.js --external:adm-zip --banner:js=\"#!/usr/bin/env node\"",
@@ -14,13 +14,13 @@
   "author": "trieuluan",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/trieuluan/hivedeck.git"
+    "url": "git+https://github.com/trieuluan/hivekanban.git"
   },
   "engines": {
     "node": ">=20.19.0"
   },
   "license": "",
-  "description": "NPX wrapper around hivedeck — the single-developer, self-hosted fork of vibe-kanban with a TUI cockpit and Telegram channel orchestration",
+  "description": "NPX wrapper around hivekanban — the single-developer, self-hosted fork of vibe-kanban with a TUI cockpit and Telegram channel orchestration",
   "devDependencies": {
     "esbuild": "^0.27.2"
   },

@@ -293,7 +293,9 @@ async fn resolve_workspace_candidate_file(
         raw_roots.push((Some(repo_name.clone()), repo_path.clone()));
     }
     for extra in [
-        utils::path::get_hivedeck_home_dir(),
+        utils::path::get_hivekanban_home_dir(),
+        utils::path::expand_tilde("~/.hivekanban"),
+        utils::path::expand_tilde("~/.hivekanban-dev"),
         utils::path::expand_tilde("~/.hivedeck"),
         utils::path::expand_tilde("~/.hivedeck-dev"),
     ] {

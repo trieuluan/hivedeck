@@ -176,7 +176,7 @@ pub struct LlmInspector {
     context_windows: Arc<DashMap<Uuid, u32>>,
     /// Key: session_id -> upstream 9router returned 400 context_length_exceeded
     overflow_sessions: Arc<DashMap<Uuid, bool>>,
-    /// Key: session_id -> last time HiveDeck triggered auto-compact (cooldown guard)
+    /// Key: session_id -> last time HiveKanban triggered auto-compact (cooldown guard)
     last_auto_compact: Arc<DashMap<Uuid, std::time::Instant>>,
 }
 
@@ -1046,7 +1046,7 @@ mod tests {
         let inspector = LlmInspector::new();
         let session_id = Uuid::new_v4();
 
-        // Direct upstream (not 9router) never triggers HiveDeck auto-compact.
+        // Direct upstream (not 9router) never triggers HiveKanban auto-compact.
         inspector.seed_session_telemetry(session_id, make_breakdown(180_000, 200_000, "anthropic"));
         assert_eq!(inspector.take_auto_compact_reason(session_id), None);
 

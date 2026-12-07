@@ -403,7 +403,7 @@ pub struct RoleSuggestion {
     pub existing_models: Option<Vec<String>>,
     /// The existing combo already matches the suggestion.
     pub up_to_date: bool,
-    /// HiveDeck changed this combo and can restore what it replaced.
+    /// HiveKanban changed this combo and can restore what it replaced.
     pub undo_available: bool,
 }
 
@@ -415,7 +415,7 @@ pub struct ExcludedModel {
     pub reason: String,
     /// When 9router's cooldown ends (temporary exclusions).
     pub until: Option<String>,
-    /// Hidden by HiveDeck until the user restores it (e.g. the model is not
+    /// Hidden by HiveKanban until the user restores it (e.g. the model is not
     /// available on this account at all).
     pub permanent: bool,
 }

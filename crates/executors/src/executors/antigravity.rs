@@ -1097,7 +1097,7 @@ mod tests {
                 instructions: None,
             },
             crate::mcp_registry::InjectedMcpServer {
-                name: "hivedeck".to_string(),
+                name: "hivekanban".to_string(),
                 transport: "http".to_string(),
                 command: None,
                 args: vec![],
@@ -1122,7 +1122,7 @@ mod tests {
             "secret-123"
         );
         assert_eq!(
-            parsed["mcpServers"]["hivedeck"]["serverUrl"],
+            parsed["mcpServers"]["hivekanban"]["serverUrl"],
             "http://127.0.0.1:3001/mcp"
         );
     }

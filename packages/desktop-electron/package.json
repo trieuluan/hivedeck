@@ -1,9 +1,9 @@
 {
   "name": "@vibe/desktop-electron",
-  "productName": "HiveDeck",
+  "productName": "HiveKanban",
   "version": "0.3.0",
   "private": true,
-  "description": "HiveDeck Electron desktop shell with in-process Chromium webview CDP bridge",
+  "description": "HiveKanban Electron desktop shell with in-process Chromium webview CDP bridge",
   "main": "dist/main.cjs",
   "scripts": {
     "build": "node build.mjs",

@@ -42,8 +42,8 @@ Consequences we want to fix:
 3. **Redesign the per-card UI**: the operator first **picks one pipeline**, then
    **ticks which of that pipeline's stages** to enable (the "pipeline options"),
    then optionally edits the composed block — instead of one giant flat list.
-4. **Move pipeline-driving off the agent prompt and onto the hivedeck side.**
-   hivedeck composes an **explicitly ordered** stage list from the chosen
+4. **Move pipeline-driving off the agent prompt and onto the hivekanban side.**
+   hivekanban composes an **explicitly ordered** stage list from the chosen
    pipeline file into the card block; the agent executes it **in order,
    top-to-bottom, without self-selecting or intent-matching**. The per-stage
    "what to do" lives in the pipeline files, not in agent prompts. Agent prompts
@@ -61,7 +61,7 @@ Consequences we want to fix:
   `speckit-*` steps that currently live in the flat catalog move into a
   `speckit.toml` pipeline file.
 - **No server-side per-stage execution/tracking.** Per the chosen execution
-  model, hivedeck composes an ordered prompt; it does **not** run a stage
+  model, hivekanban composes an ordered prompt; it does **not** run a stage
   state machine, dispatch one agent per stage, or verify stage completion
   server-side. (Noted as possible future work.)
 - **No new DB table.** Per-card pipeline data continues to live in the card
@@ -76,10 +76,10 @@ Consequences we want to fix:
 
 ### 1. Pipeline files (new source of truth)
 
-- **Location:** `~/.hivedeck/pipelines/*.toml` — the fork's persistent home
-  dir resolved by `utils::path::get_hivedeck_home_dir()` (the same
-  `~/.hivedeck` convention as `telegram.toml` / `projects.toml` / `worktrees`;
-  debug builds use `~/.hivedeck-dev/`). This is **not** the platform
+- **Location:** `~/.hivekanban/pipelines/*.toml` — the fork's persistent home
+  dir resolved by `utils::path::get_hivekanban_home_dir()` (the same
+  `~/.hivekanban` convention as `telegram.toml` / `projects.toml` / `worktrees`;
+  debug builds use `~/.hivekanban-dev/`). This is **not** the platform
   app-data/`asset_dir()` that holds `config.json`.
 - **Format (TOML):**
 
@@ -215,7 +215,7 @@ the ordered block instead of choosing:
   drop the per-stage *WHAT/whether* (that now comes from the block text).
 - `.../CLAUDE.md`: keep the canonical conventions the orchestrator still relies on
   (stage ordering reference, `AWAITING OPERATOR APPROVAL` marker, executor-pin
-  line), but reframe the pipeline as "authored by hivedeck from a pipeline
+  line), but reframe the pipeline as "authored by hivekanban from a pipeline
   file and delivered pre-ordered in the block" rather than "the agent selects
   points to follow".
 - No change to `orchestrator.md` parsing contracts (delimiters, executor line,
@@ -223,7 +223,7 @@ the ordered block instead of choosing:
 
 ## Acceptance criteria
 
-1. `~/.hivedeck/pipelines/` is auto-seeded on first run with `basic.toml`,
+1. `~/.hivekanban/pipelines/` is auto-seeded on first run with `basic.toml`,
    `wikillm.toml`, `speckit.toml`; editing/adding a `*.toml` file and reloading
    makes it appear as a selectable pipeline with no rebuild.
 2. `GET /api/pipelines` returns the three shipped pipelines with correct stages
@@ -264,7 +264,7 @@ the ordered block instead of choosing:
 ## Open questions (defaults chosen unless you say otherwise)
 
 1. **Global vs per-repo files.** Chosen: **host-global**
-   `~/.hivedeck/pipelines/`. Per-repo overlay is future work.
+   `~/.hivekanban/pipelines/`. Per-repo overlay is future work.
 2. **File format.** Chosen: **TOML** (1:1 with `PipelineStep`, clean multi-line
    prompts). Markdown-with-frontmatter was the alternative.
 3. **In-app TOML editing depth.** Chosen: raw-TOML edit + reset in Settings

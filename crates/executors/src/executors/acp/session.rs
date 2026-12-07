@@ -16,9 +16,8 @@ impl SessionManager {
     /// Create a new session manager with the given namespace
     pub fn new(namespace: impl Into<String>) -> Result<Self> {
         let namespace = namespace.into();
-        let mut vk_dir = dirs::home_dir()
-            .ok_or_else(|| io::Error::other("Could not determine home directory"))?
-            .join(".hivedeck");
+        let mut vk_dir = workspace_utils::path::get_hivekanban_prod_home_dir()
+            .ok_or_else(|| io::Error::other("Could not determine home directory"))?;
 
         if cfg!(debug_assertions) {
             vk_dir = vk_dir.join("dev");

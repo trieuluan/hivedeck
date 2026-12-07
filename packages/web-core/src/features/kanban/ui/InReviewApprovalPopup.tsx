@@ -41,7 +41,9 @@ export function revisionProposal(issue: Issue) {
   const metadata = issue.extension_metadata;
   if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata))
     return null;
-  const proposal = metadata.hivedeck_approval_proposal;
+  const proposal =
+    metadata.hivekanban_approval_proposal ??
+    metadata.hivedeck_approval_proposal;
   if (!proposal || typeof proposal !== 'object' || Array.isArray(proposal))
     return null;
   if (
@@ -111,7 +113,7 @@ export function isRevisionApproved(issue: Issue): boolean {
       metadata &&
       typeof metadata === 'object' &&
       !Array.isArray(metadata) &&
-      'hivedeck_approval_proposal' in metadata
+      'hivekanban_approval_proposal' in metadata
     ) &&
     issue.approval_scope === 'revision' &&
     !!issue.approval_revision &&
@@ -184,7 +186,9 @@ export function InReviewApprovalPopup({
     'approve' | 'merge' | 'push' | 'abort' | null
   >(null);
   const [error, setError] = useState<string | null>(null);
-  const [chainMode, setChainMode] = useState<'to_root' | 'to_parent'>('to_root');
+  const [chainMode, setChainMode] = useState<'to_root' | 'to_parent'>(
+    'to_root'
+  );
   const [selectedTipIds, setSelectedTipIds] = useState<string[]>([]);
   const [shipOutcome, setShipOutcome] =
     useState<ShipIssueWorkspacesResponse | null>(null);
@@ -198,15 +202,15 @@ export function InReviewApprovalPopup({
   const isSingleStackedChain =
     isMultiWorkspace && leafTips.length === 1 && (leafTips[0]?.depth ?? 0) > 0;
   const isMultiTipForest = isMultiWorkspace && leafTips.length > 1;
-  const rootBranchName =
-    leafTips[0]?.rootBranch ?? targetBranchName;
+  const rootBranchName = leafTips[0]?.rootBranch ?? targetBranchName;
 
   useEffect(() => {
     if (!open) return;
     setError(null);
     setShipOutcome(null);
     setChainMode('to_root');
-    const defaultTip = leafTips[0]?.localWorkspaceId ?? leafTips[0]?.id ?? workspaceId;
+    const defaultTip =
+      leafTips[0]?.localWorkspaceId ?? leafTips[0]?.id ?? workspaceId;
     setSelectedTipIds(defaultTip ? [defaultTip] : []);
   }, [open, leafTips, workspaceId]);
 
@@ -310,12 +314,9 @@ export function InReviewApprovalPopup({
     }
   };
 
-  const confirmGit = async (
-    action: 'merge' | 'push' | 'push_ws'
-  ) => {
+  const confirmGit = async (action: 'merge' | 'push' | 'push_ws') => {
     if (!repoId || !headOid) return;
-    const destLabel =
-      action === 'push_ws' ? branch : rootBranchName;
+    const destLabel = action === 'push_ws' ? branch : rootBranchName;
     const title =
       action === 'merge'
         ? isMultiWorkspace
@@ -754,7 +755,8 @@ export function InReviewApprovalPopup({
                 );
               })}
               <p className="text-[10px] text-low">
-                Tự rebase sạch giữ nguyên quyền duyệt; nếu có conflict sẽ dừng tại nhánh đó.
+                Tự rebase sạch giữ nguyên quyền duyệt; nếu có conflict sẽ dừng
+                tại nhánh đó.
               </p>
             </div>
           )}

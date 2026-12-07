@@ -235,7 +235,7 @@ export function DesktopTitlebarContainer({
 
   const fallbackTitle = isCreateMode
     ? t('common:ui.createWorkspace')
-    : selectedWorkspace?.branch || 'HiveDeck';
+    : selectedWorkspace?.branch || 'HiveKanban';
 
   const syncErrors = useMemo(
     () => (syncErrorContext?.errors ? [...syncErrorContext.errors] : []),

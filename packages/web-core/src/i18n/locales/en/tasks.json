@@ -542,7 +542,7 @@
   },
   "spawnOrchestrator": {
     "title": "Spawn Orchestrator",
-    "description": "Launch the HiveDeck captain: an agent that runs the board on a loop — dispatching Todo cards to agents, watching and unblocking them, and moving finished work to In Review for you. It runs from a fixed folder and reaches every project via MCP. Pick its agent and the directives this run should follow.",
+    "description": "Launch the HiveKanban captain: an agent that runs the board on a loop — dispatching Todo cards to agents, watching and unblocking them, and moving finished work to In Review for you. It runs from a fixed folder and reaches every project via MCP. Pick its agent and the directives this run should follow.",
     "nameLabel": "Name",
     "directivesLabel": "Directives",
     "existingRunning": "An orchestrator is already running. Open it to reuse its live session — if the session has ended, a fresh one starts automatically.",
@@ -582,7 +582,7 @@
     "removing": "Removing...",
     "agentLabel": "Captain agent",
     "runningOn": "Running on {{agent}}.",
-    "runningOnLoop": "Running on {{agent}}: HiveDeck wakes it when a card or an agent changes, and every {{minutes}} min while there is work.",
+    "runningOnLoop": "Running on {{agent}}: HiveKanban wakes it when a card or an agent changes, and every {{minutes}} min while there is work.",
     "executorSelector": {
       "countChip": "{{shown}} / {{total}} executors",
       "searchPlaceholder": "Search by name or enum...",
@@ -612,7 +612,7 @@
       "retry": "Retry",
       "summary": "{{total}} executors · {{supported}} support captain",
       "descriptions": {
-        "CLAUDE_CODE": "Anthropic CLI running in background, reading the project and calling HiveDeck tools via MCP.",
+        "CLAUDE_CODE": "Anthropic CLI running in background, reading the project and calling HiveKanban tools via MCP.",
         "CLAUDE_CODE_HEADED": "Interactive Claude Code; does not wake automatically on board changes.",
         "CODEX": "OpenAI CLI running in background, using OpenAI Responses tool format.",
         "OPENCODE": "SST OpenCode with OpenAI-compatible providers, flexible for local models.",
@@ -621,25 +621,25 @@
         "QWEN_CODE": "Qwen Code CLI; supports OpenAI-compatible endpoints for local models.",
         "COPILOT": "GitHub Copilot CLI; custom models via BYOK and provider config.",
         "DROID": "Factory Droid; custom models accept dedicated model and base URL.",
-        "AMP": "Amp Code; server-side requests do not support HiveDeck local loopback captain mode.",
+        "AMP": "Amp Code; server-side requests do not support HiveKanban local loopback captain mode.",
         "CURSOR_AGENT": "Cursor Agent CLI; standalone agent that does not support captain mode.",
         "ANTIGRAVITY": "Google Antigravity is an IDE integration and cannot run as a CLI captain."
       },
-      "fallbackSupported": "Runs in the background and supports HiveDeck captain mode.",
+      "fallbackSupported": "Runs in the background and supports HiveKanban captain mode.",
       "fallbackHeaded": "Supports captain mode without background wake-ups."
     },
     "agents": {
       "claude": {
         "label": "Claude Code",
-        "description": "Runs in the background; HiveDeck wakes it when a card or an agent changes. Works with any model in the planner combo."
+        "description": "Runs in the background; HiveKanban wakes it when a card or an agent changes. Works with any model in the planner combo."
       },
       "codex": {
         "label": "Codex",
-        "description": "Runs in the background; HiveDeck wakes it when a card or an agent changes."
+        "description": "Runs in the background; HiveKanban wakes it when a card or an agent changes."
       }
     },
     "titleProject": "Captain · {{name}}",
-    "codexModelNote": "Codex calls HiveDeck's tools in an OpenAI-only format: put an OpenAI model (cx/…) first in the planner combo, or pick Claude Code. Other models can plan but can't use the board."
+    "codexModelNote": "Codex calls HiveKanban's tools in an OpenAI-only format: put an OpenAI model (cx/…) first in the planner combo, or pick Claude Code. Other models can plan but can't use the board."
   },
   "linkPrToIssue": {
     "title": "Link Pull Request",
@@ -673,7 +673,7 @@
     "acceptConfirmMessage": "Moves the card to Done without running git merge.",
     "merging": "Merging…",
     "confirmTitle": "Merge this card?",
-    "confirmMessage": "HiveDeck commits anything left over, rebases onto the target branch if needed, merges the changes, pushes the branch, archives the workspace and moves the card to Done.",
+    "confirmMessage": "HiveKanban commits anything left over, rebases onto the target branch if needed, merges the changes, pushes the branch, archives the workspace and moves the card to Done.",
     "confirm": "Merge & push",
     "workspaceKeptHint": "Workspace is kept — clean up later via Clean up finished.",
     "cleanupWorkspaceLabel": "Delete workspace and git branch",

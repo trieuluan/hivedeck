@@ -177,11 +177,11 @@ export function WorkspacesLayout() {
     };
 
     window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('hivedeck:open-quick-file-picker', onOpenPicker);
+    window.addEventListener('hivekanban:open-quick-file-picker', onOpenPicker);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener(
-        'hivedeck:open-quick-file-picker',
+        'hivekanban:open-quick-file-picker',
         onOpenPicker
       );
     };

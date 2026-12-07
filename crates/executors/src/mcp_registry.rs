@@ -45,7 +45,7 @@ pub fn select(
     let mut variables = HashMap::new();
     let mut references = HashMap::new();
     for entry in entries {
-        if entry.name == "hivedeck"
+        if entry.name == "hivekanban"
             || !entry.roles.iter().any(|item| item == role)
             || (!entry.boards.is_empty()
                 && !board.is_some_and(|board| entry.boards.iter().any(|item| item == board)))
@@ -64,7 +64,7 @@ pub fn select(
                         return Err("Invalid MCP secret reference".into());
                     }
                     let variable = format!(
-                        "HIVEDECK_MCP_{}_TOKEN",
+                        "HIVEKANBAN_MCP_{}_TOKEN",
                         name.replace('-', "_").to_ascii_uppercase()
                     );
                     if references
@@ -603,7 +603,7 @@ pub fn filter_codex_conflicts(
         servers.iter().map(|server| server.name.clone()).collect();
     let mut disabled = Vec::new();
     servers.retain_mut(|server| {
-        let alias = format!("{}-hivedeck", server.name);
+        let alias = format!("{}-hivekanban", server.name);
         if unknown || (existing(&server.name) && (existing(&alias) || registry_names.contains(&alias))) {
             tracing::warn!(server = %server.name, "Skipping Codex registry server: unreadable configuration or alias already exists");
             return false;
@@ -693,8 +693,8 @@ mod tests {
         let secrets = BTreeMap::from([("probe-key".into(), "top-secret".into())]);
         let (servers, _) =
             select(vec![http, stdio], &secrets, "amp", "crew", Some("board-a")).unwrap();
-        let http = json!({"url":"https://example.test/mcp","headers":{"Authorization":"Bearer ${HIVEDECK_MCP_PROBE_KEY_TOKEN}"}});
-        let stdio = json!({"command":"runner","args":["--mcp"],"env":{"API_KEY":"${HIVEDECK_MCP_PROBE_KEY_TOKEN}"}});
+        let http = json!({"url":"https://example.test/mcp","headers":{"Authorization":"Bearer ${HIVEKANBAN_MCP_PROBE_KEY_TOKEN}"}});
+        let stdio = json!({"command":"runner","args":["--mcp"],"env":{"API_KEY":"${HIVEKANBAN_MCP_PROBE_KEY_TOKEN}"}});
         let parse = |text: String| serde_json::from_str::<Value>(&text).unwrap();
         assert_eq!(
             parse(amp_config(&servers)),
@@ -746,23 +746,23 @@ mod tests {
                 1
             );
         }
-        assert_eq!(vars["HIVEDECK_MCP_PROBE_KEY_TOKEN"], "top-secret");
+        assert_eq!(vars["HIVEKANBAN_MCP_PROBE_KEY_TOKEN"], "top-secret");
         let claude = claude_config(
             &servers,
-            Some(r#"{"mcpServers":{"hivedeck":{"url":"local"},"other":{"command":"x"}}}"#),
+            Some(r#"{"mcpServers":{"hivekanban":{"url":"local"},"other":{"command":"x"}}}"#),
         );
         let opencode = opencode_config(&servers, Some(r#"{"mcp":{"other":{"type":"local"}}}"#));
         let codex_args = codex_args(&servers);
         assert_eq!(codex_args.len(), 2);
         let codex = codex_args.join(" ");
         let config: toml::Value = codex_args[1].parse().unwrap();
-        assert!(claude.contains("Bearer ${HIVEDECK_MCP_PROBE_KEY_TOKEN}"));
-        assert!(claude.contains("hivedeck") && claude.contains("other"));
-        assert!(opencode.contains("Bearer {env:HIVEDECK_MCP_PROBE_KEY_TOKEN}"));
+        assert!(claude.contains("Bearer ${HIVEKANBAN_MCP_PROBE_KEY_TOKEN}"));
+        assert!(claude.contains("hivekanban") && claude.contains("other"));
+        assert!(opencode.contains("Bearer {env:HIVEKANBAN_MCP_PROBE_KEY_TOKEN}"));
         assert!(opencode.contains("other"));
         assert_eq!(
             config["mcp_servers"]["probe"]["bearer_token_env_var"].as_str(),
-            Some("HIVEDECK_MCP_PROBE_KEY_TOKEN")
+            Some("HIVEKANBAN_MCP_PROBE_KEY_TOKEN")
         );
         let amp = amp_config(&servers);
         let copilot = copilot_config(&servers);
@@ -774,7 +774,7 @@ mod tests {
         assert!(amp_json.get("mcpServers").is_none());
         assert_eq!(
             amp_json["probe"]["headers"]["Authorization"].as_str(),
-            Some("Bearer ${HIVEDECK_MCP_PROBE_KEY_TOKEN}")
+            Some("Bearer ${HIVEKANBAN_MCP_PROBE_KEY_TOKEN}")
         );
         let copilot_json: Value = serde_json::from_str(&copilot).unwrap();
         assert_eq!(copilot_json["mcpServers"]["probe"]["tools"], json!(["*"]));
@@ -806,7 +806,7 @@ mod tests {
         local.headers.clear();
         local.env.insert("API_KEY".into(), "probe-key".into());
         let mut reserved = local.clone();
-        reserved.name = "hivedeck".into();
+        reserved.name = "hivekanban".into();
         let secrets = BTreeMap::from([("probe-key".into(), "top-secret".into())]);
         let (servers, _) = select(
             vec![local, reserved],
@@ -823,10 +823,10 @@ mod tests {
         let config: toml::Value = codex_args[1].parse().unwrap();
         let codex = codex_args.join(" ");
         let opencode = opencode_config(&servers, None);
-        assert!(claude.contains("${HIVEDECK_MCP_PROBE_KEY_TOKEN}"));
+        assert!(claude.contains("${HIVEKANBAN_MCP_PROBE_KEY_TOKEN}"));
         assert_eq!(
             config["mcp_servers"]["probe"]["env_vars"][0].as_str(),
-            Some("HIVEDECK_MCP_PROBE_KEY_TOKEN")
+            Some("HIVEKANBAN_MCP_PROBE_KEY_TOKEN")
         );
         assert_eq!(
             config["mcp_servers"]["probe"]["command"].as_str(),
@@ -836,7 +836,7 @@ mod tests {
             config["mcp_servers"]["probe"]["args"][1]
                 .as_str()
                 .is_some_and(
-                    |script| script.contains("export API_KEY=\"$HIVEDECK_MCP_PROBE_KEY_TOKEN\"")
+                    |script| script.contains("export API_KEY=\"$HIVEKANBAN_MCP_PROBE_KEY_TOKEN\"")
                 )
         );
         let amp = amp_config(&servers);
@@ -845,23 +845,23 @@ mod tests {
         let droid = droid_settings(&servers, None);
         assert_eq!(
             serde_json::from_str::<Value>(&amp).unwrap()["probe"]["env"]["API_KEY"],
-            json!("${HIVEDECK_MCP_PROBE_KEY_TOKEN}")
+            json!("${HIVEKANBAN_MCP_PROBE_KEY_TOKEN}")
         );
         let copilot_json: Value = serde_json::from_str(&copilot).unwrap();
         assert_eq!(copilot_json["mcpServers"]["probe"]["tools"], json!(["*"]));
         assert_eq!(
             copilot_json["mcpServers"]["probe"]["env"]["API_KEY"],
-            json!("${HIVEDECK_MCP_PROBE_KEY_TOKEN}")
+            json!("${HIVEKANBAN_MCP_PROBE_KEY_TOKEN}")
         );
         assert_eq!(
             serde_json::from_str::<Value>(&cursor).unwrap()["mcpServers"]["probe"]["env"]["API_KEY"],
-            json!("${HIVEDECK_MCP_PROBE_KEY_TOKEN}")
+            json!("${HIVEKANBAN_MCP_PROBE_KEY_TOKEN}")
         );
         assert_eq!(
             serde_json::from_str::<Value>(&droid).unwrap()["mcp"]["mcpServers"]["probe"]["env"]["API_KEY"],
-            json!("${HIVEDECK_MCP_PROBE_KEY_TOKEN}")
+            json!("${HIVEKANBAN_MCP_PROBE_KEY_TOKEN}")
         );
-        assert!(opencode.contains("{env:HIVEDECK_MCP_PROBE_KEY_TOKEN}"));
+        assert!(opencode.contains("{env:HIVEKANBAN_MCP_PROBE_KEY_TOKEN}"));
         assert!(
             !format!("{claude}{codex}{opencode}{amp}{copilot}{cursor}{droid}")
                 .contains("top-secret")
@@ -891,14 +891,14 @@ mod tests {
             sync::{Arc, Mutex},
         };
 
-        if std::env::var_os("HIVEDECK_TEST_CODEX_WARNING").is_none() {
+        if std::env::var_os("HIVEKANBAN_TEST_CODEX_WARNING").is_none() {
             let output = std::process::Command::new(std::env::current_exe().unwrap())
                 .args([
                     "--exact",
                     "mcp_registry::tests::codex_skips_conflicting_transport_with_safe_warning",
                     "--nocapture",
                 ])
-                .env("HIVEDECK_TEST_CODEX_WARNING", "1")
+                .env("HIVEKANBAN_TEST_CODEX_WARNING", "1")
                 .output()
                 .unwrap();
             assert!(
@@ -930,7 +930,7 @@ mod tests {
         let _guard = tracing::subscriber::set_default(subscriber);
         let dir = tempfile::tempdir().unwrap();
         let config = dir.path().join("config.toml");
-        std::fs::write(&config, "[mcp_servers.probe]\ncommand = 'old-server'\n[mcp_servers.probe-hivedeck]\ncommand = 'other'\n").unwrap();
+        std::fs::write(&config, "[mcp_servers.probe]\ncommand = 'old-server'\n[mcp_servers.probe-hivekanban]\ncommand = 'other'\n").unwrap();
         let secrets = BTreeMap::from([("probe-key".into(), "top-secret".into())]);
         let (mut servers, _) =
             select(vec![entry()], &secrets, "codex", "crew", Some("board-a")).unwrap();
@@ -960,7 +960,7 @@ mod tests {
             old["mcp_servers"]["probe"]["enabled"].as_bool(),
             Some(false)
         );
-        assert!(new["mcp_servers"]["probe-hivedeck"]["url"].is_str());
+        assert!(new["mcp_servers"]["probe-hivekanban"]["url"].is_str());
         assert!(!args.join(" ").contains("top-secret"));
     }
 
@@ -988,7 +988,7 @@ mod tests {
             ],
         );
         assert_eq!(disabled, ["probe"]);
-        assert_eq!(servers[0].name, "probe-hivedeck");
+        assert_eq!(servers[0].name, "probe-hivekanban");
     }
 
     #[test]
@@ -1001,7 +1001,7 @@ mod tests {
         std::fs::write(&config, "[mcp_servers.probe]\nurl='https://old.example'\n").unwrap();
         let disabled = filter_codex_conflicts(&mut servers, std::slice::from_ref(&config), &[]);
         assert_eq!(disabled, ["probe"]);
-        assert_eq!(servers[0].name, "probe-hivedeck");
+        assert_eq!(servers[0].name, "probe-hivekanban");
         let args = [codex_disable_args(&disabled), codex_args(&servers)].concat();
         let old: toml::Value = args[1].parse().unwrap();
         let new: toml::Value = args[3].parse().unwrap();
@@ -1010,8 +1010,8 @@ mod tests {
             Some(false)
         );
         assert_eq!(
-            new["mcp_servers"]["probe-hivedeck"]["bearer_token_env_var"].as_str(),
-            Some("HIVEDECK_MCP_PROBE_KEY_TOKEN")
+            new["mcp_servers"]["probe-hivekanban"]["bearer_token_env_var"].as_str(),
+            Some("HIVEKANBAN_MCP_PROBE_KEY_TOKEN")
         );
         assert!(!args.join(" ").contains("top-secret"));
         std::fs::write(&config, "invalid = [").unwrap();
@@ -1029,7 +1029,7 @@ mod tests {
             &[],
             &[
                 "-c".into(),
-                "model_catalog_json=/Users/dev/Library/Application Support/hivedeck/models.json"
+                "model_catalog_json=/Users/dev/Library/Application Support/hivekanban/models.json"
                     .into(),
                 "-c".into(),
                 "model=fast".into(),

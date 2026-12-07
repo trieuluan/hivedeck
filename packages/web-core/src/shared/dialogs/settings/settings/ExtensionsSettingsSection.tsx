@@ -59,9 +59,9 @@ type SkillFilter = 'all' | SkillMode;
 type SaveState = 'idle' | 'saving' | 'saved' | 'error';
 
 /**
- * ADR-038: what each CLI loads in HiveDeck's headless runs. Lists what the
+ * ADR-038: what each CLI loads in HiveKanban's headless runs. Lists what the
  * owner installed for that CLI and lets them switch items off (or to
- * name-only) for HiveDeck only; the CLI's own config is never edited.
+ * name-only) for HiveKanban only; the CLI's own config is never edited.
  * Changes save immediately.
  */
 export function ExtensionsSettingsSection() {

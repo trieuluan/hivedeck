@@ -797,10 +797,10 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
       if (detail.workspaceId && detail.workspaceId !== workspaceId) return;
       void uploadFiles(detail.files);
     };
-    window.addEventListener('hivedeck:attach-chat-files', onAttachChatFiles);
+    window.addEventListener('hivekanban:attach-chat-files', onAttachChatFiles);
     return () => {
       window.removeEventListener(
-        'hivedeck:attach-chat-files',
+        'hivekanban:attach-chat-files',
         onAttachChatFiles
       );
     };
@@ -817,12 +817,12 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
       handleInsertMarkdown(detail.markdown);
     };
     window.addEventListener(
-      'hivedeck:insert-chat-markdown',
+      'hivekanban:insert-chat-markdown',
       onInsertChatMarkdown
     );
     return () => {
       window.removeEventListener(
-        'hivedeck:insert-chat-markdown',
+        'hivekanban:insert-chat-markdown',
         onInsertChatMarkdown
       );
     };
@@ -1655,12 +1655,12 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     };
 
     window.addEventListener(
-      'hivedeck:approve-and-execute-plan',
+      'hivekanban:approve-and-execute-plan',
       onApproveAndExecute
     );
     return () => {
       window.removeEventListener(
-        'hivedeck:approve-and-execute-plan',
+        'hivekanban:approve-and-execute-plan',
         onApproveAndExecute
       );
     };

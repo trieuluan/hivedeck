@@ -1360,7 +1360,7 @@ export const configApi = {
   },
 };
 
-// File-based card pipelines (`~/.hivedeck/pipelines/*.toml`).
+// File-based card pipelines (`~/.hivekanban/pipelines/*.toml`).
 export const pipelinesApi = {
   list: async (): Promise<Pipeline[]> => {
     const response = await makeRequest('/api/pipelines', { cache: 'no-store' });
@@ -1418,7 +1418,7 @@ export const pipelinesApi = {
   },
 };
 
-// File-based recurrent routines (`~/.hivedeck/recurrent/*.toml`).
+// File-based recurrent routines (`~/.hivekanban/recurrent/*.toml`).
 export const recurrentApi = {
   list: async (): Promise<Routine[]> => {
     const response = await makeRequest('/api/recurrent', { cache: 'no-store' });
@@ -1462,7 +1462,7 @@ export const recurrentApi = {
 };
 
 // Task Tags APIs (all tags are global)
-// ADR-038: per-CLI skills/MCP/hooks for HiveDeck's headless runs.
+// ADR-038: per-CLI skills/MCP/hooks for HiveKanban's headless runs.
 export const agentExtensionsApi = {
   load: async (): Promise<AgentExtensionsResponse> => {
     const response = await makeRequest('/api/agent-extensions');

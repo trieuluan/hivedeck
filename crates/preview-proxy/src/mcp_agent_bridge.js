@@ -1,11 +1,11 @@
 (function () {
   'use strict';
 
-  if (window.__hivedeckMcpBridgeInstalled) return;
-  window.__hivedeckMcpBridgeInstalled = true;
+  if (window.__hivekanbanMcpBridgeInstalled) return;
+  window.__hivekanbanMcpBridgeInstalled = true;
 
-  var SOURCE = 'hivedeck-mcp-bridge';
-  var HOST_SOURCE = 'hivedeck-mcp-bridge-host';
+  var SOURCE = 'hivekanban-mcp-bridge';
+  var HOST_SOURCE = 'hivekanban-mcp-bridge-host';
   var MAX_LOGS = 200;
 
   var consoleEntries = [];

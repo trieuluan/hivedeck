@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Smoke test verifying two isolated HiveDeck backend instances + MCP /mcp."""
+"""Smoke test verifying two isolated HiveKanban backend instances + MCP /mcp."""
 
 import argparse
 import json
@@ -80,7 +80,7 @@ def call_list_issues(port: int) -> tuple[bool, str]:
 
 
 def read_port_discovery(tmp_dir: Path) -> dict:
-    port_file = tmp_dir / "hivedeck" / "hivedeck.port"
+    port_file = tmp_dir / "hivekanban" / "hivekanban.port"
     if not port_file.exists():
         raise AssertionError(f"missing port discovery file: {port_file}")
     return json.loads(port_file.read_text())
@@ -103,7 +103,7 @@ def start_instance(
     env = {
         "HOME": str(home_dir),
         "TMPDIR": str(tmp_dir),
-        "HIVEDECK_ASSET_DIR": str(asset_dir),
+        "HIVEKANBAN_ASSET_DIR": str(asset_dir),
         "PATH": os.environ.get("PATH", "/usr/bin:/bin:/usr/sbin:/sbin"),
         "BACKEND_PORT": str(backend_port),
         "PREVIEW_PROXY_PORT": str(proxy_port),
@@ -178,7 +178,7 @@ def main() -> int:
     log(f"allocated 4 free ports: {ports}")
 
     processes: dict[str, subprocess.Popen] = {}
-    with tempfile.TemporaryDirectory(prefix="hivedeck-probe-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="hivekanban-probe-") as tmp:
         sandbox = Path(tmp)
         bin_a = sandbox / built_bin.name.replace("server", "server-a", 1)
         bin_b = sandbox / built_bin.name.replace("server", "server-b", 1)
@@ -202,8 +202,8 @@ def main() -> int:
             assert db_a.exists() and db_b.exists(), "DB files missing"
             assert not os.path.samefile(db_a, db_b), "DB files collided"
 
-            pf_a = tmp_a / "hivedeck" / "hivedeck.port"
-            pf_b = tmp_b / "hivedeck" / "hivedeck.port"
+            pf_a = tmp_a / "hivekanban" / "hivekanban.port"
+            pf_b = tmp_b / "hivekanban" / "hivekanban.port"
             assert not os.path.samefile(pf_a, pf_b), "port files collided"
             log("verified distinct DB and port discovery files")
 

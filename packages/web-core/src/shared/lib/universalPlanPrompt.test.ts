@@ -23,7 +23,7 @@ describe('universalPlanPrompt', () => {
     const block = buildPlanModeInstructionBlock();
     expect(block.startsWith(PLAN_MODE_START)).toBe(true);
     expect(block.endsWith(PLAN_MODE_END)).toBe(true);
-    expect(block).toContain('$HIVEDECK_ARTIFACTS_DIR/plan.md');
+    expect(block).toContain('$HIVEKANBAN_ARTIFACTS_DIR/plan.md');
 
     const fullPrompt = `${block}\n\nThiết kế lại màn checkout.`;
     expect(extractPlanModeBlock(fullPrompt)).toBe(block);
@@ -33,7 +33,7 @@ describe('universalPlanPrompt', () => {
   it('formats plan approval follow-up messages for artifact and inline plans', () => {
     expect(
       buildPlanApprovalFollowUpPrompt({ planPath: 'plan.md', hasMockup: true })
-    ).toContain('`$HIVEDECK_ARTIFACTS_DIR/plan.md` (cùng mockup giao diện đi kèm)');
+    ).toContain('`$HIVEKANBAN_ARTIFACTS_DIR/plan.md` (cùng mockup giao diện đi kèm)');
     expect(buildPlanApprovalFollowUpPrompt({ isInlinePlan: true })).toContain(
       'Bản kế hoạch vừa trình bày đã được duyệt'
     );

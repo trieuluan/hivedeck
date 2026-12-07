@@ -91,17 +91,17 @@ struct ProjectConfig {
     statuses: Vec<String>,
 }
 
-/// Default export/import path: `$HIVEDECK_PROJECTS_CONFIG`, otherwise
-/// `~/.hivedeck/projects.toml` (falling back to `<asset_dir>/projects.toml`
+/// Default export/import path: `$HIVEKANBAN_PROJECTS_CONFIG`, otherwise
+/// `~/.hivekanban/projects.toml` (falling back to `<asset_dir>/projects.toml`
 /// only if the home directory can't be determined).
 pub fn config_path() -> PathBuf {
-    if let Ok(p) = std::env::var("HIVEDECK_PROJECTS_CONFIG")
+    if let Ok(p) = std::env::var("HIVEKANBAN_PROJECTS_CONFIG")
+        .or_else(|_| std::env::var("HIVEDECK_PROJECTS_CONFIG"))
         && !p.is_empty()
     {
         return PathBuf::from(p);
     }
-    dirs::home_dir()
-        .map(|home| home.join(".hivedeck"))
+    utils::path::get_hivekanban_prod_home_dir()
         .unwrap_or_else(utils::assets::asset_dir)
         .join("projects.toml")
 }

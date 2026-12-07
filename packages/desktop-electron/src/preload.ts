@@ -46,4 +46,5 @@ const bridge: DesktopBridge = {
     subscribe<ElectronBrowserUiEvent>('browser:ui-event', cb),
 };
 
+contextBridge.exposeInMainWorld('hivekanbanDesktop', bridge);
 contextBridge.exposeInMainWorld('hivedeckDesktop', bridge);

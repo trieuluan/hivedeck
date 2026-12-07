@@ -1,6 +1,6 @@
-# HiveDeck — Documentation
+# HiveKanban — Documentation
 
-The documentation site for [HiveDeck](https://github.com/trieuluan/hivedeck),
+The documentation site for [HiveKanban](https://github.com/trieuluan/hivekanban),
 built with [Mintlify](https://mintlify.com). Source lives in this `docs/` folder;
 `docs.json` defines navigation, theme, and settings.
 

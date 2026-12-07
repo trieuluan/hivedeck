@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// Real UI smoke test of a running HiveDeck: drives headless Chrome through
+// Real UI smoke test of a running HiveKanban: drives headless Chrome through
 // the main screens and the navigations that have crashed before, and fails
 // on crashes, React errors or a doubled page.
 //
 //   pnpm run ui:smoke                      # app on http://localhost:3001
 //   pnpm run ui:smoke -- http://localhost:3005
-//   HIVEDECK_URL=... pnpm run ui:smoke -- --out /tmp/shots
+//   HIVEKANBAN_URL=... pnpm run ui:smoke -- --out /tmp/shots
 //
 // Exit codes: 0 pass, 1 UI failures, 2 app not reachable / no browser.
 
@@ -39,10 +39,10 @@ export function parseArgs(argv, env = process.env) {
   }
   args.url = (
     args.url ??
-    env.HIVEDECK_URL ??
+    env.HIVEKANBAN_URL ??
     `http://localhost:${env.FRONTEND_PORT ?? 3001}`
   ).replace(/\/$/, '');
-  args.out ??= join(tmpdir(), `hivedeck-ui-smoke-${Date.now()}`);
+  args.out ??= join(tmpdir(), `hivekanban-ui-smoke-${Date.now()}`);
   return args;
 }
 
@@ -92,7 +92,7 @@ async function main() {
     workspaces = (await (await fetch(`${url}/api/workspaces`)).json()).data;
   } catch (e) {
     console.error(
-      `HiveDeck is not reachable at ${url} (${e.message}).\n` +
+      `HiveKanban is not reachable at ${url} (${e.message}).\n` +
         'Start it with `pnpm run dev`, or pass the URL of the running app.'
     );
     process.exit(2);

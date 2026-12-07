@@ -12,7 +12,7 @@ export interface HexBeaconIndicatorProps {
 }
 
 /**
- * HiveDeck's signature 2A + 2C "Hex Beacon Sonar" live status indicator.
+ * HiveKanban's signature 2A + 2C "Hex Beacon Sonar" live status indicator.
  * Shows a calm rotating dashed hexagon shell around a breathing core while
  * working, and fires an emerald-to-gold hexagonal sonar wave whenever a
  * heartbeat / keep_alive increment arrives.

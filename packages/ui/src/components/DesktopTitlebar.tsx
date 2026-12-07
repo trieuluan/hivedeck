@@ -241,7 +241,7 @@ export function DesktopTitlebar({
               onClick={onOpenCommandBar}
               className="min-w-0 flex-1 truncate text-left text-base text-low hover:text-normal cursor-pointer"
             >
-              {fallbackTitle || 'HiveDeck'}
+              {fallbackTitle || 'HiveKanban'}
             </button>
           )}
 

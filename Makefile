@@ -1,13 +1,13 @@
-# Makefile for hivedeck
+# Makefile for hivekanban
 #
 # Builds and installs the MCP server binary so it can be registered with
 # Claude Code as an MCP server.
 #
 # Binary names (see local-build.sh):
-#   hivedeck-mcp  -> the MCP server Claude talks to over stdio   (crate: mcp)
-#   hivedeck      -> the main backend/web server it connects to  (crate: server)
+#   hivekanban-mcp  -> the MCP server Claude talks to over stdio   (crate: mcp)
+#   hivekanban      -> the main backend/web server it connects to  (crate: server)
 #
-# `hivedeck-mcp` is a thin stdio front-end: it needs a running `hivedeck`
+# `hivekanban-mcp` is a thin stdio front-end: it needs a running `hivekanban`
 # backend, located via VIBE_BACKEND_URL, MCP_HOST/MCP_PORT, or the port file
 # written by the running server.
 
@@ -17,12 +17,12 @@ BINDIR           ?= $(PREFIX)/bin
 CARGO_TARGET_DIR ?= target
 RELEASE_DIR      := $(CARGO_TARGET_DIR)/release
 
-MCP_BIN          := hivedeck-mcp
-SERVER_BIN       := server            # cargo binary name; installed as `hivedeck`
-INSTALLED_SERVER := hivedeck
+MCP_BIN          := hivekanban-mcp
+SERVER_BIN       := server            # cargo binary name; installed as `hivekanban`
+INSTALLED_SERVER := hivekanban
 
 # Name to register the MCP server under in Claude.
-MCP_NAME         ?= hivedeck
+MCP_NAME         ?= hivekanban
 # MCP launch mode: global | orchestrator
 MCP_MODE         ?= global
 
@@ -37,7 +37,7 @@ MCP_MODE         ?= global
 NEXTEST := $(shell command -v cargo-nextest 2>/dev/null)
 
 help: ## Show this help
-	@echo "hivedeck Makefile"
+	@echo "hivekanban Makefile"
 	@echo
 	@echo "Targets:"
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -53,12 +53,12 @@ help: ## Show this help
 build-mcp: ## Build the MCP server binary (release)
 	$(CARGO) build --release --bin $(MCP_BIN)
 
-build-server: ## Build the main hivedeck backend (release)
+build-server: ## Build the main hivekanban backend (release)
 	$(CARGO) build --release --bin $(SERVER_BIN)
 
 build: build-mcp build-server ## Build both MCP and backend binaries
 
-install: build-mcp ## Build + install hivedeck-mcp into BINDIR
+install: build-mcp ## Build + install hivekanban-mcp into BINDIR
 	@mkdir -p "$(BINDIR)"
 	install -m 0755 "$(RELEASE_DIR)/$(MCP_BIN)" "$(BINDIR)/$(MCP_BIN)"
 	@echo
@@ -69,7 +69,7 @@ install: build-mcp ## Build + install hivedeck-mcp into BINDIR
 	@case ":$$PATH:" in *":$(BINDIR):"*) ;; \
 		*) echo; echo "NOTE: $(BINDIR) is not on your PATH." ;; esac
 
-install-server: build-server ## Build + install the backend as 'hivedeck'
+install-server: build-server ## Build + install the backend as 'hivekanban'
 	@mkdir -p "$(BINDIR)"
 	install -m 0755 "$(RELEASE_DIR)/$(SERVER_BIN)" "$(BINDIR)/$(INSTALLED_SERVER)"
 	@echo "Installed $(BINDIR)/$(INSTALLED_SERVER)"

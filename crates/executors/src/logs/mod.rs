@@ -286,7 +286,7 @@ pub struct SubagentStep {
     pub status: Option<String>,
 }
 
-/// Normalize varied CLI todo/step status strings into canonical HiveDeck statuses:
+/// Normalize varied CLI todo/step status strings into canonical HiveKanban statuses:
 /// `"completed"`, `"in_progress"`, `"cancelled"`, `"failed"`, or `"pending"`.
 pub fn normalize_todo_status_str(raw: &str) -> String {
     let trimmed = raw.trim().trim_matches('"').to_ascii_lowercase();

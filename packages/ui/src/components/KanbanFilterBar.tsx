@@ -174,7 +174,7 @@ export function KanbanFilterBar<
             isMobile ? "flex-wrap gap-half" : "flex-nowrap gap-1.5",
           )}
         >
-          {/* HiveDeck has one user, so the Team / Personal switch is gone;
+          {/* HiveKanban has one user, so the Team / Personal switch is gone;
               a board left on Personal offers its way back. */}
           {activeViewId === viewIds.PERSONAL && (
             <ButtonGroup className="flex-wrap">

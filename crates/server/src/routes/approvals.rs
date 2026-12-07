@@ -166,7 +166,10 @@ async fn headed_approval_request(
                 "headed approval bridge failed for exec={execution_process_id}: {e}; \
                  falling back to in-TUI prompt"
             );
-            return ResponseJson(hook_decision("ask", Some("hivedeck approval unavailable")));
+            return ResponseJson(hook_decision(
+                "ask",
+                Some("hivekanban approval unavailable"),
+            ));
         }
     };
 
@@ -176,7 +179,7 @@ async fn headed_approval_request(
         ApprovalOutcome::Approved => hook_allow_with_input(tool_input.clone()),
         ApprovalOutcome::Denied { reason } => hook_decision(
             "deny",
-            Some(reason.as_deref().unwrap_or("Denied in hivedeck")),
+            Some(reason.as_deref().unwrap_or("Denied in hivekanban")),
         ),
         // Fail-open to the in-TUI prompt rather than hard-denying on timeout.
         ApprovalOutcome::TimedOut => hook_decision("ask", Some("Approval request timed out")),

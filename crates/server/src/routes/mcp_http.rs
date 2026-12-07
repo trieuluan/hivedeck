@@ -1,6 +1,6 @@
-//! The HiveDeck MCP server over streamable HTTP at `/mcp` (ADR-030).
+//! The HiveKanban MCP server over streamable HTTP at `/mcp` (ADR-030).
 //!
-//! Serves the same global-mode tool surface as the `hivedeck-mcp` stdio
+//! Serves the same global-mode tool surface as the `hivekanban-mcp` stdio
 //! binary, so the captain (and any MCP client) can connect with a URL instead
 //! of a separate binary. Stateless + JSON responses: every tool is a plain
 //! request/response call, and it keeps working behind the app's compression

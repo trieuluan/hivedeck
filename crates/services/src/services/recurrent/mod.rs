@@ -1,6 +1,6 @@
 //! File-based recurrent task ("routine") catalog.
 //!
-//! Each `~/.hivedeck/recurrent/*.toml` file defines one scheduled routine:
+//! Each `~/.hivekanban/recurrent/*.toml` file defines one scheduled routine:
 //! a `name`, `prompt`, optional `agent`/`executor_profile`/`max_runtime`, and
 //! exactly one schedule (`cron` or `every`). The file stem is the routine
 //! `id` (e.g. `inbox-triage.toml` → `inbox-triage`).
@@ -9,7 +9,7 @@
 //! name = "Daily triage"
 //! enabled = false
 //! prompt = "..."
-//! agent = "hivedeck:..."      # optional
+//! agent = "hivekanban:..."      # optional
 //! executor_profile = "CLAUDE_CODE"     # optional; "headed"/"headless"/BaseCodingAgent
 //! max_runtime = "30m"                  # optional; default 30m
 //! cron = "0 9 * * *"                   # exactly one of cron/every

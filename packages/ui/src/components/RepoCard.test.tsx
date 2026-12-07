@@ -18,7 +18,7 @@ describe('RepoCard', () => {
     render(
       <RepoCard
         repoId="repo-1"
-        name="hivedeck"
+        name="hivekanban"
         targetBranch="main"
         commitsAhead={0}
         selectedAction="merge"
@@ -35,7 +35,7 @@ describe('RepoCard', () => {
     render(
       <RepoCard
         repoId="repo-1"
-        name="hivedeck"
+        name="hivekanban"
         targetBranch="main"
         commitsAhead={2}
         selectedAction="merge"

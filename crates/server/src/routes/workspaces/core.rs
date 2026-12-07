@@ -291,7 +291,7 @@ pub async fn get_workspace_mcp_servers(
         }
         for entry in plugin.mcp {
             if !entry.enabled
-                || entry.name == "hivedeck"
+                || entry.name == "hivekanban"
                 || !entry.roles.iter().any(|r| r == "crew")
                 || !seen.insert(entry.name.clone())
             {

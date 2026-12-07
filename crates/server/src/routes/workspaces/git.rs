@@ -206,7 +206,7 @@ pub fn router() -> Router<DeploymentImpl> {
         .route("/branch", axum::routing::put(rename_branch))
 }
 
-async fn resolve_hivedeck_identifier(
+async fn resolve_hivekanban_identifier(
     _deployment: &DeploymentImpl,
     local_workspace_id: Uuid,
 ) -> String {
@@ -360,7 +360,7 @@ fn validate_issue_revision_approval(
 ) -> Result<(), ApiError> {
     if issue
         .extension_metadata
-        .get("hivedeck_approval_proposal")
+        .get("hivekanban_approval_proposal")
         .is_some()
     {
         return Err(ApiError::BadRequest(
@@ -468,8 +468,8 @@ pub async fn merge_workspace(
     .await?;
 
     let workspace_label = workspace.name.as_deref().unwrap_or(&workspace.branch);
-    let vk_id = resolve_hivedeck_identifier(&deployment, workspace.id).await;
-    let commit_message = format!("{} (hivedeck {})", workspace_label, vk_id);
+    let vk_id = resolve_hivekanban_identifier(&deployment, workspace.id).await;
+    let commit_message = format!("{} (hivekanban {})", workspace_label, vk_id);
 
     let merge_commit_id = deployment.git().merge_changes(
         &repo.path,
@@ -716,8 +716,8 @@ pub async fn ship_issue_workspaces(
             .await?;
         let workspace_path = Path::new(&container_ref);
         let workspace_label = workspace.name.as_deref().unwrap_or(&workspace.branch);
-        let vk_id = resolve_hivedeck_identifier(deployment, workspace.id).await;
-        let commit_message = format!("{} (hivedeck {})", workspace_label, vk_id);
+        let vk_id = resolve_hivekanban_identifier(deployment, workspace.id).await;
+        let commit_message = format!("{} (hivekanban {})", workspace_label, vk_id);
 
         for workspace_repo in WorkspaceRepo::find_by_workspace_id(pool, workspace.id).await? {
             let repo = Repo::find_by_id(pool, workspace_repo.repo_id)
@@ -843,8 +843,8 @@ pub async fn ship_workspace(
         .await?;
     let workspace_path = Path::new(&container_ref);
     let workspace_label = workspace.name.as_deref().unwrap_or(&workspace.branch);
-    let vk_id = resolve_hivedeck_identifier(&deployment, workspace.id).await;
-    let commit_message = format!("{} (hivedeck {})", workspace_label, vk_id);
+    let vk_id = resolve_hivekanban_identifier(&deployment, workspace.id).await;
+    let commit_message = format!("{} (hivekanban {})", workspace_label, vk_id);
 
     let mut response = ShipWorkspaceResponse {
         merged_repos: Vec::new(),
@@ -1028,9 +1028,9 @@ pub async fn commit_workspace(
     }
 
     let workspace_label = workspace.name.as_deref().unwrap_or(&workspace.branch);
-    let vk_id = resolve_hivedeck_identifier(&deployment, workspace.id).await;
+    let vk_id = resolve_hivekanban_identifier(&deployment, workspace.id).await;
     let commit_message = format!(
-        "Commit uncommitted changes for {} (hivedeck {})",
+        "Commit uncommitted changes for {} (hivekanban {})",
         workspace_label, vk_id
     );
 
@@ -1691,7 +1691,7 @@ mod tests {
                 .unwrap()
                 .unwrap();
         assert_eq!(
-            pending.extension_metadata["hivedeck_approval_proposal"]["reason"],
+            pending.extension_metadata["hivekanban_approval_proposal"]["reason"],
             "ready"
         );
         let mut git_calls = 0;
@@ -1746,7 +1746,7 @@ mod tests {
         assert!(
             direct
                 .extension_metadata
-                .get("hivedeck_approval_proposal")
+                .get("hivekanban_approval_proposal")
                 .is_none()
         );
     }

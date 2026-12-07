@@ -139,7 +139,7 @@ impl ExecutionEnv {
         if let Some(ref profile_env) = cmd.env {
             let mut env = self;
             for (key, value) in profile_env {
-                if !key.starts_with("HIVEDECK_MCP_") || !env.vars.contains_key(key) {
+                if !key.starts_with("HIVEKANBAN_MCP_") || !env.vars.contains_key(key) {
                     env.insert(key, value);
                 }
             }
@@ -189,7 +189,7 @@ mod tests {
     #[test]
     fn debug_does_not_expose_environment() {
         let mut env = ExecutionEnv::new(RepoContext::default(), false, String::new());
-        env.insert("HIVEDECK_MCP_TEST_TOKEN", "secret-value");
+        env.insert("HIVEKANBAN_MCP_TEST_TOKEN", "secret-value");
         assert!(!format!("{env:?}").contains("secret-value"));
     }
 }

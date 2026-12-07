@@ -77,7 +77,7 @@ const WORKSPACE_TOUCH_DEBOUNCE: Duration = Duration::from_mins(2);
 /// How often the detached liveness poller checks whether the tmux session is
 /// still alive.
 const DETACHED_POLL_INTERVAL: Duration = Duration::from_secs(2);
-const INTERNAL_PROJECT_MEMORY_ENV: &str = "HIVEDECK_INTERNAL_PROJECT_MEMORY";
+const INTERNAL_PROJECT_MEMORY_ENV: &str = "HIVEKANBAN_INTERNAL_PROJECT_MEMORY";
 
 /// Runtime tracking for an interactive (detached tmux) execution. Unlike owned
 /// child processes (`child_store`), a detached tmux session is not an
@@ -117,7 +117,7 @@ pub struct LocalContainerService {
 }
 
 fn coding_agent_stall_timeout() -> Option<Duration> {
-    let secs = std::env::var("HIVEDECK_AGENT_STALL_TIMEOUT_SECS")
+    let secs = std::env::var("HIVEKANBAN_AGENT_STALL_TIMEOUT_SECS")
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
         .unwrap_or(600);
@@ -272,7 +272,7 @@ impl LocalContainerService {
         let Some(base) = executor_action.base_executor() else {
             return;
         };
-        let Ok(port) = utils::port_file::read_port_file("hivedeck").await else {
+        let Ok(port) = utils::port_file::read_port_file("hivekanban").await else {
             return;
         };
 
@@ -1536,22 +1536,20 @@ impl LocalContainerService {
         format!("{}-{}", short_uuid(workspace_id), task_title_id)
     }
 
-    /// Base `~/.hivedeck` dir (home), falling back to the asset dir when
-    /// there is no home directory. Shared by all fixed-dir workspace kinds.
-    fn hivedeck_base_dir() -> PathBuf {
-        dirs::home_dir()
-            .map(|home| home.join(".hivedeck"))
-            .unwrap_or_else(utils::assets::asset_dir)
+    /// Base `~/.hivekanban` dir (home, with fallback to legacy `~/.hivedeck`),
+    /// falling back to the asset dir when there is no home directory.
+    fn hivekanban_base_dir() -> PathBuf {
+        utils::path::get_hivekanban_prod_home_dir().unwrap_or_else(utils::assets::asset_dir)
     }
 
     /// Fixed working directory for a no-worktree workspace kind. Orchestrator is
-    /// the singleton `~/.hivedeck/orchestrator`; recurrent gets one dir per
-    /// routine at `~/.hivedeck/recurrent/<short_uuid>-<name-slug>` (unique per
+    /// the singleton `~/.hivekanban/orchestrator`; recurrent gets one dir per
+    /// routine at `~/.hivekanban/recurrent/<short_uuid>-<name-slug>` (unique per
     /// workspace via the short_uuid prefix). No git worktree = no git isolation;
     /// the "recurrent tasks must not mutate repos" guardrail is enforced at the
     /// routine/executor level in Card 2, not here.
     fn fixed_dir_for_kind(workspace: &Workspace, kind: WorkspaceKind) -> PathBuf {
-        let base = Self::hivedeck_base_dir();
+        let base = Self::hivekanban_base_dir();
         match kind {
             WorkspaceKind::Orchestrator => base.join("orchestrator"),
             WorkspaceKind::Recurrent => {
@@ -2237,7 +2235,7 @@ impl LocalContainerService {
             };
 
             // Headed approval bridge: gate tool use / questionnaires through a
-            // PreToolUse command hook that calls back into hivedeck so
+            // PreToolUse command hook that calls back into hivekanban so
             // approvals/questions surface in the web UI (same store/UI as the
             // headless path).
             // - Supervised (`approvals && !plan`): `permission_mode()` returns
@@ -2288,11 +2286,11 @@ impl LocalContainerService {
                 );
             }
 
-            // ADR-030: the HiveDeck captain is defined inline and talks to this
+            // ADR-030: the HiveKanban captain is defined inline and talks to this
             // backend's MCP endpoint; no external plugin needed. Both flags go
             // just before the trailing positional prompt.
             if services::services::captain::is_captain(claude.agent.as_deref()) {
-                let port = utils::port_file::read_port_file("hivedeck")
+                let port = utils::port_file::read_port_file("hivekanban")
                     .await
                     .map_err(|e| {
                         ContainerError::Other(anyhow!(
@@ -2353,7 +2351,7 @@ impl LocalContainerService {
             // `command` hook is run via `sh -c "$cmd"` and a nested `$VAR` inside
             // would not be re-expanded. The backend port is discovered from the
             // port file the server writes at startup.
-            match utils::port_file::read_port_file("hivedeck").await {
+            match utils::port_file::read_port_file("hivekanban").await {
                 Ok(port) => {
                     let url =
                         format!("http://127.0.0.1:{port}/api/headed-approvals/{exec_id}/request");
@@ -2463,7 +2461,7 @@ impl LocalContainerService {
     /// Headed launch path for the **OpenCode** TUI variant.
     ///
     /// Unlike Claude's headed path (which tails a transcript JSONL), OpenCode
-    /// runs its interactive TUI inside the tmux session; hivedeck tracks only
+    /// runs its interactive TUI inside the tmux session; hivekanban tracks only
     /// liveness here (the operator watches live via the opened terminal or
     /// `tmux attach`). Richer output mirroring — via the TUI's embedded HTTP
     /// server SSE stream — is a follow-up; for now the session lifecycle is owned
@@ -3154,7 +3152,7 @@ impl ContainerService for LocalContainerService {
 
     async fn create(&self, workspace: &Workspace) -> Result<ContainerRef, ContainerError> {
         // No-worktree kinds (orchestrator, recurrent) are repo-independent: they run
-        // from a fixed, on-demand ~/.hivedeck/... folder (never a git worktree).
+        // from a fixed, on-demand ~/.hivekanban/... folder (never a git worktree).
         // Ensure the dir exists and point the container at it — no repos, no worktrees.
         if let Some(kind) = workspace.kind.filter(|k| k.is_no_worktree()) {
             // ADR-032: a project's captain gets its own folder so captains
@@ -3165,7 +3163,7 @@ impl ContainerService for LocalContainerService {
                     .is_some();
             let dir = if project_captain {
                 let label = workspace.name.as_deref().unwrap_or("captain");
-                Self::hivedeck_base_dir()
+                Self::hivekanban_base_dir()
                     .join("captains")
                     .join(Self::dir_name_from_workspace(&workspace.id, label))
             } else {
@@ -3415,7 +3413,7 @@ impl ContainerService for LocalContainerService {
             tokio::fs::create_dir_all(&dir)
                 .await
                 .map_err(|error| anyhow!(error))?;
-            env.insert("HIVEDECK_ARTIFACTS_DIR", dir.to_string_lossy());
+            env.insert("HIVEKANBAN_ARTIFACTS_DIR", dir.to_string_lossy());
         }
 
         let raw_prompt = match executor_action.typ() {
@@ -3538,7 +3536,7 @@ impl ContainerService for LocalContainerService {
                     .iter()
                     .any(|s| s.name == services::services::captain::MCP_SERVER_NAME)
             {
-                let port = utils::port_file::read_port_file("hivedeck")
+                let port = utils::port_file::read_port_file("hivekanban")
                     .await
                     .map_err(|e| {
                         ContainerError::Other(anyhow!(
@@ -3559,10 +3557,10 @@ impl ContainerService for LocalContainerService {
                     instructions: None,
                 });
             }
-            if !captain && !servers.iter().any(|s| s.name == "hivedeck-preview") {
-                if let Ok(port) = utils::port_file::read_port_file("hivedeck").await {
+            if !captain && !servers.iter().any(|s| s.name == "hivekanban-preview") {
+                if let Ok(port) = utils::port_file::read_port_file("hivekanban").await {
                     servers.push(executors::mcp_registry::InjectedMcpServer {
-                        name: "hivedeck-preview".to_string(),
+                        name: "hivekanban-preview".to_string(),
                         transport: "http".to_string(),
                         command: None,
                         args: vec![],
@@ -3573,20 +3571,20 @@ impl ContainerService for LocalContainerService {
                         headers: Default::default(),
                         env: Default::default(),
                         instructions: Some(
-                            "Built-in Chromium CDP browser in the user's HiveDeck Right Workbench. Use this closed loop for UI/UX mockups and live UI QA:\n\
-                            1. Live UI audit / QA: call preview_open(url), navigate with preview_snapshot + preview_click + preview_type + preview_scroll, verify preview_console & preview_network, then capture PNGs with preview_screenshot(filename) into $HIVEDECK_ARTIFACTS_DIR.\n\
+                            "Built-in Chromium CDP browser in the user's HiveKanban Right Workbench. Use this closed loop for UI/UX mockups and live UI QA:\n\
+                            1. Live UI audit / QA: call preview_open(url), navigate with preview_snapshot + preview_click + preview_type + preview_scroll, verify preview_console & preview_network, then capture PNGs with preview_screenshot(filename) into $HIVEKANBAN_ARTIFACTS_DIR.\n\
                             2. Visual self-inspection: preview_screenshot returns the absolute PNG file path—ALWAYS inspect those PNGs directly with your file-reading tool before designing or declaring UI work complete.\n\
-                            3. Interactive HTML mockups: write mockup.html / preview.html (and sibling assets) directly inside $HIVEDECK_ARTIFACTS_DIR and open them in the Chromium CDP browser via preview_open(url: \"artifact://mockup.html\")—never spin up an ad-hoc HTTP server or leave drafts in /tmp.\n\
+                            3. Interactive HTML mockups: write mockup.html / preview.html (and sibling assets) directly inside $HIVEKANBAN_ARTIFACTS_DIR and open them in the Chromium CDP browser via preview_open(url: \"artifact://mockup.html\")—never spin up an ad-hoc HTTP server or leave drafts in /tmp.\n\
                             4. Multi-viewport verification: use preview_resize(width, height) (e.g. 1440x900 desktop, 768x1024 tablet, 390x844 mobile) + preview_screenshot to verify spacing, contrast, and overflow across viewports."
                                 .to_string(),
                         ),
                     });
                 }
             }
-            if !captain && !servers.iter().any(|s| s.name == "hivedeck-memory") {
-                if let Ok(port) = utils::port_file::read_port_file("hivedeck").await {
+            if !captain && !servers.iter().any(|s| s.name == "hivekanban-memory") {
+                if let Ok(port) = utils::port_file::read_port_file("hivekanban").await {
                     servers.push(executors::mcp_registry::InjectedMcpServer {
-                        name: "hivedeck-memory".to_string(),
+                        name: "hivekanban-memory".to_string(),
                         transport: "http".to_string(),
                         command: None,
                         args: vec![],
@@ -3735,9 +3733,9 @@ impl ContainerService for LocalContainerService {
                 _ => None,
             };
             if let Some(prompt) = prompt {
-                prompt.push_str("\nFile output not committed to git must be written to $HIVEDECK_ARTIFACTS_DIR.");
+                prompt.push_str("\nFile output not committed to git must be written to $HIVEKANBAN_ARTIFACTS_DIR.");
                 if is_follow_up {
-                    prompt.push_str("\n$HIVEDECK_ARTIFACTS_DIR is shared across follow-up turns in this workspace: update existing artifact files in place and remove any obsolete files no longer in your final output set.");
+                    prompt.push_str("\n$HIVEKANBAN_ARTIFACTS_DIR is shared across follow-up turns in this workspace: update existing artifact files in place and remove any obsolete files no longer in your final output set.");
                 }
             }
         }
@@ -3840,7 +3838,7 @@ impl ContainerService for LocalContainerService {
         }
         let executor_action = &artifact_action;
 
-        // Chain every CLI through HiveDeck's local LLM inspector proxy (preserving
+        // Chain every CLI through HiveKanban's local LLM inspector proxy (preserving
         // 9router or custom base URLs as upstream) for per-category context telemetry.
         self.attach_llm_inspector_proxy(
             execution_process.id,
@@ -3857,7 +3855,7 @@ impl ContainerService for LocalContainerService {
             && executor_action.base_executor() == Some(BaseCodingAgent::Codex)
         {
             use executors::executors::codex;
-            let port = utils::port_file::read_port_file("hivedeck")
+            let port = utils::port_file::read_port_file("hivekanban")
                 .await
                 .map_err(|e| {
                     ContainerError::Other(anyhow!(
@@ -3885,7 +3883,7 @@ impl ContainerService for LocalContainerService {
             && executor_action.base_executor() == Some(BaseCodingAgent::ClaudeCode)
         {
             use executors::executors::claude;
-            let port = utils::port_file::read_port_file("hivedeck")
+            let port = utils::port_file::read_port_file("hivekanban")
                 .await
                 .map_err(|e| {
                     ContainerError::Other(anyhow!(
@@ -3908,7 +3906,7 @@ impl ContainerService for LocalContainerService {
         }
 
         // Grant read access to linked project repositories for project-scoped captains
-        // so @relative/path mentions in captain chat resolve cleanly from ~/.hivedeck/orchestrator.
+        // so @relative/path mentions in captain chat resolve cleanly from ~/.hivekanban/orchestrator.
         if workspace.kind == Some(WorkspaceKind::Orchestrator)
             && let Some(project_id) =
                 Workspace::captain_project_id(&self.db.pool, workspace.id).await?
@@ -4547,7 +4545,7 @@ impl ContainerService for LocalContainerService {
     async fn kill_all_running_processes(&self) -> Result<(), ContainerError> {
         tracing::info!("Killing all running processes");
 
-        // Detached tmux sessions intentionally OUTLIVE a hivedeck shutdown so
+        // Detached tmux sessions intentionally OUTLIVE a hivekanban shutdown so
         // they can be re-adopted on restart. Here (shutdown path) we only cancel
         // their in-memory tail/poller tasks; we do NOT kill the tmux session or
         // change their DB status. Explicit per-execution stop still kills them.
@@ -4665,7 +4663,7 @@ fn build_captain_on_demand_section() -> String {
         }
     }
     if !on_demand.is_empty() || !on_demand_skills.is_empty() {
-        section.push_str("\n\n## Preserving Owner `@[plugin:...]` / `@[skill:...]` Mentions for Crew\nWhen the owner tags a plugin or skill in chat (e.g. `@[plugin:playwright]` or `@[skill:impeccable]`), keep those exact `@[plugin:<name>]` / `@[skill:<name>]` tokens verbatim in the Kanban card's `description` and optionally pass matching `mcp_servers` / `skills` to `start_workspace` — HiveDeck auto-attaches them to the Crew workspace from the card description.\n");
+        section.push_str("\n\n## Preserving Owner `@[plugin:...]` / `@[skill:...]` Mentions for Crew\nWhen the owner tags a plugin or skill in chat (e.g. `@[plugin:playwright]` or `@[skill:impeccable]`), keep those exact `@[plugin:<name>]` / `@[skill:<name>]` tokens verbatim in the Kanban card's `description` and optionally pass matching `mcp_servers` / `skills` to `start_workspace` — HiveKanban auto-attaches them to the Crew workspace from the card description.\n");
     }
     section
 }
@@ -4699,7 +4697,7 @@ fn project_memory_delta_for_turn_with_block(
         return None;
     }
     Some(format!(
-        "\n\n<!-- hivedeck:project-memory-update -->\nUpdated Project Memory (replaces earlier <project_memory> in this session):\n{memory_block}"
+        "\n\n<!-- hivekanban:project-memory-update -->\nUpdated Project Memory (replaces earlier <project_memory> in this session):\n{memory_block}"
     ))
 }
 
@@ -4741,7 +4739,7 @@ fn captain_on_demand_delta_for_turn_with_section(
         section.to_string()
     };
     Some(format!(
-        "\n\n<!-- hivedeck:on-demand-extensions -->\nUpdated On-Demand MCPs/Skills for Crew (replaces any earlier list in this session):{body}"
+        "\n\n<!-- hivekanban:on-demand-extensions -->\nUpdated On-Demand MCPs/Skills for Crew (replaces any earlier list in this session):{body}"
     ))
 }
 

@@ -74,7 +74,7 @@
         },
         "showAdvanced": {
           "label": "Hiện tính năng nâng cao",
-          "helper": "Board con, pipeline, tác vụ định kỳ, spec intake và thuyền trưởng chung. Tắt thì HiveDeck chỉ còn project, thuyền trưởng của project, board và nút Merge."
+          "helper": "Board con, pipeline, tác vụ định kỳ, spec intake và thuyền trưởng chung. Tắt thì HiveKanban chỉ còn project, thuyền trưởng của project, board và nút Merge."
         }
       },
       "taskExecution": {
@@ -105,7 +105,7 @@
           "host": {
             "label": "SSH host từ xa (không bắt buộc)",
             "placeholder": "vd. hostname hoặc địa chỉ IP",
-            "helper": "Đặt khi HiveDeck chạy trên server từ xa. Khi đó, bấm \"Mở trong trình soạn thảo\" sẽ tạo URL mở trình soạn thảo qua SSH thay vì chạy lệnh trên máy."
+            "helper": "Đặt khi HiveKanban chạy trên server từ xa. Khi đó, bấm \"Mở trong trình soạn thảo\" sẽ tạo URL mở trình soạn thảo qua SSH thay vì chạy lệnh trên máy."
           },
           "user": {
             "label": "SSH user từ xa (không bắt buộc)",
@@ -187,10 +187,10 @@
         "workspaceDir": {
           "label": "Thư mục workspace",
           "placeholder": "~/",
-          "helper": "Workspace sẽ được tạo trong thư mục con .hivedeck-workspaces của đường dẫn này. Để trống để dùng mặc định của hệ thống. Cần khởi động lại app để áp dụng.",
+          "helper": "Workspace sẽ được tạo trong thư mục con .hivekanban-workspaces của đường dẫn này. Để trống để dùng mặc định của hệ thống. Cần khởi động lại app để áp dụng.",
           "browse": "Duyệt",
           "dialogTitle": "Chọn thư mục workspace",
-          "dialogDescription": "Chọn một thư mục. Workspace sẽ được tạo trong thư mục con .hivedeck-workspaces của nó."
+          "dialogDescription": "Chọn một thư mục. Workspace sẽ được tạo trong thư mục con .hivekanban-workspaces của nó."
         }
       },
       "network": {
@@ -350,7 +350,7 @@
       },
       "files": {
         "title": "File pipeline",
-        "description": "Pipeline là các file TOML trong ~/.hivedeck/pipelines/. Chọn một pipeline cho mỗi card trong hộp thoại tạo issue. Sửa nội dung TOML bên dưới, hoặc đặt về mặc định có sẵn."
+        "description": "Pipeline là các file TOML trong ~/.hivekanban/pipelines/. Chọn một pipeline cho mỗi card trong hộp thoại tạo issue. Sửa nội dung TOML bên dưới, hoặc đặt về mặc định có sẵn."
       },
       "resetAll": "Đặt tất cả về mặc định",
       "empty": "Không tìm thấy file pipeline.",
@@ -370,7 +370,7 @@
       "loadError": "Không tải được tác vụ định kỳ",
       "list": {
         "title": "Tác vụ định kỳ",
-        "description": "Tác vụ định kỳ là các file TOML trong ~/.hivedeck/recurrent/. Bật một tác vụ để nó chạy theo lịch, hoặc chạy ngay. Sửa nội dung TOML bên dưới."
+        "description": "Tác vụ định kỳ là các file TOML trong ~/.hivekanban/recurrent/. Bật một tác vụ để nó chạy theo lịch, hoặc chạy ngay. Sửa nội dung TOML bên dưới."
       },
       "empty": "Không tìm thấy tác vụ định kỳ.",
       "neverRun": "Chưa chạy lần nào",
@@ -394,7 +394,7 @@
       },
       "page": {
         "title": "Tác vụ thường dùng",
-        "description": "Prompt task dùng lại được, chạy theo lịch hoặc khi cần. Mỗi tác vụ là một file TOML trong ~/.hivedeck/recurrent/."
+        "description": "Prompt task dùng lại được, chạy theo lịch hoặc khi cần. Mỗi tác vụ là một file TOML trong ~/.hivekanban/recurrent/."
       },
       "reload": "Tải lại",
       "create": {
@@ -657,11 +657,11 @@
       },
       "remove": {
         "title": "Gỡ repo",
-        "description": "Gỡ liên kết repo này khỏi HiveDeck. File trên máy không bị xoá.",
+        "description": "Gỡ liên kết repo này khỏi HiveKanban. File trên máy không bị xoá.",
         "button": "Gỡ",
         "confirm": "Gỡ repo",
         "dialogTitle": "Gỡ \"{{name}}\"?",
-        "dialogDescription": "Repo sẽ được gỡ khỏi HiveDeck. File trên máy không bị ảnh hưởng. Bạn có thể thêm lại sau.",
+        "dialogDescription": "Repo sẽ được gỡ khỏi HiveKanban. File trên máy không bị ảnh hưởng. Bạn có thể thêm lại sau.",
         "success": "Đã gỡ repo.",
         "error": "Không gỡ được repo."
       },
@@ -676,7 +676,7 @@
     },
     "telegram": {
       "title": "Telegram",
-      "description": "Gửi các yêu cầu duyệt của agent tới một supergroup Telegram. Cấu hình bằng cách sửa file TOML bên dưới; daemon hivedeck-telegram-bridge sẽ gửi tin nhắn.",
+      "description": "Gửi các yêu cầu duyệt của agent tới một supergroup Telegram. Cấu hình bằng cách sửa file TOML bên dưới; daemon hivekanban-telegram-bridge sẽ gửi tin nhắn.",
       "status": {
         "title": "Trạng thái",
         "enabled": "Bật",
@@ -727,7 +727,7 @@
         "copy": "Sao chép",
         "copied": "Đã sao chép"
       },
-      "autoStart": "Khởi động cùng HiveDeck",
+      "autoStart": "Khởi động cùng HiveKanban",
       "baseUrl": "Base URL",
       "combos": {
         "intro": "Chuỗi model dự phòng gợi ý cho từng vai trò agent, dựa trên model, tình trạng provider và quota mà HiveRouter báo hiện tại. Khi lưu, mỗi model sẽ được thử bằng một request nhỏ; không có gì thay đổi cho tới khi bạn áp dụng combo.",
@@ -738,7 +738,7 @@
         "noCandidates": "Không có model dùng được cho vai trò này. Kết nối thêm provider hoặc chờ quota được làm mới.",
         "notRunning": "Khởi động HiveRouter để nhận gợi ý combo.",
         "resetsIn": "làm mới sau {{time}}",
-        "revoke": "Thôi cho HiveDeck quản lý HiveRouter",
+        "revoke": "Thôi cho HiveKanban quản lý HiveRouter",
         "roles": {
           "planner": "Lập kế hoạch và điều phối: suy luận mạnh nhất, context lớn.",
           "coder": "Viết code: dùng tool tốt, model chuyên code, nhiều quota nhất.",
@@ -756,8 +756,8 @@
           "payAsYouGo": "Không hạn mức"
         },
         "consent": {
-          "title": "Cho HiveDeck quản lý HiveRouter",
-          "body": "Để gợi ý combo theo quota thực tế và tạo combo giúp bạn, HiveDeck dùng CLI token nội bộ của HiveRouter — giống cách CLI của chính HiveRouter làm.",
+          "title": "Cho HiveKanban quản lý HiveRouter",
+          "body": "Để gợi ý combo theo quota thực tế và tạo combo giúp bạn, HiveKanban dùng CLI token nội bộ của HiveRouter — giống cách CLI của chính HiveRouter làm.",
           "reads": "Đọc ~/.9router/machine-id và ~/.9router/auth/cli-secret để tạo token, rồi đọc trạng thái provider và quota.",
           "writes": "Chỉ tạo hoặc cập nhật combo khi bạn bấm Tạo/Cập nhật.",
           "local": "Chỉ kết nối tới 127.0.0.1; token không bao giờ được lưu hay gửi đi đâu khác. Bạn có thể tắt bất cứ lúc nào.",
@@ -851,12 +851,12 @@
         }
       },
       "version": "Phiên bản",
-      "pinned": "HiveDeck cài v{{version}}",
+      "pinned": "HiveKanban cài v{{version}}",
       "source": {
-        "managed": "do HiveDeck cài",
+        "managed": "do HiveKanban cài",
         "global": "cài global"
       },
-      "externalNote": "HiveRouter này không do HiveDeck khởi động nên không thể dừng từ đây.",
+      "externalNote": "HiveRouter này không do HiveKanban khởi động nên không thể dừng từ đây.",
       "globalLeftover": "Vẫn còn bản HiveRouter v{{version}} cài global. Nó có thể chiếm port hoặc chạy với dữ liệu ~/.9router mới hơn — hãy gỡ nó:",
       "tabs": {
         "dashboard": "Dashboard",
@@ -867,13 +867,13 @@
       "noLogs": "Chưa có log.",
       "empty": {
         "notInstalledTitle": "Chưa cài HiveRouter",
-        "notInstalledBody": "HiveDeck có thể cài HiveRouter v{{version}} giúp bạn bằng npm. Nó chạy trên máy tại 127.0.0.1 và lưu dữ liệu trong ~/.9router.",
+        "notInstalledBody": "HiveKanban có thể cài HiveRouter v{{version}} giúp bạn bằng npm. Nó chạy trên máy tại 127.0.0.1 và lưu dữ liệu trong ~/.9router.",
         "stoppedTitle": "HiveRouter đang dừng",
         "stoppedBody": "Khởi động để quản lý provider, API key và combo tại đây.",
         "busyTitle": "Đang xử lý…",
         "busyBody": "Có thể mất một phút. Xem tiến độ ở tab Log.",
         "noNode": "Cần có Node.js và npm trong PATH để cài và chạy HiveRouter.",
-        "remoteHost": "Dashboard chỉ truy cập được từ máy này. Mở HiveDeck qua localhost để dùng ở đây."
+        "remoteHost": "Dashboard chỉ truy cập được từ máy này. Mở HiveKanban qua localhost để dùng ở đây."
       },
       "update": {
         "available": "Có bản v{{version}}",
@@ -881,7 +881,7 @@
         "check": "Kiểm tra cập nhật",
         "upToDate": "Đã là bản mới nhất",
         "rollback": "Quay về v{{version}}",
-        "takeOver": "Để HiveDeck quản lý cập nhật",
+        "takeOver": "Để HiveKanban quản lý cập nhật",
         "copyNpm": "Sao chép lệnh cập nhật npm",
         "checking": "Đang kiểm tra…"
       },
@@ -912,8 +912,8 @@
       "cliLabel": "CLI",
       "allClis": "Tất cả CLI",
       "allClisIntro": "Gộp các skill & MCP trùng tên giữa nhiều CLI để bật/tắt hàng loạt, hoặc chọn từng tab CLI để chỉnh riêng.",
-      "intro": "Chỉ áp dụng cho các lượt chạy ngầm của HiveDeck (agent của card và thuyền trưởng). Cấu hình riêng của CLI không bị sửa, nên khi bạn tự mở CLI vẫn có đủ mọi thứ.",
-      "readOnly": "Chỉ để xem; HiveDeck chưa tắt được các mục này cho CLI này.",
+      "intro": "Chỉ áp dụng cho các lượt chạy ngầm của HiveKanban (agent của card và thuyền trưởng). Cấu hình riêng của CLI không bị sửa, nên khi bạn tự mở CLI vẫn có đủ mọi thứ.",
+      "readOnly": "Chỉ để xem; HiveKanban chưa tắt được các mục này cho CLI này.",
       "readOnlyTag": "Chỉ xem",
       "save": {
         "saving": "Đang lưu…",
@@ -954,7 +954,7 @@
       },
       "mcp": {
         "title": "MCP server",
-        "description": "Server bị tắt sẽ không khởi động trong lượt chạy ngầm. Server riêng của HiveDeck cho thuyền trưởng luôn bật. Thêm hoặc sửa server ở mục MCP server.",
+        "description": "Server bị tắt sẽ không khởi động trong lượt chạy ngầm. Server riêng của HiveKanban cho thuyền trưởng luôn bật. Thêm hoặc sửa server ở mục MCP server.",
         "empty": "Chưa cài MCP server nào."
       },
       "plugins": {
@@ -999,7 +999,7 @@
         "marketplaceLabel": "Kho plugin",
         "tagsLabel": "Thẻ"
       },
-      "intro": "Cài một lần, chạy trên mọi CLI (Claude Code, Codex, OpenCode) trong run HiveDeck. Không sửa config của CLI.",
+      "intro": "Cài một lần, chạy trên mọi CLI (Claude Code, Codex, OpenCode) trong run HiveKanban. Không sửa config của CLI.",
       "loading": "Đang tải tiện ích…",
       "loadError": "Không đọc được danh sách tiện ích.",
       "empty": "Chưa cài tiện ích nào.",
@@ -1037,7 +1037,7 @@
         "needs_setup": "Cần secret/OAuth",
         "needs_setupHint": "Cần nhập secret hoặc đăng nhập OAuth trong từng CLI trước khi dùng.",
         "unsupported": "Không hỗ trợ",
-        "unsupportedHint": "HiveDeck không chạy được phần này; sẽ bị bỏ qua."
+        "unsupportedHint": "HiveKanban không chạy được phần này; sẽ bị bỏ qua."
       },
       "addDialog": {
         "title": "Thêm tiện ích",
@@ -1054,7 +1054,7 @@
         "pinHint": "Nguồn từ xa cần tag hoặc commit.",
         "preview": "Xem trước",
         "previewing": "Đang đọc gói…",
-        "installTo": "Cài vào HiveDeck",
+        "installTo": "Cài vào HiveKanban",
         "installing": "Đang cài…",
         "cancel": "Huỷ",
         "close": "Đóng",

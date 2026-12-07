@@ -208,7 +208,7 @@ export class CdpDebuggerHost {
     const url = `ws://127.0.0.1:${this.backendPort}/api/electron-browser/ws`;
     const headers: Record<string, string> = {};
     if (this.secret) {
-      headers['x-hivedeck-electron-secret'] = this.secret;
+      headers['x-hivekanban-electron-secret'] = this.secret;
     }
 
     const socket = new WebSocket(url, { headers });

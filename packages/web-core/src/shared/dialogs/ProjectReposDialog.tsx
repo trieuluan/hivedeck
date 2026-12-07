@@ -205,7 +205,7 @@ const ProjectReposDialogImpl = create<ProjectReposDialogProps>(
         const displayName = repo.display_name || repo.name;
         const confirmed = await ConfirmDialog.show({
           title: `Khởi tạo Git cho "${displayName}"?`,
-          message: `HiveDeck sẽ chạy git init ngay tại thư mục "${repo.path}", tạo commit khởi tạo giữ nguyên toàn bộ tệp hiện có và chuyển Project sang chế độ Git Worktree (nhánh đích main) cho các thẻ tiếp theo.`,
+          message: `HiveKanban sẽ chạy git init ngay tại thư mục "${repo.path}", tạo commit khởi tạo giữ nguyên toàn bộ tệp hiện có và chuyển Project sang chế độ Git Worktree (nhánh đích main) cho các thẻ tiếp theo.`,
           confirmText: 'Khởi tạo Git',
           cancelText: 'Huỷ',
         });

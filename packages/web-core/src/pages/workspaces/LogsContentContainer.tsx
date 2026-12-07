@@ -216,7 +216,7 @@ export function LogsContentContainer({ className }: LogsContentContainerProps) {
         : '';
     const markdown = `Sửa lỗi Flutter \`${latestFlutterError.title}\`${fileNote}:\n\`\`\`\n${latestFlutterError.snippet}\n\`\`\``;
     window.dispatchEvent(
-      new CustomEvent('hivedeck:insert-chat-markdown', {
+      new CustomEvent('hivekanban:insert-chat-markdown', {
         detail: { workspaceId, markdown },
       })
     );

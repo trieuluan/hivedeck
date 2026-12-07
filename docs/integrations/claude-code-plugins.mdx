@@ -1,9 +1,9 @@
 ---
 title: "Claude Code Plugins & Skills"
-description: "Link HiveDeck to the SombraX Claude Code plugins — hivedeck, sombrax-telegram, and sombrax-codex — for orchestration, Telegram, and Codex review"
+description: "Link HiveKanban to the SombraX Claude Code plugins — hivekanban, sombrax-telegram, and sombrax-codex — for orchestration, Telegram, and Codex review"
 ---
 
-The automation layer in HiveDeck is driven from Claude Code by three
+The automation layer in HiveKanban is driven from Claude Code by three
 plugins published in the **`sombrax_plugins`** marketplace. Together they give
 Claude Code the skills, agents, and MCP tools to drive your board, escalate over
 Telegram, and gate work with an independent Codex review.
@@ -31,7 +31,7 @@ Add the marketplace once, then install the plugins you want:
 ## The three plugins
 
 <CardGroup cols={3}>
-  <Card title="hivedeck" icon="robot">
+  <Card title="hivekanban" icon="robot">
     Drives the board and the coding-agent crew through a bundled MCP server.
   </Card>
   <Card title="sombrax-telegram" icon="telegram">
@@ -42,9 +42,9 @@ Add the marketplace once, then install the plugins you want:
   </Card>
 </CardGroup>
 
-### hivedeck
+### hivekanban
 
-The core orchestration plugin. It bundles the `hivedeck` MCP server and ships
+The core orchestration plugin. It bundles the `hivekanban` MCP server and ships
 the crew that drives a card from brief to merged.
 
 - **Skills:** `vibe-kanban-indie:vibe-kanban` (drive the board and agents),
@@ -54,11 +54,11 @@ the crew that drives a card from brief to merged.
   `product` (writes the spec), `planner` (writes the implementation plan), and
   `decider` (auto-answers stale questions).
 - **MCP server:** the bundled `.mcp.json` launches
-  `npx -y hivedeck --mcp` in global mode — no manual binary install. It
+  `npx -y hivekanban --mcp` in global mode — no manual binary install. It
   resolves the backend from `VIBE_BACKEND_URL`, then host/port environment
   variables, then the port file a live backend writes.
 
-<Card title="HiveDeck MCP server" icon="plug" href="/integrations/hivedeck-mcp-server">
+<Card title="HiveKanban MCP server" icon="plug" href="/integrations/hivekanban-mcp-server">
   The MCP tools and launch modes the plugin uses.
 </Card>
 
@@ -77,7 +77,7 @@ right Claude Code session, with built-in access control.
   that worktree's branch-named topic.
 
 <Warning>
-The listener is the **inbound** side; Indie's `hivedeck-telegram-bridge` is the
+The listener is the **inbound** side; Indie's `hivekanban-telegram-bridge` is the
 **send-only outbound** side. The bridge never reads the bot token, so the two
 coexist on one bot without a poller conflict. See
 [Telegram orchestration](/cockpit/telegram).
@@ -104,13 +104,13 @@ The orchestrator dispatches a card to one coding agent, which then **self-drives
 its pipeline and delegates the specialist stages to the crew and to Codex:
 
 ```
-orchestrator (hivedeck) ──start_workspace──▶ coding agent (self-driven)
-                                                          │ spec   → product   (hivedeck)
-                                                          │ plan   → planner   (hivedeck)
+orchestrator (hivekanban) ──start_workspace──▶ coding agent (self-driven)
+                                                          │ spec   → product   (hivekanban)
+                                                          │ plan   → planner   (hivekanban)
                                                           │ review → codex      (sombrax-codex)
                                                           ▼
                               escalations / status  ◀──▶  Telegram (sombrax-telegram listener
-                                                          + send-only hivedeck-telegram-bridge)
+                                                          + send-only hivekanban-telegram-bridge)
 ```
 
 The orchestrator reflects board state (In Review when development is finished and

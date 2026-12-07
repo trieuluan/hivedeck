@@ -345,7 +345,7 @@ export function ImportFromCli({
 
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3">
                 <span className="text-2xs text-low">
-                  Chỉ sao chép sang HiveDeck, không sửa config CLI gốc.
+                  Chỉ sao chép sang HiveKanban, không sửa config CLI gốc.
                 </span>
                 <div className="flex items-center gap-2">
                   <button

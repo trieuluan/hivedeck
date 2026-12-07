@@ -1,8 +1,8 @@
-# Example hivedeck Telegram integration config.
+# Example hivekanban Telegram integration config.
 #
-# Copy to ~/.hivedeck/telegram.toml (or set $HIVEDECK_TELEGRAM_CONFIG to a
+# Copy to ~/.hivekanban/telegram.toml (or set $HIVEKANBAN_TELEGRAM_CONFIG to a
 # path) and edit. Read by both the server (Settings → Telegram status/test) and
-# the hivedeck-telegram-bridge daemon. See automation/README.md.
+# the hivekanban-telegram-bridge daemon. See automation/README.md.
 
 # Master on/off. When false, the bridge exits cleanly.
 enabled = true

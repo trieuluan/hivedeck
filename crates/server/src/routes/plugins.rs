@@ -503,7 +503,7 @@ fn oauth_popup_html(
 <html lang="vi">
 <head>
 <meta charset="utf-8" />
-<title>HiveDeck MCP OAuth</title>
+<title>HiveKanban MCP OAuth</title>
 <style>
   body {{ margin:0; font-family: -apple-system, BlinkMacSystemFont, "IBM Plex Sans", sans-serif; background:#141414; color:#f5f5f5; display:flex; align-items:center; justify-content:center; min-height:100vh; }}
   .card {{ max-width:420px; width:90%; background:#1c1c1c; border:1px solid #2b2b2b; border-radius:8px; padding:24px; text-align:center; }}
@@ -544,7 +544,7 @@ async fn oauth_callback(
             "Xác thực OAuth thất bại",
             &detail,
             serde_json::json!({
-                "type": "hivedeck-mcp-oauth-complete",
+                "type": "hivekanban-mcp-oauth-complete",
                 "ok": false,
                 "error": detail,
             }),
@@ -556,7 +556,7 @@ async fn oauth_callback(
             "Thiếu mã xác thực OAuth",
             "Callback không chứa tham số code hoặc state.",
             serde_json::json!({
-                "type": "hivedeck-mcp-oauth-complete",
+                "type": "hivekanban-mcp-oauth-complete",
                 "ok": false,
                 "error": "Missing code or state",
             }),
@@ -566,9 +566,9 @@ async fn oauth_callback(
         Ok((plugin, mcp)) => oauth_popup_html(
             true,
             "Đã kết nối OAuth thành công",
-            "Token đã được lưu vào HiveDeck và tự động cấp cho toàn bộ CLI. Cửa sổ này sẽ tự đóng.",
+            "Token đã được lưu vào HiveKanban và tự động cấp cho toàn bộ CLI. Cửa sổ này sẽ tự đóng.",
             serde_json::json!({
-                "type": "hivedeck-mcp-oauth-complete",
+                "type": "hivekanban-mcp-oauth-complete",
                 "ok": true,
                 "plugin": plugin,
                 "mcp": mcp,
@@ -581,7 +581,7 @@ async fn oauth_callback(
                 "Không thể hoàn tất OAuth",
                 &msg,
                 serde_json::json!({
-                    "type": "hivedeck-mcp-oauth-complete",
+                    "type": "hivekanban-mcp-oauth-complete",
                     "ok": false,
                     "error": msg,
                 }),

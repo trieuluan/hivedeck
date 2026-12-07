@@ -1,10 +1,10 @@
-> **HiveDeck** — the independent, self-hosted fork of vibe-kanban, built for a **single-developer process** (no team, no cloud, no auth). The TUI cockpit (`crates/tui`, `hivedeck-tui`) and Telegram channel orchestration (`crates/telegram-bridge`) are the control surfaces a solo dev uses to drive a crew of agents.
+> **HiveKanban** — the independent, self-hosted fork of vibe-kanban, built for a **single-developer process** (no team, no cloud, no auth). The TUI cockpit (`crates/tui`, `hivekanban-tui`) and Telegram channel orchestration (`crates/telegram-bridge`) are the control surfaces a solo dev uses to drive a crew of agents.
 
 # Repository Guidelines
 
 ## Project Structure & Module Organization
-- `crates/`: Rust workspace crates — `server` (API + bins), `db` (SQLx models/migrations), `executors`, `services`, `utils`, `git` (Git operations), `api-types` (shared API types), `review` (PR review tool), `deployment`, `local-deployment`, `tui` (terminal cockpit, `hivedeck-tui` bin), `telegram-bridge` (send-only escalation daemon, `hivedeck-telegram-bridge` bin).
-- `automation/`: Automated-supervision layer (TUI + Telegram bridge + PM agent) — see [`automation/README.md`](automation/README.md). Telegram config lives in `~/.hivedeck/telegram.toml` (example: `automation/telegram.toml.example`).
+- `crates/`: Rust workspace crates — `server` (API + bins), `db` (SQLx models/migrations), `executors`, `services`, `utils`, `git` (Git operations), `api-types` (shared API types), `review` (PR review tool), `deployment`, `local-deployment`, `tui` (terminal cockpit, `hivekanban-tui` bin), `telegram-bridge` (send-only escalation daemon, `hivekanban-telegram-bridge` bin).
+- `automation/`: Automated-supervision layer (TUI + Telegram bridge + PM agent) — see [`automation/README.md`](automation/README.md). Telegram config lives in `~/.hivekanban/telegram.toml` (example: `automation/telegram.toml.example`).
 - `packages/local-web/`: Local React + TypeScript app entrypoint (Vite, Tailwind). Shell source in `packages/local-web/src`.
 - `packages/web-core/`: Shared React + TypeScript frontend library used by local-web (`packages/web-core/src`).
 - `shared/`: Generated TypeScript types (`shared/types.ts`) and agent tool schemas (`shared/schemas/`). Do not edit generated files directly.
@@ -48,7 +48,7 @@ Do not manually edit shared/types.ts, instead edit crates/server/src/bin/generat
 
 ## Where agents work
 
-Card agents run in their own git worktree (`~/.hivedeck*/worktrees/<id>/…`). Edit, build and commit **only there**. Never write to the main checkout (`~/Development/hivedeck`) or apply patches to it: HiveDeck's own dev backend runs from it under `cargo watch`, so any change under `crates/` there rebuilds and restarts HiveDeck, which kills every running agent — including you — mid-step. To run the app for UI checks, start a dev server inside your worktree on spare ports (e.g. `FRONTEND_PORT=3101 BACKEND_PORT=3102 pnpm run dev`); its first backend build takes a few minutes.
+Card agents run in their own git worktree (`~/.hivekanban*/worktrees/<id>/…`). Edit, build and commit **only there**. Never write to the main checkout (`~/Development/hivekanban`) or apply patches to it: HiveKanban's own dev backend runs from it under `cargo watch`, so any change under `crates/` there rebuilds and restarts HiveKanban, which kills every running agent — including you — mid-step. To run the app for UI checks, start a dev server inside your worktree on spare ports (e.g. `FRONTEND_PORT=3101 BACKEND_PORT=3102 pnpm run dev`); its first backend build takes a few minutes.
 
 ## UI testing (agents)
 

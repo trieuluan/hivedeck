@@ -437,7 +437,7 @@
     "projectsGuide": {
       "intro": {
         "title": "Welcome",
-        "content": "Welcome to HiveDeck. Use the help sections in this panel to learn how things work, then create your first issue. You can re-open this help dialog or give feedback anytime from the navbar."
+        "content": "Welcome to HiveKanban. Use the help sections in this panel to learn how things work, then create your first issue. You can re-open this help dialog or give feedback anytime from the navbar."
       },
       "welcome": {
         "title": "Projects",
@@ -681,7 +681,7 @@
     "filterFoldersAndFiles": "Filter folders and files...",
     "goBack": "Go back",
     "goForward": "Go forward",
-    "hivedeckRunsAiCodingAgentsWith": "HiveDeck runs AI coding agents with",
+    "hivekanbanRunsAiCodingAgentsWith": "HiveKanban runs AI coding agents with",
     "implement": "Implement",
     "inTheFeatureWorktreeExecutingThe": "in the feature worktree, executing the task list in dependency order. Tasks marked",
     "inTheLiveWorkspace": "in the live workspace.",

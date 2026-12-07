@@ -624,7 +624,7 @@ export function PreviewBrowserContainer({
         await saveScreenshotBase64(pngBase64, filename);
         const file = base64ToPngFile(pngBase64, filename);
         window.dispatchEvent(
-          new CustomEvent('hivedeck:attach-chat-files', {
+          new CustomEvent('hivekanban:attach-chat-files', {
             detail: { workspaceId: targetWorkspaceId, files: [file] },
           })
         );
@@ -816,7 +816,7 @@ export function PreviewBrowserContainer({
                 type="button"
                 onClick={() => {
                   window.dispatchEvent(
-                    new CustomEvent('hivedeck:approve-and-execute-plan', {
+                    new CustomEvent('hivekanban:approve-and-execute-plan', {
                       detail: {
                         workspaceId: targetWorkspaceId,
                         planKey,

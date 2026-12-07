@@ -125,12 +125,12 @@ async fn electron_host_ws(ws: SignedWsUpgrade, headers: HeaderMap) -> impl IntoR
     if headers.get(axum::http::header::ORIGIN).is_some() {
         return (StatusCode::FORBIDDEN, "Browser origins forbidden").into_response();
     }
-    if let Some(secret) = std::env::var("HIVEDECK_ELECTRON_SECRET")
+    if let Some(secret) = std::env::var("HIVEKANBAN_ELECTRON_SECRET")
         .ok()
         .filter(|s| !s.is_empty())
     {
         let provided = headers
-            .get("x-hivedeck-electron-secret")
+            .get("x-hivekanban-electron-secret")
             .and_then(|v| v.to_str().ok());
         if provided != Some(secret.as_str()) {
             return (StatusCode::FORBIDDEN, "Invalid electron host secret").into_response();
@@ -1018,7 +1018,7 @@ async fn browser_rpc(
     let (project_key, issue_id) = resolve_project_and_issue(&deployment, workspace.id).await;
     let bridge_entry = bridge_entry_for(workspace.id).await;
 
-    // When running in HiveDeck Electron desktop, route ALL 11 preview_* tools directly to
+    // When running in HiveKanban Electron desktop, route ALL 11 preview_* tools directly to
     // the single in-process Chromium <webview> via webContents.debugger CDP 1.3.
     if electron_host_bridge().is_connected().await {
         let resp =
@@ -1275,7 +1275,7 @@ mod tests {
     fn resolves_artifact_and_relative_mockup_urls() {
         let ws = Uuid::new_v4();
         let issue = Uuid::new_v4();
-        let root = std::path::Path::new("/tmp/hivedeck-artifacts");
+        let root = std::path::Path::new("/tmp/hivekanban-artifacts");
 
         assert_eq!(
             resolve_open_target_url("artifact://mockup.html", ws, "127.0.0.1:3002", Some(root)),
@@ -1283,7 +1283,7 @@ mod tests {
         );
         assert_eq!(
             resolve_open_target_url(
-                &format!("file:///tmp/hivedeck-artifacts/{issue}/{ws}/screens/v2.html"),
+                &format!("file:///tmp/hivekanban-artifacts/{issue}/{ws}/screens/v2.html"),
                 ws,
                 "127.0.0.1:3002",
                 Some(root),

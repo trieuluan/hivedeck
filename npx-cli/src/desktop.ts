@@ -199,7 +199,7 @@ async function installAndLaunchWindows(
 
   const sentinel = readSentinel(dir);
   if (sentinel?.appPath) {
-    const appExe = path.join(sentinel.appPath, 'HiveDeck.exe');
+    const appExe = path.join(sentinel.appPath, 'HiveKanban.exe');
     if (fs.existsSync(appExe)) {
       return launchWindowsApp(appExe);
     }
@@ -219,7 +219,7 @@ async function installAndLaunchWindows(
   const installerPath = path.join(dir, installer);
   const installDir = path.join(dir, 'app');
 
-  console.error('Installing HiveDeck...');
+  console.error('Installing HiveKanban...');
   try {
     // NSIS supports /S for silent install and /D= for install directory
     execSync(`"${installerPath}" /S /D="${installDir}"`, {
@@ -235,38 +235,38 @@ async function installAndLaunchWindows(
     // For interactive install, the default location is used
     const defaultDir = path.join(
       process.env.LOCALAPPDATA || '',
-      'hivedeck'
+      'hivekanban'
     );
-    if (fs.existsSync(path.join(defaultDir, 'HiveDeck.exe'))) {
+    if (fs.existsSync(path.join(defaultDir, 'HiveKanban.exe'))) {
       writeSentinel(dir, {
         type: 'nsis-exe',
         appPath: defaultDir,
       });
       return launchWindowsApp(
-        path.join(defaultDir, 'HiveDeck.exe')
+        path.join(defaultDir, 'HiveKanban.exe')
       );
     }
     console.error(
-      'Installation complete. Please launch HiveDeck from your Start menu.'
+      'Installation complete. Please launch HiveKanban from your Start menu.'
     );
     return 0;
   }
 
   writeSentinel(dir, { type: 'nsis-exe', appPath: installDir });
 
-  const appExe = path.join(installDir, 'HiveDeck.exe');
+  const appExe = path.join(installDir, 'HiveKanban.exe');
   if (fs.existsSync(appExe)) {
     return launchWindowsApp(appExe);
   }
 
   console.error(
-    'Installation complete. Please launch HiveDeck from your Start menu.'
+    'Installation complete. Please launch HiveKanban from your Start menu.'
   );
   return 0;
 }
 
 function launchWindowsApp(appExe: string): number {
-  console.error('Launching HiveDeck...');
+  console.error('Launching HiveKanban...');
   spawn(appExe, [], { detached: true, stdio: 'ignore' }).unref();
   return 0;
 }

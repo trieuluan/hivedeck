@@ -1,8 +1,8 @@
-//! Versioned layout for HiveDeck-managed 9router installs, plus the npm
+//! Versioned layout for HiveKanban-managed 9router installs, plus the npm
 //! registry check for new releases.
 //!
 //! ```text
-//! <hivedeck home>/runtime/9router/
+//! <hivekanban home>/runtime/9router/
 //!   versions/<version>/node_modules/9router   one dir per installed version
 //!   active                                    version string in use
 //!   previous                                  version to roll back to

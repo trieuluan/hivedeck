@@ -26,7 +26,7 @@ export function isCancelledStatusName(name: string): boolean {
   );
 }
 
-const key = (projectId: string) => `hivedeck.kanban.collapsed.${projectId}`;
+const key = (projectId: string) => `hivekanban.kanban.collapsed.${projectId}`;
 
 function load(projectId: string): Record<string, boolean> {
   try {

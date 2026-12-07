@@ -1,7 +1,7 @@
 import type { PatchTypeWithKey } from '@/shared/hooks/useConversationHistory/types';
 import { extractTodoSnapshots } from '@/features/workspace-chat/model/hooks/useTodos';
 import {
-  isHivedeckArtifactFilePath,
+  isHivekanbanArtifactFilePath,
   isPlanArtifactPath,
 } from '@/shared/lib/planWorkflow';
 import type { TodoInspectorPayload } from '@/shared/stores/useWorkbenchInspectorStore';
@@ -85,7 +85,7 @@ export function computeWorkspacePlanExecutionSummary(opts: {
       const action = et.action_type;
       if (
         (action.action === 'file_edit' &&
-          !isHivedeckArtifactFilePath(action.path)) ||
+          !isHivekanbanArtifactFilePath(action.path)) ||
         action.action === 'command_run' ||
         action.action === 'task_create'
       ) {

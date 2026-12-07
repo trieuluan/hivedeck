@@ -339,8 +339,10 @@ impl Drop for TempDirGuard {
 }
 
 fn import_standalone_skill(dir: &Path, name: &str, skill_dir: &Path) -> Result<(), ApiError> {
-    let staging_root =
-        std::env::temp_dir().join(format!("hivedeck-skill-import-{}", Uuid::new_v4().simple()));
+    let staging_root = std::env::temp_dir().join(format!(
+        "hivekanban-skill-import-{}",
+        Uuid::new_v4().simple()
+    ));
     std::fs::create_dir_all(&staging_root)
         .map_err(|err| ApiError::BadRequest(format!("Cannot create staging dir: {err}")))?;
     let _guard = TempDirGuard(staging_root.clone());
@@ -413,7 +415,7 @@ async fn import_from(
     for selection in selections {
         let name = selection.name;
         if selection.kind == ImportKind::Skill {
-            if name == "hivedeck"
+            if name == "hivekanban"
                 || plugins.iter().any(|plugin| {
                     plugin.name == name || plugin.skills.iter().any(|entry| entry.name == name)
                 })
@@ -430,7 +432,7 @@ async fn import_from(
             result.imported.push(name);
             continue;
         }
-        if name == "hivedeck"
+        if name == "hivekanban"
             || entries.iter().any(|entry| entry.name == name)
             || plugins.iter().any(|plugin| {
                 plugin.name == name || plugin.mcp.iter().any(|entry| entry.name == name)
@@ -575,7 +577,7 @@ fn valid_name(name: &str) -> bool {
 }
 
 fn validate(entry: &RegistryEntry) -> Result<(), ApiError> {
-    if entry.name == "hivedeck"
+    if entry.name == "hivekanban"
         || !valid_name(&entry.name)
         || entry
             .headers

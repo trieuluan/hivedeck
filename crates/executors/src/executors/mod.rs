@@ -250,7 +250,7 @@ impl BaseCodingAgent {
         matches!(self, Self::ClaudeCodeHeaded | Self::OpencodeHeaded)
     }
 
-    /// Whether this executor is allowed to run as the HiveDeck captain.
+    /// Whether this executor is allowed to run as the HiveKanban captain.
     pub fn supports_captain(&self) -> bool {
         matches!(
             self,
@@ -276,7 +276,7 @@ impl BaseCodingAgent {
         let wakes_on_board_change = supports_captain && runs_in_background;
         let unavailable_reason = match self {
             Self::Amp => Some(
-                "Amp Code server-side requests do not support HiveDeck local loopback captain mode."
+                "Amp Code server-side requests do not support HiveKanban local loopback captain mode."
                     .to_string(),
             ),
             Self::CursorAgent => Some(
@@ -593,7 +593,7 @@ mod tests {
                 args: vec!["--flag".into()],
                 url: None,
                 headers: Default::default(),
-                env: [("API_KEY".into(), "HIVEDECK_MCP_PROBE_KEY_TOKEN".into())].into(),
+                env: [("API_KEY".into(), "HIVEKANBAN_MCP_PROBE_KEY_TOKEN".into())].into(),
                 instructions: None,
             });
         env.mcp_servers
@@ -603,7 +603,7 @@ mod tests {
                 command: None,
                 args: vec![],
                 url: Some("https://example.test/mcp".into()),
-                headers: [("Authorization".into(), "HIVEDECK_MCP_REMOTE_TOKEN".into())].into(),
+                headers: [("Authorization".into(), "HIVEKANBAN_MCP_REMOTE_TOKEN".into())].into(),
                 env: Default::default(),
                 instructions: None,
             });
@@ -612,8 +612,8 @@ mod tests {
                 .find_map(|pair| (pair[0] == flag).then(|| pair[1].clone()))
                 .unwrap_or_else(|| panic!("missing {flag} in {args:?}"))
         };
-        let stdio_expected = serde_json::json!({"command":"server","args":["--flag"],"env":{"API_KEY":"${HIVEDECK_MCP_PROBE_KEY_TOKEN}"}});
-        let http_expected = serde_json::json!({"url":"https://example.test/mcp","headers":{"Authorization":"Bearer ${HIVEDECK_MCP_REMOTE_TOKEN}"}});
+        let stdio_expected = serde_json::json!({"command":"server","args":["--flag"],"env":{"API_KEY":"${HIVEKANBAN_MCP_PROBE_KEY_TOKEN}"}});
+        let http_expected = serde_json::json!({"url":"https://example.test/mcp","headers":{"Authorization":"Bearer ${HIVEKANBAN_MCP_REMOTE_TOKEN}"}});
         for args in [
             amp.build_command_builder(&env)
                 .unwrap()
@@ -653,8 +653,8 @@ mod tests {
             assert_eq!(
                 parsed,
                 serde_json::json!({"mcpServers":{
-                    "probe":{"type":"stdio","command":"server","args":["--flag"],"env":{"API_KEY":"${HIVEDECK_MCP_PROBE_KEY_TOKEN}"},"tools":["*"]},
-                    "remote":{"type":"http","url":"https://example.test/mcp","headers":{"Authorization":"Bearer ${HIVEDECK_MCP_REMOTE_TOKEN}"},"tools":["*"]}
+                    "probe":{"type":"stdio","command":"server","args":["--flag"],"env":{"API_KEY":"${HIVEKANBAN_MCP_PROBE_KEY_TOKEN}"},"tools":["*"]},
+                    "remote":{"type":"http","url":"https://example.test/mcp","headers":{"Authorization":"Bearer ${HIVEKANBAN_MCP_REMOTE_TOKEN}"},"tools":["*"]}
                 }})
             );
             assert_eq!(arg_after(args.args(), "--add-dir"), "/tmp/run skills");

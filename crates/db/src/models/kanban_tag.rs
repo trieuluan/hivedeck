@@ -12,7 +12,7 @@ pub struct KanbanTag {
     pub color: String,
 }
 
-/// Tags every project starts with: (name, HSL color). Matches `hivedeck`.
+/// Tags every project starts with: (name, HSL color). Matches `hivekanban`.
 pub const DEFAULT_TAGS: [(&str, &str); 4] = [
     ("bug", "0 84% 60%"),
     ("debug", "38 92% 50%"),

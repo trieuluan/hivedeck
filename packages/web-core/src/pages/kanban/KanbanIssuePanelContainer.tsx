@@ -99,7 +99,7 @@ type PendingDescription = {
 };
 
 function descriptionDraftKey(issueId: string) {
-  return `hivedeck:issue-description:${issueId}`;
+  return `hivekanban:issue-description:${issueId}`;
 }
 
 function readDescriptionDraft(issueId: string): PendingDescription | undefined {

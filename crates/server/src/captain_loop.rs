@@ -1,6 +1,6 @@
 //! ADR-031: the backend drives the captain's loop for agents that have no
 //! `/loop` of their own (Codex). A headed Claude captain keeps using its
-//! built-in `/loop`; for everything else HiveDeck sends the per-tick prompt as
+//! built-in `/loop`; for everything else HiveKanban sends the per-tick prompt as
 //! a follow-up on the captain's session.
 //!
 //! Ticks are event-driven: the loop polls a cheap fingerprint of what the
@@ -31,10 +31,10 @@ use crate::{DeploymentImpl, routes::sessions::run_follow_up};
 /// First line of every automatic tick, so the chat can show it as an
 /// automatic turn instead of a message from the owner. An HTML comment: the
 /// model ignores it and Markdown renders nothing.
-pub const TICK_MARKER: &str = "<!-- hivedeck:auto-tick -->";
+pub const TICK_MARKER: &str = "<!-- hivekanban:auto-tick -->";
 
 /// Marks the first tick, sent when the captain is started.
-pub const STARTUP_MARKER: &str = "<!-- hivedeck:startup -->";
+pub const STARTUP_MARKER: &str = "<!-- hivekanban:startup -->";
 
 /// The message sent for an automatic tick.
 pub fn tick_message(body: &str) -> String {

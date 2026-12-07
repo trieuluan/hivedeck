@@ -4,7 +4,7 @@ use crate::logs::utils::shell_command_parsing::unwrap_shell_command;
 
 pub const ROOT_SCAN_GUARDRAIL_GUIDANCE: &str = "Never run unbounded root-filesystem scans such as `find /` or `grep -r /` without `-maxdepth`; always scope searches to the workspace or specific target directories.";
 
-const ROOT_SCAN_DENIAL_MESSAGE: &str = "Blocked unbounded root-filesystem scan (e.g. 'find /' without '-maxdepth'), which hangs macOS/Linux for >10m. Scope your search to the workspace directory, specific '~/.hivedeck/artifacts/...' paths, or pass '-maxdepth'.";
+const ROOT_SCAN_DENIAL_MESSAGE: &str = "Blocked unbounded root-filesystem scan (e.g. 'find /' without '-maxdepth'), which hangs macOS/Linux for >10m. Scope your search to the workspace directory, specific '~/.hivekanban/artifacts/...' paths, or pass '-maxdepth'.";
 
 /// Inspect a shell command string and return a denial reason if it contains
 /// an unbounded root-filesystem scan (such as `find /` without `-maxdepth` or
@@ -365,7 +365,9 @@ mod tests {
     fn allows_scoped_and_bounded_searches() {
         assert!(check_dangerous_hang_command("find . -iname '*mockup*'").is_none());
         assert!(check_dangerous_hang_command("find /tmp -name '*.log'").is_none());
-        assert!(check_dangerous_hang_command("find /Users/louis/.hivedeck -name '*.md'").is_none());
+        assert!(
+            check_dangerous_hang_command("find /Users/louis/.hivekanban -name '*.md'").is_none()
+        );
         assert!(check_dangerous_hang_command("find / -maxdepth 2 -name 'Applications'").is_none());
         assert!(check_dangerous_hang_command("rg / src/").is_none());
         assert!(check_dangerous_hang_command("rg --max-depth 2 mockup /").is_none());

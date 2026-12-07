@@ -1,6 +1,6 @@
 export type ElectronBrowserUiEvent =
   | {
-      type: 'open_tab';
+      type: "open_tab";
       workspaceId: string;
       url: string;
       tabId?: string;
@@ -8,7 +8,7 @@ export type ElectronBrowserUiEvent =
       activate?: boolean;
     }
   | {
-      type: 'agent_cursor';
+      type: "agent_cursor";
       workspaceId: string;
       tabId?: string;
       x: number;
@@ -16,7 +16,7 @@ export type ElectronBrowserUiEvent =
       label: string;
     }
   | {
-      type: 'agent_state';
+      type: "agent_state";
       workspaceId: string;
       tabId?: string;
       agentActive: boolean;
@@ -26,13 +26,13 @@ export type ElectronBrowserUiEvent =
       networkErrorCount?: number;
     }
   | {
-      type: 'screenshot_saved';
+      type: "screenshot_saved";
       workspaceId: string;
       name: string;
       path: string;
     }
   | {
-      type: 'close_active_tab';
+      type: "close_active_tab";
       workspaceId: string;
     };
 
@@ -48,7 +48,7 @@ export interface DesktopBridge {
   }) => Promise<void>;
   onFullscreenChanged: (cb: (fs: boolean) => void) => () => void;
   onNotificationClicked: (
-    cb: (payload: { deeplinkPath: string }) => void
+    cb: (payload: { deeplinkPath: string }) => void,
   ) => () => void;
   onUpdateReady: (cb: (payload: { newVersion: string }) => void) => () => void;
   restartAndInstallUpdate: () => Promise<void>;
@@ -67,7 +67,7 @@ export interface DesktopBridge {
   openWebviewDevTools: (webContentsId: number) => Promise<void>;
   captureWebviewScreenshot: (
     webContentsId: number,
-    fullPage?: boolean
+    fullPage?: boolean,
   ) => Promise<string | null>;
   setBrowserTakeOver: (payload: {
     workspaceId: string;
@@ -82,19 +82,22 @@ export function isMac(): boolean {
     userAgentData?: { platform?: string };
   };
   if (nav.userAgentData?.platform) {
-    return nav.userAgentData.platform === 'macOS';
+    return nav.userAgentData.platform === "macOS";
   }
   return /Mac|iPhone|iPad|iPod/.test(navigator.userAgent);
 }
 
 export function getModifierKey(): string {
-  return isMac() ? '\u2318' : 'Ctrl';
+  return isMac() ? "\u2318" : "Ctrl";
 }
 
 export function getDesktopBridge(): DesktopBridge | null {
-  if (typeof window === 'undefined') return null;
-  const bridge = (window as Window & { hivedeckDesktop?: DesktopBridge })
-    .hivedeckDesktop;
+  if (typeof window === "undefined") return null;
+  const w = window as Window & {
+    hivekanbanDesktop?: DesktopBridge;
+    hivedeckDesktop?: DesktopBridge;
+  };
+  const bridge = w.hivekanbanDesktop ?? w.hivedeckDesktop;
   return bridge?.isElectron ? bridge : null;
 }
 

@@ -46,12 +46,12 @@ test('classifyErrors fails on crashes and React fatals, not on noise', () => {
   ]);
 });
 
-test('parseArgs takes a URL argument, HIVEDECK_URL, or FRONTEND_PORT', () => {
+test('parseArgs takes a URL argument, HIVEKANBAN_URL, or FRONTEND_PORT', () => {
   assert.equal(
     parseArgs(['--', 'http://localhost:3005/'], {}).url,
     'http://localhost:3005'
   );
-  assert.equal(parseArgs([], { HIVEDECK_URL: 'http://h:1' }).url, 'http://h:1');
+  assert.equal(parseArgs([], { HIVEKANBAN_URL: 'http://h:1' }).url, 'http://h:1');
   assert.equal(
     parseArgs([], { FRONTEND_PORT: '4000' }).url,
     'http://localhost:4000'

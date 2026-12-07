@@ -1,7 +1,7 @@
 {
   "mcpServers": {
-    "hivedeck": {
-      "command": "/Users/eugenevm/VibeCoding/hivedeck/target/release/hivedeck-mcp",
+    "hivekanban": {
+      "command": "/Users/eugenevm/VibeCoding/hivekanban/target/release/hivekanban-mcp",
       "args": ["--mode", "global"],
       "env": {
         "VIBE_BACKEND_URL": "http://127.0.0.1:8910"

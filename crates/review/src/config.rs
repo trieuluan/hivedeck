@@ -9,9 +9,9 @@ pub(crate) struct Config {
 }
 
 impl Config {
-    /// Get the path to the config file (~/.config/hivedeck/review.toml)
+    /// Get the path to the config file (~/.config/hivekanban/review.toml)
     fn config_path() -> Option<PathBuf> {
-        dirs::config_dir().map(|p| p.join("hivedeck").join("review.toml"))
+        dirs::config_dir().map(|p| p.join("hivekanban").join("review.toml"))
     }
 
     /// Load config from disk, returning default if file doesn't exist

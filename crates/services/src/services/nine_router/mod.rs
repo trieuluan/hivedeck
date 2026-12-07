@@ -1,13 +1,13 @@
 //! Managed 9router sidecar (see `docs/ADR/ADR-026-embedded-9router.md`).
 //!
-//! HiveDeck detects, installs, starts and stops a local
+//! HiveKanban detects, installs, starts and stops a local
 //! [9router](https://github.com/decolua/9router) instance. The router runs
-//! detached in its own process group and outlives HiveDeck, because other
+//! detached in its own process group and outlives HiveKanban, because other
 //! tools on the machine route through it too. Its PID and output live under
-//! `<hivedeck home>/runtime/9router/`.
+//! `<hivekanban home>/runtime/9router/`.
 //!
-//! A router that HiveDeck did not start (e.g. the user's own `9router --tray`)
-//! is treated as *external*: HiveDeck reads its status but never starts a
+//! A router that HiveKanban did not start (e.g. the user's own `9router --tray`)
+//! is treated as *external*: HiveKanban reads its status but never starts a
 //! second instance or stops it.
 //!
 //! Managed installs are versioned (see [`versions`]). Updates install the new
@@ -42,7 +42,7 @@ use tokio::io::AsyncWriteExt;
 use ts_rs::TS;
 use utils::{command_ext::GroupSpawnNoWindowExt, shell::resolve_executable_path};
 
-/// HiveRouter version HiveDeck installs by default (tested against).
+/// HiveRouter version HiveKanban installs by default (tested against).
 pub const PINNED_VERSION: &str = "0.5.125";
 pub const DEFAULT_PORT: u16 = 20128;
 const PACKAGE_NAME: &str = "@trieuluan/hiverouter";
@@ -61,13 +61,13 @@ fn default_port() -> u16 {
 /// User settings for the embedded router, stored in `Config.nine_router`.
 #[derive(Clone, Debug, Serialize, Deserialize, TS, PartialEq, Eq)]
 pub struct NineRouterSettings {
-    /// Start 9router when HiveDeck boots (unless it is already running).
+    /// Start 9router when HiveKanban boots (unless it is already running).
     #[serde(default)]
     pub auto_start: bool,
     /// Loopback port 9router listens on.
     #[serde(default = "default_port")]
     pub port: u16,
-    /// User opted in to HiveDeck reading quotas and managing combos through
+    /// User opted in to HiveKanban reading quotas and managing combos through
     /// 9router's local CLI token (ADR-027).
     #[serde(default)]
     pub allow_management: bool,
@@ -120,7 +120,7 @@ impl NineRouterSettings {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, TS, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum NineRouterInstallSource {
-    /// Installed by HiveDeck under `<hivedeck home>/runtime/9router`.
+    /// Installed by HiveKanban under `<hivekanban home>/runtime/9router`.
     Managed,
     /// A global `9router` found on PATH.
     Global,
@@ -135,9 +135,9 @@ pub enum NineRouterState {
     Updating,
     Stopped,
     Starting,
-    /// Running and started by HiveDeck.
+    /// Running and started by HiveKanban.
     Running,
-    /// Running, but not started by HiveDeck.
+    /// Running, but not started by HiveKanban.
     External,
 }
 
@@ -156,7 +156,7 @@ pub struct NineRouterStatus {
     pub latest_version: Option<String>,
     /// `latest_version` is newer than `installed_version`.
     pub update_available: bool,
-    /// HiveDeck can update this install itself (managed installs only).
+    /// HiveKanban can update this install itself (managed installs only).
     pub can_update: bool,
     /// Managed version kept for rollback.
     pub previous_version: Option<String>,
@@ -164,7 +164,7 @@ pub struct NineRouterStatus {
     /// in use (`None` otherwise).
     pub global_version: Option<String>,
     pub package_dir: Option<String>,
-    /// PID of the HiveDeck-started process, if any.
+    /// PID of the HiveKanban-started process, if any.
     pub pid: Option<u32>,
     pub node_available: bool,
     pub npm_available: bool,
@@ -192,7 +192,9 @@ pub enum NineRouterError {
     NpmNotFound,
     #[error("an install or update is already in progress")]
     InstallInProgress,
-    #[error("this 9router was not installed by HiveDeck; update it with `npm i -g 9router@latest`")]
+    #[error(
+        "this 9router was not installed by HiveKanban; update it with `npm i -g 9router@latest`"
+    )]
     NotManaged,
     #[error("could not reach the npm registry to check for updates")]
     RegistryUnavailable,
@@ -202,7 +204,7 @@ pub enum NineRouterError {
     NoPrevious,
     #[error("{0}")]
     UpdateFailed(String),
-    #[error("allow HiveDeck to manage 9router first (Router page)")]
+    #[error("allow HiveKanban to manage 9router first (Router page)")]
     ManagementDisabled,
     #[error("9router is not running on port {0}")]
     NotRunning(u16),
@@ -212,7 +214,7 @@ pub enum NineRouterError {
     Api(#[from] api::ApiError),
     #[error("9router is already running on port {0}")]
     AlreadyRunning(u16),
-    #[error("9router on port {0} was not started by HiveDeck; stop it from where it was started")]
+    #[error("9router on port {0} was not started by HiveKanban; stop it from where it was started")]
     External(u16),
     #[error("9router did not become ready within {0} seconds; check the logs")]
     StartTimeout(u64),
@@ -243,9 +245,9 @@ fn set_error(err: Option<String>) {
     with_runtime(|r| r.last_error = err);
 }
 
-/// `<hivedeck home>/runtime/9router`
+/// `<hivekanban home>/runtime/9router`
 pub fn runtime_dir() -> PathBuf {
-    utils::path::get_hivedeck_home_dir()
+    utils::path::get_hivekanban_home_dir()
         .join("runtime")
         .join(PACKAGE_NAME)
 }
@@ -278,7 +280,7 @@ struct Install {
     version: String,
 }
 
-/// Find a usable 9router package: HiveDeck-managed first, then global.
+/// Find a usable 9router package: HiveKanban-managed first, then global.
 async fn find_install() -> Option<Install> {
     if let Some(version) = versions::active() {
         return Some(Install {
@@ -314,7 +316,7 @@ async fn find_global() -> Option<Install> {
     })
 }
 
-/// Recorded PID of a HiveDeck-started router, if that process is still alive.
+/// Recorded PID of a HiveKanban-started router, if that process is still alive.
 fn managed_pid() -> Option<u32> {
     let pid: u32 = std::fs::read_to_string(pid_path())
         .ok()?
@@ -384,7 +386,7 @@ async fn probe(port: u16) -> Option<Probe> {
         .data
         .iter()
         .filter(|m| m.owned_by.as_deref() == Some("combo"))
-        // Per-session rotations (`coder-r2`) are HiveDeck's plumbing.
+        // Per-session rotations (`coder-r2`) are HiveKanban's plumbing.
         .filter(|m| !rotation::is_rotation_name(&m.id))
         .map(|m| m.id.clone())
         .collect();
@@ -479,7 +481,7 @@ async fn log_line(line: &str) {
     if let Ok(mut f) = open_log().await {
         let stamp = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S");
         let _ = f
-            .write_all(format!("[hivedeck {stamp}] {line}\n").as_bytes())
+            .write_all(format!("[hivekanban {stamp}] {line}\n").as_bytes())
             .await;
     }
 }
@@ -510,7 +512,7 @@ fn end_job(result: Result<(), String>) {
 
 /// Install [`PINNED_VERSION`] as the managed version. Runs in the background;
 /// progress goes to the log and `status().state == Installing`. Also used to
-/// take over from a global install: if HiveDeck is running the router, it is
+/// take over from a global install: if HiveKanban is running the router, it is
 /// restarted on the managed copy.
 pub async fn install(settings: &NineRouterSettings) -> Result<(), NineRouterError> {
     let npm = resolve_executable_path("npm")
@@ -590,7 +592,7 @@ async fn npm_install(npm: &Path, version: &str) -> Result<(), String> {
 /// Update the managed install to the latest npm release. Runs in the
 /// background (`status().state == Updating`):
 /// install side by side → smoke test on a scratch port and scratch HOME →
-/// switch → restart the router if HiveDeck is running it. A failed smoke test
+/// switch → restart the router if HiveKanban is running it. A failed smoke test
 /// leaves the current version untouched.
 pub async fn update(settings: &NineRouterSettings) -> Result<(), NineRouterError> {
     let install = find_install().await.ok_or(NineRouterError::NotInstalled)?;
@@ -698,11 +700,11 @@ fn free_port() -> std::io::Result<u16> {
     Ok(listener.local_addr()?.port())
 }
 
-/// Find orphan HiveDeck-spawned `launch-9router.cjs` / `next-server` processes
+/// Find orphan HiveKanban-spawned `launch-9router.cjs` / `next-server` processes
 /// listening on `port` (e.g. left behind after a dev server restart) and
 /// terminate them so we don't hit `EADDRINUSE` or misclassify them as external.
 #[cfg(unix)]
-async fn is_hivedeck_managed_pid(pid: u32, runtime_prefix: &str) -> bool {
+async fn is_hivekanban_managed_pid(pid: u32, runtime_prefix: &str) -> bool {
     if let Ok(ps_out) = tokio::process::Command::new("ps")
         .args(["-p", &pid.to_string(), "-o", "command="])
         .output()
@@ -752,7 +754,7 @@ async fn cleanup_orphan_launchers(port: u16) -> bool {
         let Ok(pid) = line.trim().parse::<u32>() else {
             continue;
         };
-        if is_hivedeck_managed_pid(pid, &runtime_prefix).await {
+        if is_hivekanban_managed_pid(pid, &runtime_prefix).await {
             let _ = log_line(&format!(
                 "cleaning up stuck HiveRouter launcher (pid {pid}) on port {port}"
             ))
@@ -878,7 +880,7 @@ async fn spawn_and_wait(node: &Path, install: &Install, port: u16) -> Result<(),
     }
 
     // Reap the child when it exits so it doesn't linger as a zombie while
-    // HiveDeck runs. If HiveDeck exits first, the router keeps running.
+    // HiveKanban runs. If HiveKanban exits first, the router keeps running.
     tokio::spawn(async move {
         let status = child.wait().await;
         tracing::info!("9router (pid {pid}) exited: {status:?}");
@@ -894,7 +896,7 @@ async fn spawn_and_wait(node: &Path, install: &Install, port: u16) -> Result<(),
     Ok(())
 }
 
-/// Stop a HiveDeck-started router. Refuses to touch an external one.
+/// Stop a HiveKanban-started router. Refuses to touch an external one.
 pub async fn stop(settings: &NineRouterSettings) -> Result<(), NineRouterError> {
     let _lock = LIFECYCLE.lock().await;
     let Some(pid) = managed_pid() else {
@@ -1074,7 +1076,7 @@ pub async fn suggestions(
         }
     }
 
-    // Exclusions: models in cooldown on every account, plus models HiveDeck
+    // Exclusions: models in cooldown on every account, plus models HiveKanban
     // learned are not available at all (kept across cooldown resets).
     let mut blocklist = read_blocklist().await;
     let mut excluded = advisor::locked_models(&models, &locks, &connections);
@@ -1226,7 +1228,7 @@ pub async fn apply_combo(
     Ok(())
 }
 
-/// A model HiveDeck hides from suggestions until the user restores it.
+/// A model HiveKanban hides from suggestions until the user restores it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct BlockedModel {
     reason: String,
@@ -1387,7 +1389,7 @@ pub async fn unblock_model(settings: &NineRouterSettings, id: &str) -> Result<()
     Ok(())
 }
 
-/// What a HiveDeck write replaced: the old model list, or `None` when the
+/// What a HiveKanban write replaced: the old model list, or `None` when the
 /// combo did not exist before (undo deletes it).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct ComboBackup {
@@ -1464,7 +1466,7 @@ pub async fn set_session_rotation(
     }
 }
 
-/// Restore the combo HiveDeck last replaced (or delete it if HiveDeck
+/// Restore the combo HiveKanban last replaced (or delete it if HiveKanban
 /// created it). One level of undo per combo.
 pub async fn undo_combo(settings: &NineRouterSettings, name: &str) -> Result<(), NineRouterError> {
     let client = management_client(settings)?;

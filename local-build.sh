@@ -51,33 +51,33 @@ echo "🔨 Building web app..."
 
 echo "🔨 Building Rust binaries..."
 cargo build --release --manifest-path Cargo.toml
-cargo build --release --bin hivedeck-mcp --manifest-path Cargo.toml
+cargo build --release --bin hivekanban-mcp --manifest-path Cargo.toml
 
 echo "📦 Creating distribution package..."
 
 # Copy the main binary
-cp ${CARGO_TARGET_DIR}/release/server hivedeck
-zip -q hivedeck.zip hivedeck
-rm -f hivedeck 
-mv hivedeck.zip npx-cli/dist/$PLATFORM/hivedeck.zip
+cp ${CARGO_TARGET_DIR}/release/server hivekanban
+zip -q hivekanban.zip hivekanban
+rm -f hivekanban 
+mv hivekanban.zip npx-cli/dist/$PLATFORM/hivekanban.zip
 
 # Copy the MCP binary
-cp ${CARGO_TARGET_DIR}/release/hivedeck-mcp hivedeck-mcp
-zip -q hivedeck-mcp.zip hivedeck-mcp
-rm -f hivedeck-mcp
-mv hivedeck-mcp.zip npx-cli/dist/$PLATFORM/hivedeck-mcp.zip
+cp ${CARGO_TARGET_DIR}/release/hivekanban-mcp hivekanban-mcp
+zip -q hivekanban-mcp.zip hivekanban-mcp
+rm -f hivekanban-mcp
+mv hivekanban-mcp.zip npx-cli/dist/$PLATFORM/hivekanban-mcp.zip
 
 # Copy the Review CLI binary
-cp ${CARGO_TARGET_DIR}/release/review hivedeck-review
-zip -q hivedeck-review.zip hivedeck-review
-rm -f hivedeck-review
-mv hivedeck-review.zip npx-cli/dist/$PLATFORM/hivedeck-review.zip
+cp ${CARGO_TARGET_DIR}/release/review hivekanban-review
+zip -q hivekanban-review.zip hivekanban-review
+rm -f hivekanban-review
+mv hivekanban-review.zip npx-cli/dist/$PLATFORM/hivekanban-review.zip
 
 echo "✅ CLI build complete!"
 echo "📁 Files created:"
-echo "   - npx-cli/dist/$PLATFORM/hivedeck.zip"
-echo "   - npx-cli/dist/$PLATFORM/hivedeck-mcp.zip"
-echo "   - npx-cli/dist/$PLATFORM/hivedeck-review.zip"
+echo "   - npx-cli/dist/$PLATFORM/hivekanban.zip"
+echo "   - npx-cli/dist/$PLATFORM/hivekanban-mcp.zip"
+echo "   - npx-cli/dist/$PLATFORM/hivekanban-review.zip"
 
 # Optionally build the Electron desktop app
 if [[ "$1" == "--desktop" || "$1" == "--all" ]]; then

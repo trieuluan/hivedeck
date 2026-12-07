@@ -74,7 +74,7 @@
         },
         "showAdvanced": {
           "label": "Show advanced features",
-          "helper": "Child boards, pipelines, routines, spec intake and the global captain. Off keeps HiveDeck to projects, their captain, the board and Merge."
+          "helper": "Child boards, pipelines, routines, spec intake and the global captain. Off keeps HiveKanban to projects, their captain, the board and Merge."
         }
       },
       "taskExecution": {
@@ -105,7 +105,7 @@
           "host": {
             "label": "Remote SSH Host (Optional)",
             "placeholder": "e.g., hostname or IP address",
-            "helper": "Set this if HiveDeck is running on a remote server. When set, clicking \"Open in Editor\" will generate a URL to open your editor via SSH instead of spawning a local command."
+            "helper": "Set this if HiveKanban is running on a remote server. When set, clicking \"Open in Editor\" will generate a URL to open your editor via SSH instead of spawning a local command."
           },
           "user": {
             "label": "Remote SSH User (Optional)",
@@ -187,10 +187,10 @@
         "workspaceDir": {
           "label": "Workspace Directory",
           "placeholder": "~/",
-          "helper": "Workspaces will be created in a .hivedeck-workspaces subdirectory within this path. Leave empty to use the system default. Changes require an app restart.",
+          "helper": "Workspaces will be created in a .hivekanban-workspaces subdirectory within this path. Leave empty to use the system default. Changes require an app restart.",
           "browse": "Browse",
           "dialogTitle": "Select Workspace Directory",
-          "dialogDescription": "Choose a directory. Workspaces will be created in a .hivedeck-workspaces subdirectory within it."
+          "dialogDescription": "Choose a directory. Workspaces will be created in a .hivekanban-workspaces subdirectory within it."
         }
       },
       "network": {
@@ -350,7 +350,7 @@
       },
       "files": {
         "title": "Pipeline files",
-        "description": "Pipelines are TOML files in ~/.hivedeck/pipelines/. Pick one per card on the New Issue dialog. Edit a file's raw TOML below, or reset to the bundled defaults."
+        "description": "Pipelines are TOML files in ~/.hivekanban/pipelines/. Pick one per card on the New Issue dialog. Edit a file's raw TOML below, or reset to the bundled defaults."
       },
       "resetAll": "Reset all to defaults",
       "empty": "No pipeline files found.",
@@ -370,7 +370,7 @@
       "loadError": "Failed to load routines",
       "list": {
         "title": "Routines",
-        "description": "Routines are TOML files in ~/.hivedeck/recurrent/. Toggle a routine on to let it run on schedule, or run it now. Edit a routine's raw TOML below."
+        "description": "Routines are TOML files in ~/.hivekanban/recurrent/. Toggle a routine on to let it run on schedule, or run it now. Edit a routine's raw TOML below."
       },
       "empty": "No routines found.",
       "neverRun": "Never run",
@@ -394,7 +394,7 @@
       },
       "page": {
         "title": "Common Tasks",
-        "description": "Reusable task prompts that run on a schedule or on demand. Routines are TOML files in ~/.hivedeck/recurrent/."
+        "description": "Reusable task prompts that run on a schedule or on demand. Routines are TOML files in ~/.hivekanban/recurrent/."
       },
       "reload": "Reload",
       "create": {
@@ -657,11 +657,11 @@
       },
       "remove": {
         "title": "Remove Repository",
-        "description": "Unlink this repository from HiveDeck. Files on disk will not be deleted.",
+        "description": "Unlink this repository from HiveKanban. Files on disk will not be deleted.",
         "button": "Remove",
         "confirm": "Remove Repository",
         "dialogTitle": "Remove \"{{name}}\"?",
-        "dialogDescription": "This will unlink the repository from HiveDeck. Your files on disk will not be affected. You can re-add it later.",
+        "dialogDescription": "This will unlink the repository from HiveKanban. Your files on disk will not be affected. You can re-add it later.",
         "success": "Repository removed successfully.",
         "error": "Failed to remove repository."
       },
@@ -676,7 +676,7 @@
     },
     "telegram": {
       "title": "Telegram",
-      "description": "Send agent approval escalations to a Telegram supergroup. Configure this by hand-editing the TOML file below; the hivedeck-telegram-bridge daemon delivers the messages.",
+      "description": "Send agent approval escalations to a Telegram supergroup. Configure this by hand-editing the TOML file below; the hivekanban-telegram-bridge daemon delivers the messages.",
       "status": {
         "title": "Status",
         "enabled": "Enabled",
@@ -727,7 +727,7 @@
         "copy": "Copy",
         "copied": "Copied"
       },
-      "autoStart": "Start with HiveDeck",
+      "autoStart": "Start with HiveKanban",
       "baseUrl": "Base URL",
       "combos": {
         "intro": "Suggested fallback chains per agent role, from the models, provider health and quota HiveRouter reports right now. Saving tests each model with a tiny request first; nothing changes until you apply a combo.",
@@ -738,7 +738,7 @@
         "noCandidates": "No usable model for this role. Connect a provider or wait for quota to reset.",
         "notRunning": "Start HiveRouter to get combo suggestions.",
         "resetsIn": "resets in {{time}}",
-        "revoke": "Stop letting HiveDeck manage HiveRouter",
+        "revoke": "Stop letting HiveKanban manage HiveRouter",
         "roles": {
           "planner": "Planning and orchestration: strongest reasoning, large context.",
           "coder": "Writing code: tool use, coding models, most quota.",
@@ -756,8 +756,8 @@
           "payAsYouGo": "No quota"
         },
         "consent": {
-          "title": "Let HiveDeck manage HiveRouter",
-          "body": "To suggest combos from live quota and create them for you, HiveDeck uses HiveRouter's local CLI token — the same mechanism HiveRouter's own CLI uses.",
+          "title": "Let HiveKanban manage HiveRouter",
+          "body": "To suggest combos from live quota and create them for you, HiveKanban uses HiveRouter's local CLI token — the same mechanism HiveRouter's own CLI uses.",
           "reads": "Reads ~/.9router/machine-id and ~/.9router/auth/cli-secret to derive the token, then reads provider status and quota.",
           "writes": "Creates or updates combos only when you click Create/Update.",
           "local": "Talks to 127.0.0.1 only; the token is never stored or sent anywhere else. You can turn this off at any time.",
@@ -851,12 +851,12 @@
         }
       },
       "version": "Version",
-      "pinned": "HiveDeck installs v{{version}}",
+      "pinned": "HiveKanban installs v{{version}}",
       "source": {
-        "managed": "installed by HiveDeck",
+        "managed": "installed by HiveKanban",
         "global": "global install"
       },
-      "externalNote": "This HiveRouter was not started by HiveDeck, so it can't be stopped from here.",
+      "externalNote": "This HiveRouter was not started by HiveKanban, so it can't be stopped from here.",
       "globalLeftover": "A global HiveRouter v{{version}} is still installed. It can take over the port or run against newer ~/.9router data — remove it:",
       "tabs": {
         "dashboard": "Dashboard",
@@ -867,13 +867,13 @@
       "noLogs": "No log output yet.",
       "empty": {
         "notInstalledTitle": "HiveRouter is not installed",
-        "notInstalledBody": "HiveDeck can install HiveRouter v{{version}} for you with npm. It runs locally on 127.0.0.1 and keeps its data in ~/.9router.",
+        "notInstalledBody": "HiveKanban can install HiveRouter v{{version}} for you with npm. It runs locally on 127.0.0.1 and keeps its data in ~/.9router.",
         "stoppedTitle": "HiveRouter is stopped",
         "stoppedBody": "Start it to manage providers, API keys and combos here.",
         "busyTitle": "Working…",
         "busyBody": "This can take a minute. Progress is in the Logs tab.",
         "noNode": "Node.js and npm must be on your PATH to install and run HiveRouter.",
-        "remoteHost": "The dashboard is only reachable from this machine. Open HiveDeck via localhost to use it here."
+        "remoteHost": "The dashboard is only reachable from this machine. Open HiveKanban via localhost to use it here."
       },
       "update": {
         "available": "v{{version}} available",
@@ -881,7 +881,7 @@
         "check": "Check for updates",
         "upToDate": "Up to date",
         "rollback": "Roll back to v{{version}}",
-        "takeOver": "Let HiveDeck manage updates",
+        "takeOver": "Let HiveKanban manage updates",
         "copyNpm": "Copy npm update command",
         "checking": "Checking…"
       },
@@ -912,8 +912,8 @@
       "cliLabel": "CLI",
       "allClis": "All CLIs",
       "allClisIntro": "Group matching skills & MCP servers across CLIs to toggle them together, or pick a specific CLI tab for per-CLI settings.",
-      "intro": "Applies only to HiveDeck's background runs (card agents and the captain). Your CLI's own config is not changed, so interactive sessions keep everything.",
-      "readOnly": "Shown for reference; HiveDeck cannot switch these off for this CLI yet.",
+      "intro": "Applies only to HiveKanban's background runs (card agents and the captain). Your CLI's own config is not changed, so interactive sessions keep everything.",
+      "readOnly": "Shown for reference; HiveKanban cannot switch these off for this CLI yet.",
       "readOnlyTag": "View only",
       "save": {
         "saving": "Saving…",
@@ -954,7 +954,7 @@
       },
       "mcp": {
         "title": "MCP servers",
-        "description": "Servers switched off aren't started in background runs. HiveDeck's own server for the captain always stays on. Add or edit servers under MCP server.",
+        "description": "Servers switched off aren't started in background runs. HiveKanban's own server for the captain always stays on. Add or edit servers under MCP server.",
         "empty": "No MCP servers installed."
       },
       "plugins": {
@@ -1000,7 +1000,7 @@
         "marketplaceLabel": "Marketplace",
         "tagsLabel": "Tags"
       },
-      "intro": "Install once, runs on every CLI (Claude Code, Codex, OpenCode) in HiveDeck runs. CLI configs are never edited.",
+      "intro": "Install once, runs on every CLI (Claude Code, Codex, OpenCode) in HiveKanban runs. CLI configs are never edited.",
       "loading": "Loading extensions…",
       "loadError": "Could not read the extension list.",
       "empty": "No extensions installed.",
@@ -1038,7 +1038,7 @@
         "needs_setup": "Needs secret/OAuth",
         "needs_setupHint": "Needs a secret or an OAuth login in each CLI before use.",
         "unsupported": "Unsupported",
-        "unsupportedHint": "HiveDeck cannot run this part; it is ignored."
+        "unsupportedHint": "HiveKanban cannot run this part; it is ignored."
       },
       "addDialog": {
         "title": "Add extension",
@@ -1055,7 +1055,7 @@
         "pinHint": "Remote sources need a tag or commit.",
         "preview": "Preview",
         "previewing": "Reading package…",
-        "installTo": "Install to HiveDeck",
+        "installTo": "Install to HiveKanban",
         "installing": "Installing…",
         "cancel": "Cancel",
         "close": "Close",

@@ -105,11 +105,11 @@ pub fn normalize_macos_private_alias<P: AsRef<Path>>(p: P) -> PathBuf {
     p.to_path_buf()
 }
 
-pub fn get_hivedeck_temp_dir() -> std::path::PathBuf {
+pub fn get_hivekanban_temp_dir() -> std::path::PathBuf {
     let dir_name = if cfg!(debug_assertions) {
-        "hivedeck-dev"
+        "hivekanban-dev"
     } else {
-        "hivedeck"
+        "hivekanban"
     };
 
     if cfg!(target_os = "macos") {
@@ -119,56 +119,83 @@ pub fn get_hivedeck_temp_dir() -> std::path::PathBuf {
         // Linux: use /var/tmp instead of /tmp to avoid RAM usage
         std::path::PathBuf::from("/var/tmp").join(dir_name)
     } else {
-        // Windows and other platforms: use temp dir with hivedeck subdirectory
+        // Windows and other platforms: use temp dir with hivekanban subdirectory
         std::env::temp_dir().join(dir_name)
     }
 }
 
-/// Persistent hivedeck home directory: `~/.hivedeck` (or `~/.hivedeck-dev`
-/// for debug builds, so dev and release worktrees/state never collide). This is
-/// the same `~/.hivedeck` convention used for `telegram.toml`/`projects.toml`.
+/// Resolve `~/.<primary>` if it exists, otherwise fall back to an existing
+/// legacy `~/.<legacy>` directory so existing SQLite/worktree data keeps
+/// working seamlessly after the HiveDeck -> HiveKanban rename; falls back to
+/// `~/.<primary>` when neither exists yet.
+pub fn resolve_dot_dir_with_legacy(
+    home: &std::path::Path,
+    primary: &str,
+    legacy: &str,
+) -> std::path::PathBuf {
+    let primary_path = home.join(primary);
+    if primary_path.exists() {
+        return primary_path;
+    }
+    let legacy_path = home.join(legacy);
+    if legacy_path.exists() {
+        return legacy_path;
+    }
+    primary_path
+}
+
+/// Persistent hivekanban home directory: `~/.hivekanban` (or `~/.hivekanban-dev`
+/// for debug builds, so dev and release worktrees/state never collide). Falls back
+/// seamlessly to existing `~/.hivedeck[-dev]` data directories when present.
 ///
-/// Falls back to [`get_hivedeck_temp_dir`] when the home directory can't be
+/// Falls back to [`get_hivekanban_temp_dir`] when the home directory can't be
 /// determined, preserving the previous temp-dir behaviour in that edge case.
-pub fn get_hivedeck_home_dir() -> std::path::PathBuf {
-    let dir_name = if cfg!(debug_assertions) {
-        ".hivedeck-dev"
+pub fn get_hivekanban_home_dir() -> std::path::PathBuf {
+    let (primary, legacy) = if cfg!(debug_assertions) {
+        (".hivekanban-dev", ".hivedeck-dev")
     } else {
-        ".hivedeck"
+        (".hivekanban", ".hivedeck")
     };
 
     dirs::home_dir()
-        .map(|home| home.join(dir_name))
-        .unwrap_or_else(get_hivedeck_temp_dir)
+        .map(|home| resolve_dot_dir_with_legacy(&home, primary, legacy))
+        .unwrap_or_else(get_hivekanban_temp_dir)
+}
+
+/// Persistent production-namespace home directory (`~/.hivekanban`, falling back
+/// to `~/.hivedeck` when already populated on disk), used for shared files like
+/// `telegram.toml`, `projects.toml`, and `artifacts/`.
+pub fn get_hivekanban_prod_home_dir() -> Option<std::path::PathBuf> {
+    dirs::home_dir().map(|home| resolve_dot_dir_with_legacy(&home, ".hivekanban", ".hivedeck"))
 }
 
 pub fn artifacts_dir() -> std::io::Result<std::path::PathBuf> {
-    dirs::home_dir()
-        .map(|home| home.join(".hivedeck/artifacts"))
+    get_hivekanban_prod_home_dir()
+        .map(|base| base.join("artifacts"))
         .ok_or_else(|| {
             std::io::Error::new(std::io::ErrorKind::NotFound, "home directory unavailable")
         })
 }
 
 /// Directory holding the user-editable pipeline definition files
-/// (`~/.hivedeck/pipelines/*.toml`, or `~/.hivedeck-dev/pipelines` in
+/// (`~/.hivekanban/pipelines/*.toml`, or `~/.hivekanban-dev/pipelines` in
 /// debug builds). Each `*.toml` file is one selectable card pipeline.
 pub fn pipelines_dir() -> PathBuf {
-    get_hivedeck_home_dir().join("pipelines")
+    get_hivekanban_home_dir().join("pipelines")
 }
 
 /// Directory holding the user-editable recurrent routine definition files
-/// (`~/.hivedeck/recurrent/*.toml`, or `~/.hivedeck-dev/recurrent` in
+/// (`~/.hivekanban/recurrent/*.toml`, or `~/.hivekanban-dev/recurrent` in
 /// debug builds). Each `*.toml` file is one scheduled routine; the file stem
 /// is the routine id.
 pub fn recurrent_dir() -> PathBuf {
-    get_hivedeck_home_dir().join("recurrent")
+    get_hivekanban_home_dir().join("recurrent")
 }
 
 /// The opencode global config directory, matching opencode-ai's own XDG-style
 /// resolution (`$XDG_CONFIG_HOME`, else `$HOME/.config/opencode`) — NOT the
 /// platform-default config dir — so it lines up with where opencode actually
-/// reads `agents/*.md` and `opencode.json`. Used to seed the bundled hivedeck
+/// reads `agents/*.md` and `opencode.json`. Used to seed the bundled hivekanban
 /// subagent definitions.
 pub fn opencode_config_dir() -> PathBuf {
     if let Ok(xdg_config) = std::env::var("XDG_CONFIG_HOME")
@@ -214,7 +241,7 @@ mod tests {
     #[test]
     fn test_make_path_relative_macos_private_alias() {
         // Simulate a worktree under /var with a path reported under /private/var
-        let worktree = "/var/folders/zz/abc123/T/hivedeck-dev/worktrees/vk-test";
+        let worktree = "/var/folders/zz/abc123/T/hivekanban-dev/worktrees/vk-test";
         let path_under_private = format!(
             "/private/var{}/hello-world.txt",
             worktree.strip_prefix("/var").unwrap()
@@ -231,5 +258,36 @@ mod tests {
             make_path_relative(&path_under_var, &worktree_private),
             "hello-world.txt"
         );
+    }
+
+    #[test]
+    fn resolve_dot_dir_with_legacy_prefers_primary_or_falls_back_to_legacy() {
+        let home = std::env::temp_dir().join(format!(
+            "hivekanban-legacy-dir-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&home).unwrap();
+
+        // Neither exists yet -> returns primary
+        assert_eq!(
+            resolve_dot_dir_with_legacy(&home, ".hivekanban", ".hivedeck"),
+            home.join(".hivekanban")
+        );
+
+        // Only legacy exists -> falls back to legacy
+        std::fs::create_dir_all(home.join(".hivedeck")).unwrap();
+        assert_eq!(
+            resolve_dot_dir_with_legacy(&home, ".hivekanban", ".hivedeck"),
+            home.join(".hivedeck")
+        );
+
+        // Primary also exists -> prefers primary
+        std::fs::create_dir_all(home.join(".hivekanban")).unwrap();
+        assert_eq!(
+            resolve_dot_dir_with_legacy(&home, ".hivekanban", ".hivedeck"),
+            home.join(".hivekanban")
+        );
+
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

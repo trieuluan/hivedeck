@@ -120,7 +120,7 @@ function CopyField({ value }: { value: string }) {
 
 /**
  * Version label that opens a menu with the rarely used maintenance actions
- * (check, update, roll back, hand over to HiveDeck), so they stay out of the
+ * (check, update, roll back, hand over to HiveKanban), so they stay out of the
  * header until needed.
  */
 function VersionMenu({

@@ -1,4 +1,4 @@
-# HIVE-10 — Khảo sát UX/UI HiveDeck (làm lại HIVE-7)
+# HIVE-10 — Khảo sát UX/UI HiveKanban (làm lại HIVE-7)
 
 Ngày khảo sát: 18/11/2026. Phạm vi: khảo sát và đề xuất; không sửa code giao diện.
 
@@ -6,7 +6,7 @@ Ngày khảo sát: 18/11/2026. Phạm vi: khảo sát và đề xuất; không s
 
 - App thực sự chạy: frontend `http://localhost:3001`, backend `http://localhost:3002`; cả hai trả HTTP 200.
 - Khảo sát bằng Headless Chrome qua `scripts/browser/cdp.mjs`, viewport 1440 × 900 (có đo thêm 1280/1920), profile riêng. Đối chiếu DOM, JPEG và source. Không tạo/sửa dữ liệu thật, không chạy agent, không merge, không đổi trạng thái ticket.
-- Project khảo sát: `hivedeck`, route `/projects/f2b4243d-7a64-4ab2-830a-bec3e43bc00b`. Workspace: `Đánh giá UX UI HiveDeck v2`, `/workspaces/af3e9fc6-ef79-457b-a394-ee86a70d4e6b`.
+- Project khảo sát: `hivekanban`, route `/projects/f2b4243d-7a64-4ab2-830a-bec3e43bc00b`. Workspace: `Đánh giá UX UI HiveKanban v2`, `/workspaces/af3e9fc6-ef79-457b-a394-ee86a70d4e6b`.
 - Bám ADR-032 (project cockpit, captain cạnh board), ADR-034 (Advanced switch). Không đề xuất thêm cloud/team/auth hoặc xoá tính năng chuyên sâu.
 - P0: chặn hoàn thành luồng/mất dữ liệu; P1: trở ngại chính; P2: cải thiện hiệu suất/nhất quán. Ước lượng cho một dev, gồm kiểm thử, chưa phải cam kết.
 - Không có mục nào đủ bằng chứng để xếp P0 trong phạm vi khảo sát.

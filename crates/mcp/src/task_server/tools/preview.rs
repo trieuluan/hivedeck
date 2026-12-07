@@ -7,7 +7,7 @@ use super::{McpServer, ToolCallResult};
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 struct McpPreviewOpenRequest {
     #[schemars(
-        description = "URL to open in the HiveDeck Preview Browser (e.g. http://localhost:5173, https://github.com/..., or artifact://mockup.html for an HTML mockup in $HIVEDECK_ARTIFACTS_DIR)"
+        description = "URL to open in the HiveKanban Preview Browser (e.g. http://localhost:5173, https://github.com/..., or artifact://mockup.html for an HTML mockup in $HIVEKANBAN_ARTIFACTS_DIR)"
     )]
     url: String,
     #[schemars(
@@ -181,7 +181,7 @@ impl McpServer {
 #[tool_router(router = preview_tools_router, vis = "pub(super)")]
 impl McpServer {
     #[tool(
-        description = "Open or navigate to a live URL or artifact:// HTML mockup inside the HiveDeck workspace Chromium CDP Preview Browser."
+        description = "Open or navigate to a live URL or artifact:// HTML mockup inside the HiveKanban workspace Chromium CDP Preview Browser."
     )]
     async fn preview_open(
         &self,
@@ -382,7 +382,7 @@ impl McpServer {
     }
 
     #[tool(
-        description = "Capture a real PNG screenshot of the Preview Browser into $HIVEDECK_ARTIFACTS_DIR and return its absolute `path` so you can visually inspect it with your file-reading tool."
+        description = "Capture a real PNG screenshot of the Preview Browser into $HIVEKANBAN_ARTIFACTS_DIR and return its absolute `path` so you can visually inspect it with your file-reading tool."
     )]
     async fn preview_screenshot(
         &self,

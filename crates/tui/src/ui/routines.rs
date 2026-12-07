@@ -32,7 +32,7 @@ pub fn render(f: &mut Frame, app: &App, area: Rect) {
         Loadable::Ready(list) if list.is_empty() => {
             f.render_widget(
                 Paragraph::new(
-                    "  no routines configured (add a TOML file under ~/.hivedeck/recurrent/)",
+                    "  no routines configured (add a TOML file under ~/.hivekanban/recurrent/)",
                 )
                 .dim()
                 .block(block),

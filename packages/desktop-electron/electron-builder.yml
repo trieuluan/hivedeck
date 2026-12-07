@@ -1,5 +1,5 @@
-appId: dev.hivedeck.app
-productName: HiveDeck
+appId: dev.hivekanban.app
+productName: HiveKanban
 directories:
   output: release
 files:

@@ -73,7 +73,7 @@ describe('revision approval gating', () => {
   it('renders pending proposal and disables confirmation for a changed head', () => {
     const pending = issue({
       extension_metadata: {
-        hivedeck_approval_proposal: {
+        hivekanban_approval_proposal: {
           id: 'p1',
           revision: 'abc123',
           reason: 'Ready for review',

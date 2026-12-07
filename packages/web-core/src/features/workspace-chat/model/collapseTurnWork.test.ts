@@ -159,7 +159,7 @@ describe('collapseTurnWork', () => {
     const tick = () =>
       entry(
         { type: 'user_message' },
-        '<!-- hivedeck:auto-tick -->\nRun one tick.'
+        '<!-- hivekanban:auto-tick -->\nRun one tick.'
       );
     const out = collapseTurnWork(
       [

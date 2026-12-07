@@ -110,7 +110,7 @@ impl ProtocolPeer {
                     );
                     let err_line = serde_json::json!({
                         "type": "system",
-                        "subtype": "hivedeck_watchdog_error",
+                        "subtype": "hivekanban_watchdog_error",
                         "summary": "Background subagent stalled after main turn completed (no step progress for 2m); automatically stopping session."
                     })
                     .to_string();

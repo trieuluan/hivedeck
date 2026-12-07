@@ -52,12 +52,12 @@ export function isPlanArtifactPath(path: string): boolean {
   return /(^|\/)(plan|.*-plan)\.md$/i.test(clean);
 }
 
-export function isHivedeckArtifactFilePath(path: string): boolean {
+export function isHivekanbanArtifactFilePath(path: string): boolean {
   const clean = (path.split(/[?#]/)[0] ?? path).replace(/\\/g, '/');
   return (
     isPlanArtifactPath(clean) ||
-    /(^|\/)\.hivedeck[^/]*\/artifacts\//i.test(clean) ||
-    /\$HIVEDECK_ARTIFACTS_DIR\b/.test(clean) ||
+    /(^|\/)\.(?:hivekanban|hivedeck)[^/]*\/artifacts\//i.test(clean) ||
+    /\$(?:HIVEKANBAN|HIVEDECK)_ARTIFACTS_DIR\b/.test(clean) ||
     /(^|\/)mockup(?:-[^/]*)?\.(?:html?|png|jpe?g|webp|svg)$/i.test(clean)
   );
 }

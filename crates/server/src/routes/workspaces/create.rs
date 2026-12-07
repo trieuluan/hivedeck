@@ -386,8 +386,8 @@ pub(crate) fn apply_plan_first_to_kickoff_with_profiles(
             "<!-- vk:plan-mode:start -->",
             "## Chế độ Lên Plan (Read-Only trước khi Code)",
             "- CHỈ đọc và khảo sát codebase để thiết kế kế hoạch kỹ thuật. **TUYỆT ĐỐI KHÔNG sửa, tạo mới hoặc xoá bất kỳ file mã nguồn nào trong git repository, và không chạy lệnh thay đổi code/migration.**",
-            "- Ghi bản kế hoạch chi tiết chuẩn Markdown (chia mục `## ...`, nêu rõ các file liên quan kèm dòng tham chiếu, luồng dữ liệu, và danh sách kiểm thử xác minh) vào `$HIVEDECK_ARTIFACTS_DIR/plan.md`.",
-            "- Nếu yêu cầu có liên quan đến giao diện UI/UX hoặc màn hình, hãy tạo thêm mockup HTML/CSS tương tác tự chạy được vào `$HIVEDECK_ARTIFACTS_DIR/mockup.html` để người dùng xem trực tiếp trên Browser tab.",
+            "- Ghi bản kế hoạch chi tiết chuẩn Markdown (chia mục `## ...`, nêu rõ các file liên quan kèm dòng tham chiếu, luồng dữ liệu, và danh sách kiểm thử xác minh) vào `$HIVEKANBAN_ARTIFACTS_DIR/plan.md`.",
+            "- Nếu yêu cầu có liên quan đến giao diện UI/UX hoặc màn hình, hãy tạo thêm mockup HTML/CSS tương tác tự chạy được vào `$HIVEKANBAN_ARTIFACTS_DIR/mockup.html` để người dùng xem trực tiếp trên Browser tab.",
             "- Tóm tắt ngắn gọn các ý chính trong Chat và DỪNG LẠI chờ người dùng duyệt trên Right Workbench trước khi bắt đầu code.",
             "<!-- vk:plan-mode:end -->",
         ]
@@ -440,7 +440,7 @@ pub(crate) fn apply_card_directive_variant_fallback(
 }
 
 /// Build the executor config for the orchestrator: a headed Claude Code
-/// session running HiveDeck's own captain (ADR-030). The container recognises
+/// session running HiveKanban's own captain (ADR-030). The container recognises
 /// the captain's agent id and adds `--agents` (the captain's instructions from
 /// `assets/captain/captain.md` or the owner's override) and `--mcp-config`
 /// (this backend's `/mcp` endpoint), so no external plugin is required. The
@@ -449,7 +449,7 @@ pub(crate) fn apply_card_directive_variant_fallback(
 ///
 /// ADR-031: Codex can be the captain too. It runs headless with the captain's
 /// manual as developer instructions and the MCP endpoint wired by the
-/// container; it never asks for approval (it only calls HiveDeck's MCP tools)
+/// container; it never asks for approval (it only calls HiveKanban's MCP tools)
 /// and the backend drives its loop (`captain_loop`).
 fn orchestrator_executor_config(executor: BaseCodingAgent) -> ExecutorConfig {
     let is_claude = matches!(
@@ -665,7 +665,7 @@ async fn project_scope_line(pool: &sqlx::SqlitePool, project_id: Uuid) -> Result
 /// Spawn (or reuse) the singleton orchestrator.
 ///
 /// The orchestrator is repo-independent and runs from a fixed
-/// `~/.hivedeck/orchestrator` folder. There is at most one active
+/// `~/.hivekanban/orchestrator` folder. There is at most one active
 /// orchestrator workspace:
 /// - if one is already running, its live tmux session is reused (`reused: true`);
 /// - if one exists but is idle, its latest session is resumed when possible;
@@ -1290,7 +1290,7 @@ mod captain_executor_tests {
         );
         assert_eq!(agy_cfg.variant.as_deref(), Some("PLAN"));
         assert!(agy_prompt.starts_with("<!-- vk:plan-mode:start -->"));
-        assert!(agy_prompt.contains("$HIVEDECK_ARTIFACTS_DIR/plan.md"));
+        assert!(agy_prompt.contains("$HIVEKANBAN_ARTIFACTS_DIR/plan.md"));
         assert!(agy_prompt.ends_with("Redesign checkout"));
 
         let mut explicit_model_cfg = ExecutorConfig {

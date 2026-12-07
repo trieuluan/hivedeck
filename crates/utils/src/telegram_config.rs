@@ -1,10 +1,10 @@
 //! TOML-based Telegram orchestration config, shared by the server (for the
-//! status/test endpoints) and the `hivedeck-telegram-bridge` daemon.
+//! status/test endpoints) and the `hivekanban-telegram-bridge` daemon.
 //!
 //! The file is the source of truth for the local Telegram integration. It lives
-//! at `~/.hivedeck/telegram.toml` (mirroring `projects.toml`), and is
+//! at `~/.hivekanban/telegram.toml` (mirroring `projects.toml`), and is
 //! hand-edited — there is no UI writer. Resolution honours
-//! `$HIVEDECK_TELEGRAM_CONFIG`, then `~/.hivedeck/telegram.toml`, then
+//! `$HIVEKANBAN_TELEGRAM_CONFIG`, then `~/.hivekanban/telegram.toml`, then
 //! `<asset_dir>/telegram.toml`.
 
 use std::path::PathBuf;
@@ -79,27 +79,23 @@ impl TelegramConfig {
     }
 }
 
-/// Resolve the config file path: `$HIVEDECK_TELEGRAM_CONFIG`, otherwise
-/// `~/.hivedeck/telegram.toml` (falling back to `<asset_dir>/telegram.toml`
+/// Resolve the config file path: `$HIVEKANBAN_TELEGRAM_CONFIG`, otherwise
+/// `~/.hivekanban/telegram.toml` (falling back to `<asset_dir>/telegram.toml`
 /// only if the home directory can't be determined).
 pub fn config_path() -> PathBuf {
-    if let Ok(p) = std::env::var("HIVEDECK_TELEGRAM_CONFIG")
+    if let Ok(p) = std::env::var("HIVEKANBAN_TELEGRAM_CONFIG")
+        .or_else(|_| std::env::var("HIVEDECK_TELEGRAM_CONFIG"))
         && !p.is_empty()
     {
         return PathBuf::from(p);
     }
-    dirs::home_dir()
-        .map(|home| home.join(".hivedeck"))
-        .unwrap_or_else(crate::assets::asset_dir)
-        .join("telegram.toml")
+    state_dir().join("telegram.toml")
 }
 
 /// The directory state files (topic map, heartbeat) live in, alongside the
-/// config: `~/.hivedeck` (or `<asset_dir>` as a fallback).
+/// config: `~/.hivekanban` (or legacy `~/.hivedeck`, or `<asset_dir>` as fallback).
 pub fn state_dir() -> PathBuf {
-    dirs::home_dir()
-        .map(|home| home.join(".hivedeck"))
-        .unwrap_or_else(crate::assets::asset_dir)
+    crate::path::get_hivekanban_prod_home_dir().unwrap_or_else(crate::assets::asset_dir)
 }
 
 /// Load `telegram.toml`. Returns `None` if the file is absent or unparseable

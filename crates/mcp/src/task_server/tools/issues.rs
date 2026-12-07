@@ -500,7 +500,7 @@ struct McpListIssuePrioritiesResponse {
 #[tool_router(router = issues_tools_router, vis = "pub")]
 impl McpServer {
     #[tool(
-        description = "List generated artifacts for an issue. Compare filenames with the Outputs line in the issue description; URLs are relative to the HiveDeck server."
+        description = "List generated artifacts for an issue. Compare filenames with the Outputs line in the issue description; URLs are relative to the HiveKanban server."
     )]
     async fn list_artifacts(
         &self,
@@ -1468,7 +1468,7 @@ impl McpServer {
             completed_at: issue.completed_at.map(|date| date.to_rfc3339()),
             approval_proposal: issue
                 .extension_metadata
-                .get("hivedeck_approval_proposal")
+                .get("hivekanban_approval_proposal")
                 .cloned(),
             approval_revision: issue.approval_revision.clone(),
             approval_scope: issue.approval_scope.clone(),
@@ -2364,7 +2364,7 @@ mod tests {
                 "issue_id": issue.id.to_string(),
                 "workspace_id": null,
                 "number": 7,
-                "url": "https://github.com/sombrax/hivedeck/pull/7",
+                "url": "https://github.com/sombrax/hivekanban/pull/7",
                 "status": "open",
                 "merged_at": null,
                 "target_branch_name": "main",
@@ -2379,7 +2379,7 @@ mod tests {
         assert_eq!(obj["pull_request_count"], serde_json::json!(1));
         assert_eq!(
             obj["latest_pr_url"],
-            serde_json::json!("https://github.com/sombrax/hivedeck/pull/7")
+            serde_json::json!("https://github.com/sombrax/hivekanban/pull/7")
         );
         assert_eq!(obj["latest_pr_status"], serde_json::json!("open"));
     }

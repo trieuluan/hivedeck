@@ -36,7 +36,7 @@ export interface SpawnOrchestratorDialogProps {
   projectName?: string;
 }
 
-const CAPTAIN_AGENT_STORAGE = 'hivedeck.captainAgent';
+const CAPTAIN_AGENT_STORAGE = 'hivekanban.captainAgent';
 
 function loadCaptainAgent(): BaseCodingAgent {
   try {

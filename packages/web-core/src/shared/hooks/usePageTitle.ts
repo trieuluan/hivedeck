@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 
-const BASE_TITLE = 'HiveDeck';
+const BASE_TITLE = 'HiveKanban';
 
 let currentTitle = BASE_TITLE;
 let badge = 0;
@@ -9,7 +9,7 @@ function applyTitle() {
   document.title = badge > 0 ? `(${badge}) ${currentTitle}` : currentTitle;
 }
 
-/** Number shown in front of the tab title, e.g. "(2) hivedeck | HiveDeck". */
+/** Number shown in front of the tab title, e.g. "(2) hivekanban | HiveKanban". */
 export function setTitleBadge(count: number) {
   badge = count;
   applyTitle();

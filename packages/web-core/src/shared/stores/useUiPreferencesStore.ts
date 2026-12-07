@@ -70,7 +70,7 @@ const ANIMATE_RUNNING_OUTLINE_KEY = 'vk-animate-running-outline';
 
 // ADR-034: advanced features (child boards, pipelines, routines, spec intake,
 // the global captain) are hidden unless the owner turns this on.
-const SHOW_ADVANCED_KEY = 'hivedeck-show-advanced';
+const SHOW_ADVANCED_KEY = 'hivekanban-show-advanced';
 
 const loadShowAdvanced = (): boolean => {
   try {

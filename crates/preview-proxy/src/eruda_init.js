@@ -2,7 +2,7 @@
   'use strict';
   
   const SOURCE = 'vibe-devtools';
-  const COMMAND_SOURCE = 'hivedeck';
+  const COMMAND_SOURCE = 'hivekanban';
   
   // === Helper: Send message to parent ===
   function send(type, payload) {

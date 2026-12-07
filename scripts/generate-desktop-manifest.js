@@ -12,11 +12,11 @@
 //
 // The artifacts-dir should contain desktop bundle outputs per platform:
 //   desktop-artifacts/
-//     darwin-aarch64/  -> hivedeck.app.tar.gz
-//     darwin-x86_64/   -> hivedeck.app.tar.gz
-//     linux-x86_64/    -> hivedeck.AppImage.tar.gz
-//     linux-aarch64/   -> hivedeck.AppImage.tar.gz
-//     windows-x86_64/  -> hivedeck-setup.exe (NSIS)
+//     darwin-aarch64/  -> hivekanban.app.tar.gz
+//     darwin-x86_64/   -> hivekanban.app.tar.gz
+//     linux-x86_64/    -> hivekanban.AppImage.tar.gz
+//     linux-aarch64/   -> hivekanban.AppImage.tar.gz
+//     windows-x86_64/  -> hivekanban-setup.exe (NSIS)
 //
 
 const fs = require('fs');

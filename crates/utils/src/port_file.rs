@@ -14,8 +14,8 @@ pub async fn write_port_file_with_proxy(
     main_port: u16,
     preview_proxy_port: Option<u16>,
 ) -> std::io::Result<PathBuf> {
-    let dir = env::temp_dir().join("hivedeck");
-    let path = dir.join("hivedeck.port");
+    let dir = env::temp_dir().join("hivekanban");
+    let path = dir.join("hivekanban.port");
     let port_info = PortInfo {
         main_port,
         preview_proxy_port,
@@ -33,11 +33,13 @@ pub async fn read_port_file(app_name: &str) -> std::io::Result<u16> {
 }
 
 pub async fn read_port_info(app_name: &str) -> std::io::Result<PortInfo> {
-    let dir = env::temp_dir().join(app_name);
-    let path = dir.join(format!("{app_name}.port"));
-    tracing::debug!("Reading port from {:?}", path);
-
-    let content = fs::read_to_string(&path).await?;
+    let content = match read_port_file_raw(app_name).await {
+        Ok(c) => c,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && app_name == "hivekanban" => {
+            read_port_file_raw("hivedeck").await?
+        }
+        Err(e) => return Err(e),
+    };
 
     if let Ok(port_info) = serde_json::from_str::<PortInfo>(&content) {
         return Ok(port_info);
@@ -52,4 +54,11 @@ pub async fn read_port_info(app_name: &str) -> std::io::Result<PortInfo> {
         main_port: port,
         preview_proxy_port: None,
     })
+}
+
+async fn read_port_file_raw(app_name: &str) -> std::io::Result<String> {
+    let dir = env::temp_dir().join(app_name);
+    let path = dir.join(format!("{app_name}.port"));
+    tracing::debug!("Reading port from {:?}", path);
+    fs::read_to_string(&path).await
 }

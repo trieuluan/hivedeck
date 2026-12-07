@@ -207,7 +207,7 @@ export function useCdpBrowser({ workspaceId, iframeRef }: UseCdpBrowserOptions) 
                 if (!getDesktopBridge() && iframeWin) {
                   iframeWin.postMessage(
                     {
-                      source: 'hivedeck-mcp-bridge-host',
+                      source: 'hivekanban-mcp-bridge-host',
                       type: 'rpc_request',
                       req_id: msg.req_id,
                       payload: msg.request,
@@ -260,7 +260,7 @@ export function useCdpBrowser({ workspaceId, iframeRef }: UseCdpBrowserOptions) 
       const iframeWin = iframeRef.current?.contentWindow;
       if (!iframeWin || event.source !== iframeWin) return;
       const data = event.data;
-      if (!data || data.source !== 'hivedeck-mcp-bridge') return;
+      if (!data || data.source !== 'hivekanban-mcp-bridge') return;
 
       if (data.type === 'bridge_status') {
         const isLive = Boolean(data.active);
@@ -309,7 +309,7 @@ export function useCdpBrowser({ workspaceId, iframeRef }: UseCdpBrowserOptions) 
       sendWs({ type: 'take_over', active });
       iframeRef.current?.contentWindow?.postMessage(
         {
-          source: 'hivedeck-mcp-bridge-host',
+          source: 'hivekanban-mcp-bridge-host',
           type: 'set_take_over',
           active,
         },

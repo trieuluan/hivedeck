@@ -59,8 +59,8 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: |
-            ghcr.io/trieuluan/hivedeck
-            ${{ steps.dockerhub.outputs.enabled == 'true' && 'chaybo2006/hivedeck' || '' }}
+            ghcr.io/trieuluan/hivekanban
+            ${{ steps.dockerhub.outputs.enabled == 'true' && 'chaybo2006/hivekanban' || '' }}
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}

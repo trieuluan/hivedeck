@@ -24,14 +24,14 @@ pub fn codex_home() -> Option<PathBuf> {
     dirs::home_dir().map(|home| home.join(".codex"))
 }
 
-/// Write the bundled Codex model catalog to a HiveDeck-owned runtime path and
+/// Write the bundled Codex model catalog to a HiveKanban-owned runtime path and
 /// return the absolute path. Returns `None` if the file system is not writable,
 /// allowing the agent to fall back to the default behavior.
 fn materialize_static_model_catalog() -> Option<PathBuf> {
     const CATALOG: &str = include_str!("codex/models.json");
 
     let base = dirs::data_dir().unwrap_or_else(std::env::temp_dir);
-    let dir = base.join("hivedeck").join("runtime").join("codex");
+    let dir = base.join("hivekanban").join("runtime").join("codex");
     let path = dir.join("models-catalog.json");
 
     if std::fs::create_dir_all(&dir).is_err() {
@@ -473,20 +473,20 @@ impl StandardCodingAgentExecutor for Codex {
 /// router's `/v1` base URL. Turned into root-level `-c` config overrides that
 /// declare a custom provider and make it the default, so the app server (and
 /// its account check) talks to the router. Not forwarded to the process.
-pub const ROUTER_BASE_URL_ENV: &str = "HIVEDECK_CODEX_ROUTER_BASE_URL";
-/// Provider id HiveDeck declares for the router.
-pub const ROUTER_PROVIDER_ID: &str = "hivedeck_9router";
+pub const ROUTER_BASE_URL_ENV: &str = "HIVEKANBAN_CODEX_ROUTER_BASE_URL";
+/// Provider id HiveKanban declares for the router.
+pub const ROUTER_PROVIDER_ID: &str = "hivekanban_9router";
 
-/// ADR-031: a Codex run acting as the HiveDeck captain. The container sets
+/// ADR-031: a Codex run acting as the HiveKanban captain. The container sets
 /// these; Codex turns them into an MCP server entry and developer
 /// instructions, and strips them from the child's environment.
-pub const CAPTAIN_MCP_URL_ENV: &str = "HIVEDECK_CODEX_CAPTAIN_MCP_URL";
-pub const CAPTAIN_INSTRUCTIONS_ENV: &str = "HIVEDECK_CODEX_CAPTAIN_INSTRUCTIONS";
-pub const PROJECT_MEMORY_ENV: &str = "HIVEDECK_CODEX_PROJECT_MEMORY";
+pub const CAPTAIN_MCP_URL_ENV: &str = "HIVEKANBAN_CODEX_CAPTAIN_MCP_URL";
+pub const CAPTAIN_INSTRUCTIONS_ENV: &str = "HIVEKANBAN_CODEX_CAPTAIN_INSTRUCTIONS";
+pub const PROJECT_MEMORY_ENV: &str = "HIVEKANBAN_CODEX_PROJECT_MEMORY";
 /// Name of the MCP server entry the captain's tools are served under.
-pub const CAPTAIN_MCP_SERVER: &str = "hivedeck";
+pub const CAPTAIN_MCP_SERVER: &str = "hivekanban";
 
-/// `-c` override that registers HiveDeck's streamable-HTTP MCP endpoint.
+/// `-c` override that registers HiveKanban's streamable-HTTP MCP endpoint.
 pub fn captain_mcp_args(url: &str) -> Vec<String> {
     let url = url.replace(['"', '\\'], "");
     vec![
@@ -1045,8 +1045,8 @@ mod tests {
     fn router_args_declare_and_select_provider() {
         let args = super::router_config_args("http://127.0.0.1:20128/v1");
         assert_eq!(args[0], "-c");
-        assert_eq!(args[1], "model_provider=\"hivedeck_9router\"");
-        assert!(args[3].starts_with("model_providers.hivedeck_9router={"));
+        assert_eq!(args[1], "model_provider=\"hivekanban_9router\"");
+        assert!(args[3].starts_with("model_providers.hivekanban_9router={"));
         assert!(args[3].contains("base_url=\"http://127.0.0.1:20128/v1\""));
         assert!(args[3].contains("wire_api=\"responses\""));
     }
@@ -1058,7 +1058,7 @@ mod tests {
             args,
             vec![
                 "-c".to_string(),
-                "mcp_servers.hivedeck.url=\"http://127.0.0.1:3002/mcp\"".to_string(),
+                "mcp_servers.hivekanban.url=\"http://127.0.0.1:3002/mcp\"".to_string(),
             ]
         );
     }
@@ -1110,7 +1110,7 @@ mod tests {
             !decoded.models.is_empty(),
             "catalog must contain at least one model"
         );
-        // Sanity-check that the models HiveDeck advertises are in the catalog.
+        // Sanity-check that the models HiveKanban advertises are in the catalog.
         let ids: std::collections::HashSet<&str> =
             decoded.models.iter().map(|m| m.slug.as_str()).collect();
         assert!(ids.contains("gpt-5.5"));

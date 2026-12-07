@@ -32,7 +32,7 @@ try {
   await page.evaluate(
     `document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'center'})`,
   );
-  const inline = join(tmpdir(), "hivedeck-view-image-inline.png");
+  const inline = join(tmpdir(), "hivekanban-view-image-inline.png");
   await page.screenshot(inline);
   const imageResponse = await fetch(images[0].href);
   assert.equal(imageResponse.status, 200);
@@ -70,7 +70,7 @@ try {
   assert.equal(fallback.images, 0);
   assert.equal(fallback.target, "_blank");
   assert(fallback.href.includes("/files?path="));
-  const failed = join(tmpdir(), "hivedeck-view-image-fallback.png");
+  const failed = join(tmpdir(), "hivekanban-view-image-fallback.png");
   await page.screenshot(failed);
   console.log(`404 fallback: ${fallback.text}. ${failed}`);
 } finally {

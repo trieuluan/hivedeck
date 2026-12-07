@@ -201,9 +201,9 @@ export function WorkspaceSessionPanel({
         appNavigation.goToWorkspace(workspaceId);
       }
     };
-    window.addEventListener('hivedeck:expand-full-workspace', onExpand);
+    window.addEventListener('hivekanban:expand-full-workspace', onExpand);
     return () => {
-      window.removeEventListener('hivedeck:expand-full-workspace', onExpand);
+      window.removeEventListener('hivekanban:expand-full-workspace', onExpand);
     };
   }, [appNavigation, workspaceId]);
 

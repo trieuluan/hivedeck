@@ -14,7 +14,9 @@ pub fn resolve_asset_dir(override_dir: Option<&str>, is_debug: bool) -> std::pat
 }
 
 pub fn asset_dir() -> std::path::PathBuf {
-    let override_dir = std::env::var("HIVEDECK_ASSET_DIR").ok();
+    let override_dir = std::env::var("HIVEKANBAN_ASSET_DIR")
+        .or_else(|_| std::env::var("HIVEDECK_ASSET_DIR"))
+        .ok();
     let path = resolve_asset_dir(override_dir.as_deref(), cfg!(debug_assertions));
 
     // Ensure the directory exists
@@ -29,10 +31,21 @@ pub fn asset_dir() -> std::path::PathBuf {
 }
 
 pub fn prod_asset_dir_path() -> std::path::PathBuf {
-    ProjectDirs::from("dev", "hivedeck", "hivedeck")
+    let primary = ProjectDirs::from("dev", "hivekanban", "hivekanban")
         .expect("OS didn't give us a home directory")
         .data_dir()
-        .to_path_buf()
+        .to_path_buf();
+    if primary.exists() {
+        return primary;
+    }
+    let legacy = ProjectDirs::from("dev", "hivedeck", "hivedeck")
+        .expect("OS didn't give us a home directory")
+        .data_dir()
+        .to_path_buf();
+    if legacy.exists() {
+        return legacy;
+    }
+    primary
 }
 
 pub fn config_path() -> std::path::PathBuf {

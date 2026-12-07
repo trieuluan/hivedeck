@@ -37,30 +37,30 @@ function runScript(extraEnv) {
   return parseEnvOutput(stdout);
 }
 
-test('no-op when neither VK_WORKSPACE_ID nor HIVEDECK_ISOLATED is set', () => {
+test('no-op when neither VK_WORKSPACE_ID nor HIVEKANBAN_ISOLATED is set', () => {
   const env = runScript({});
   assert.equal(env.HOME, '/tmp/fake-real-home');
   assert.equal(env.TMPDIR, '/tmp/fake-real-tmp');
   assert.equal(env.FRONTEND_PORT, '3001');
   assert.equal(env.BACKEND_PORT, '3002');
   assert.equal(env.PREVIEW_PROXY_PORT, '3003');
-  assert.equal(env.HIVEDECK_ISOLATION_ACTIVE, undefined);
+  assert.equal(env.HIVEKANBAN_ISOLATION_ACTIVE, undefined);
 });
 
 test('isolates env and reassigns inherited live ports when VK_WORKSPACE_ID is set', () => {
   const wsId = `test-ws-${process.pid}`;
-  const sandboxHome = `/tmp/hivedeck-${wsId}`;
-  const sandboxTmp = `/tmp/hivedeck-tmp-${wsId}`;
+  const sandboxHome = `/tmp/hivekanban-${wsId}`;
+  const sandboxTmp = `/tmp/hivekanban-tmp-${wsId}`;
   try {
     const env = runScript({ VK_WORKSPACE_ID: wsId });
     assert.equal(env.DISABLE_WORKTREE_CLEANUP, '1');
     assert.equal(env.SQLX_OFFLINE, 'true');
-    assert.equal(env.HIVEDECK_ISOLATION_ACTIVE, '1');
+    assert.equal(env.HIVEKANBAN_ISOLATION_ACTIVE, '1');
     assert.equal(env.CARGO_HOME, '/tmp/fake-real-home/.cargo');
     assert.equal(env.RUSTUP_HOME, '/tmp/fake-real-home/.rustup');
     assert.equal(env.HOME, sandboxHome);
     assert.equal(env.TMPDIR, sandboxTmp);
-    assert.equal(env.HIVEDECK_ASSET_DIR, `${sandboxHome}/dev_assets`);
+    assert.equal(env.HIVEKANBAN_ASSET_DIR, `${sandboxHome}/dev_assets`);
     assert.ok(env.CARGO_TARGET_DIR.endsWith(`/.target-isolated/${wsId}`));
     assert.notEqual(env.FRONTEND_PORT, '3001');
     assert.notEqual(env.BACKEND_PORT, '3002');
@@ -84,9 +84,9 @@ test('keeps explicit non-default free ports while replacing default proxy port',
   const tmpBase = mkdtempSync(join(tmpdir(), 'hd-iso-test-'));
   try {
     const env = runScript({
-      HIVEDECK_ISOLATED: 'true',
-      HIVEDECK_ISOLATED_HOME: join(tmpBase, 'home'),
-      HIVEDECK_ISOLATED_TMPDIR: join(tmpBase, 'tmp'),
+      HIVEKANBAN_ISOLATED: 'true',
+      HIVEKANBAN_ISOLATED_HOME: join(tmpBase, 'home'),
+      HIVEKANBAN_ISOLATED_TMPDIR: join(tmpBase, 'tmp'),
       FRONTEND_PORT: '44101',
       BACKEND_PORT: '44102',
       PREVIEW_PROXY_PORT: '3003',

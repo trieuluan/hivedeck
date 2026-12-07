@@ -86,7 +86,7 @@ const AGENT_PRIORITY: BaseCodingAgent[] = [
 const SOCIAL_LINKS = [
   {
     label: 'GitHub',
-    href: 'https://github.com/trieuluan/hivedeck',
+    href: 'https://github.com/trieuluan/hivekanban',
     icon: GithubLogoIcon,
   },
   {
@@ -129,8 +129,8 @@ export function LandingPage() {
 
   const logoSrc =
     resolveTheme(theme) === 'dark'
-      ? '/hivedeck-logo-dark.svg'
-      : '/hivedeck-logo.svg';
+      ? '/hivekanban-logo-dark.svg'
+      : '/hivekanban-logo.svg';
 
   useEffect(() => {
     if (!config || initialized) return;
@@ -261,7 +261,7 @@ export function LandingPage() {
         {/* Header */}
         <header className="shrink-0 space-y-base p-double pb-base">
           <div className="flex items-center justify-between">
-            <img src={logoSrc} alt="HiveDeck" className="h-8 w-auto logo" />
+            <img src={logoSrc} alt="HiveKanban" className="h-8 w-auto logo" />
             <div className="flex flex-wrap items-center gap-2">
               {SOCIAL_LINKS.map((link) => (
                 <PrimaryButton
@@ -281,7 +281,7 @@ export function LandingPage() {
                 weight="fill"
               />
               <p className="text-sm text-normal">
-                {t('common:ui.hivedeckRunsAiCodingAgentsWith')}{' '}
+                {t('common:ui.hivekanbanRunsAiCodingAgentsWith')}{' '}
                 <code>--dangerously-skip-permissions</code> /{' '}
                 <code>--yolo</code>{' '}
                 {t('common:ui.byDefaultAlwaysReviewWhatAgents')}{' '}

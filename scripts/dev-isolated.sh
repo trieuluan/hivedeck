@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Isolate HiveDeck workspace/browser-debug dev servers from the owner's live
-# server (ports 3001/3002/3003, ~/.hivedeck-dev, $TMPDIR/hivedeck.port, and
-# shared dev_assets/db.v2.sqlite). No-op unless running inside a HiveDeck
-# workspace (VK_WORKSPACE_ID) or explicitly enabled (HIVEDECK_ISOLATED=1 / --force).
+# Isolate HiveKanban workspace/browser-debug dev servers from the owner's live
+# server (ports 3001/3002/3003, ~/.hivekanban-dev, $TMPDIR/hivekanban.port, and
+# shared dev_assets/db.v2.sqlite). No-op unless running inside a HiveKanban
+# workspace (VK_WORKSPACE_ID) or explicitly enabled (HIVEKANBAN_ISOLATED=1 / --force).
 
 is_truthy() {
   case "$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')" in
@@ -26,28 +26,28 @@ done
 
 run_next() {
   if [ "$PRINT_ENV" -eq 1 ]; then
-    env | grep -E '^(DISABLE_WORKTREE_CLEANUP|SQLX_OFFLINE|CARGO_TARGET_DIR|CARGO_HOME|RUSTUP_HOME|HOME|TMPDIR|HIVEDECK_ASSET_DIR|HIVEDECK_ISOLATION_ACTIVE|FRONTEND_PORT|BACKEND_PORT|PREVIEW_PROXY_PORT|VK_ALLOWED_ORIGINS|VK_DISABLE_BROWSER_OPEN|VITE_OPEN)=' | sort
+    env | grep -E '^(DISABLE_WORKTREE_CLEANUP|SQLX_OFFLINE|CARGO_TARGET_DIR|CARGO_HOME|RUSTUP_HOME|HOME|TMPDIR|HIVEKANBAN_ASSET_DIR|HIVEKANBAN_ISOLATION_ACTIVE|FRONTEND_PORT|BACKEND_PORT|PREVIEW_PROXY_PORT|VK_ALLOWED_ORIGINS|VK_DISABLE_BROWSER_OPEN|VITE_OPEN)=' | sort
   fi
   if [ $# -gt 0 ]; then
     exec "$@"
   fi
 }
 
-if is_truthy "${HIVEDECK_NO_ISOLATE:-}"; then
+if is_truthy "${HIVEKANBAN_NO_ISOLATE:-}"; then
   run_next "$@"
   exit 0
 fi
 
 if [ "$FORCE" -eq 0 ] \
   && [ -z "${VK_WORKSPACE_ID:-}" ] \
-  && ! is_truthy "${HIVEDECK_ISOLATED:-}" \
+  && ! is_truthy "${HIVEKANBAN_ISOLATED:-}" \
   && ! is_truthy "${VK_ISOLATED:-}" \
   && ! is_truthy "${ISOLATED:-}"; then
   run_next "$@"
   exit 0
 fi
 
-if [ "${HIVEDECK_ISOLATION_ACTIVE:-0}" = "1" ]; then
+if [ "${HIVEKANBAN_ISOLATION_ACTIVE:-0}" = "1" ]; then
   run_next "$@"
   exit 0
 fi
@@ -55,7 +55,7 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-RAW_WS="${VK_WORKSPACE_ID:-${HIVEDECK_WORKSPACE_ID:-}}"
+RAW_WS="${VK_WORKSPACE_ID:-${HIVEKANBAN_WORKSPACE_ID:-}}"
 if [ -z "$RAW_WS" ]; then
   PATH_HASH="$(printf '%s' "$REPO_ROOT" | cksum | awk '{print $1}')"
   RAW_WS="$(basename "$REPO_ROOT")-${PATH_HASH}"
@@ -82,16 +82,16 @@ if [ -n "$REAL_HOME" ]; then
   export XDG_CACHE_HOME="${XDG_CACHE_HOME:-${REAL_HOME}/.cache}"
 fi
 
-export HOME="${HIVEDECK_ISOLATED_HOME:-/tmp/hivedeck-${WORKSPACE_SLUG}}"
-export TMPDIR="${HIVEDECK_ISOLATED_TMPDIR:-/tmp/hivedeck-tmp-${WORKSPACE_SLUG}}"
+export HOME="${HIVEKANBAN_ISOLATED_HOME:-/tmp/hivekanban-${WORKSPACE_SLUG}}"
+export TMPDIR="${HIVEKANBAN_ISOLATED_TMPDIR:-/tmp/hivekanban-tmp-${WORKSPACE_SLUG}}"
 mkdir -p "$HOME" "$TMPDIR"
 
-export HIVEDECK_ASSET_DIR="${HIVEDECK_ASSET_DIR:-${HOME}/dev_assets}"
-mkdir -p "$HIVEDECK_ASSET_DIR"
+export HIVEKANBAN_ASSET_DIR="${HIVEKANBAN_ASSET_DIR:-${HOME}/dev_assets}"
+mkdir -p "$HIVEKANBAN_ASSET_DIR"
 
 # Seed isolated DB if missing; sanitize any running rows so startup cleanup
 # never touches live tmux sessions from the source instance.
-DST_DB="${HIVEDECK_ASSET_DIR}/db.v2.sqlite"
+DST_DB="${HIVEKANBAN_ASSET_DIR}/db.v2.sqlite"
 if [ ! -f "$DST_DB" ]; then
   SRC_DB=""
   if [ -f "${REPO_ROOT}/dev_assets/db.v2.sqlite" ]; then
@@ -111,8 +111,8 @@ if [ ! -f "$DST_DB" ]; then
       cp "$SRC_DB" "$DST_DB"
     fi
     SRC_DIR="$(dirname "$SRC_DB")"
-    if [ -f "${SRC_DIR}/profiles.json" ] && [ ! -f "${HIVEDECK_ASSET_DIR}/profiles.json" ]; then
-      cp "${SRC_DIR}/profiles.json" "${HIVEDECK_ASSET_DIR}/profiles.json"
+    if [ -f "${SRC_DIR}/profiles.json" ] && [ ! -f "${HIVEKANBAN_ASSET_DIR}/profiles.json" ]; then
+      cp "${SRC_DIR}/profiles.json" "${HIVEKANBAN_ASSET_DIR}/profiles.json"
     fi
   fi
 fi
@@ -217,8 +217,8 @@ fi
 
 export VITE_OPEN="${VITE_OPEN:-false}"
 export VK_DISABLE_BROWSER_OPEN=1
-export HIVEDECK_ISOLATION_ACTIVE=1
+export HIVEKANBAN_ISOLATION_ACTIVE=1
 
-echo "[hivedeck-isolated] ws=${WORKSPACE_SLUG} frontend=${ORIGIN} backend=${BACKEND_PORT} proxy=${PREVIEW_PROXY_PORT} home=${HOME} tmpdir=${TMPDIR} assets=${HIVEDECK_ASSET_DIR} target=${CARGO_TARGET_DIR}" >&2
+echo "[hivekanban-isolated] ws=${WORKSPACE_SLUG} frontend=${ORIGIN} backend=${BACKEND_PORT} proxy=${PREVIEW_PROXY_PORT} home=${HOME} tmpdir=${TMPDIR} assets=${HIVEKANBAN_ASSET_DIR} target=${CARGO_TARGET_DIR}" >&2
 
 run_next "$@"

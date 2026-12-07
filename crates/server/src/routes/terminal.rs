@@ -49,7 +49,7 @@ struct TerminalQuery {
 }
 
 /// Agent CLIs an agent tab can start, each run exactly as the vendor ships it
-/// with the user's own login (HiveDeck only hosts the terminal).
+/// with the user's own login (HiveKanban only hosts the terminal).
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentCli {
@@ -73,7 +73,7 @@ impl AgentCli {
     }
 
     /// Official npm package to run when the binary isn't installed (the same
-    /// packages HiveDeck's executors use). Cursor ships no npm package.
+    /// packages HiveKanban's executors use). Cursor ships no npm package.
     fn npx_fallback(self) -> Option<&'static str> {
         match self {
             AgentCli::Claude => Some("@anthropic-ai/claude-code@latest"),

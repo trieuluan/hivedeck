@@ -1,33 +1,33 @@
-//! The HiveDeck captain (ADR-030): the orchestrator's instructions, shipped in
+//! The HiveKanban captain (ADR-030): the orchestrator's instructions, shipped in
 //! this repo instead of an external Claude Code plugin.
 //!
-//! The captain runs as a headed Claude Code session. At launch HiveDeck passes
-//! the agent inline (`--agents <json> --agent hivedeck-captain`) and points it
+//! The captain runs as a headed Claude Code session. At launch HiveKanban passes
+//! the agent inline (`--agents <json> --agent hivekanban-captain`) and points it
 //! at the backend's own MCP endpoint (`--mcp-config`, streamable HTTP at
 //! `/mcp`), so nothing has to be installed besides Claude Code.
 //!
 //! The instructions are `assets/captain/captain.md`; the owner can override
-//! them with `<hivedeck home>/captain.md`.
+//! them with `<hivekanban home>/captain.md`.
 
 use std::path::PathBuf;
 
 use serde_json::json;
 
 /// Agent id used for `--agent` and as the key in `--agents`.
-pub const AGENT_ID: &str = "hivedeck-captain";
+pub const AGENT_ID: &str = "hivekanban-captain";
 /// Name of the MCP server in the captain's `--mcp-config`.
-pub const MCP_SERVER_NAME: &str = "hivedeck";
+pub const MCP_SERVER_NAME: &str = "hivekanban";
 /// Path of the backend's MCP endpoint (streamable HTTP).
 pub const MCP_PATH: &str = "/mcp";
 
-const DESCRIPTION: &str = "HiveDeck captain: turns the owner's goals into cards, dispatches them \
+const DESCRIPTION: &str = "HiveKanban captain: turns the owner's goals into cards, dispatches them \
      to a crew of coding agents, watches and unblocks them, and hands finished work back for \
-     review. Acts only through the hivedeck MCP tools.";
+     review. Acts only through the hivekanban MCP tools.";
 const BUNDLED_PROMPT: &str = include_str!("../../../../assets/captain/captain.md");
 
-/// Owner override: `<hivedeck home>/captain.md`.
+/// Owner override: `<hivekanban home>/captain.md`.
 pub fn override_path() -> PathBuf {
-    utils::path::get_hivedeck_home_dir().join("captain.md")
+    utils::path::get_hivekanban_home_dir().join("captain.md")
 }
 
 /// The captain's instructions: the owner's override if present and non-empty,
@@ -86,16 +86,16 @@ mod tests {
             captain["prompt"]
                 .as_str()
                 .unwrap()
-                .contains("# HiveDeck Captain")
+                .contains("# HiveKanban Captain")
         );
     }
 
     #[test]
     fn mcp_config_points_at_backend() {
         let v: serde_json::Value = serde_json::from_str(&mcp_config_json(3002)).unwrap();
-        assert_eq!(v["mcpServers"]["hivedeck"]["type"], "http");
+        assert_eq!(v["mcpServers"]["hivekanban"]["type"], "http");
         assert_eq!(
-            v["mcpServers"]["hivedeck"]["url"],
+            v["mcpServers"]["hivekanban"]["url"],
             "http://127.0.0.1:3002/mcp"
         );
     }

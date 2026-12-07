@@ -32,7 +32,7 @@ const SCHEME_URL_RE =
   /^(?:[a-zA-Z][a-zA-Z0-9+.-]*:\/\/|(?:mailto|javascript|data|vbscript|about|blob|artifact):)/i;
 const HASH_LINE_RE = /#L(\d+)(?:-L?(\d+))?$/i;
 const COLON_LINE_RE = /:(\d+)(?::\d+)?$/;
-const HIVEDECK_ABS_DIR_RE = /\/\.hivedeck(?:-dev)?\//;
+const HIVEKANBAN_ABS_DIR_RE = /\/\.(?:hivekanban|hivedeck)(?:-dev)?\//;
 
 /**
  * Layer 1 syntax pre-filter for inline `<code>` spans in chat markdown.
@@ -161,7 +161,7 @@ function appendLineFragment(
 
 /**
  * Layer 2 resolver: matches a syntax-valid candidate strictly against active
- * diffs, allowed `~/.hivedeck/` paths, or the real workspace file index.
+ * diffs, allowed `~/.hivekanban/` paths, or the real workspace file index.
  */
 export function resolveInlineCodeFileTarget(
   raw: string,
@@ -178,7 +178,7 @@ export function resolveInlineCodeFileTarget(
     return appendLineFragment(diffMatch, candidate);
   }
 
-  if (candidate.isAbsolute && HIVEDECK_ABS_DIR_RE.test(candidate.path)) {
+  if (candidate.isAbsolute && HIVEKANBAN_ABS_DIR_RE.test(candidate.path)) {
     return appendLineFragment(candidate.path, candidate);
   }
 
@@ -206,7 +206,9 @@ export function resolveInlineCodeFileTarget(
       );
       return exactRel ? appendLineFragment(exactRel, candidate) : null;
     }
-    return bucket.length === 1 ? appendLineFragment(bucket[0], candidate) : null;
+    return bucket.length === 1
+      ? appendLineFragment(bucket[0], candidate)
+      : null;
   }
 
   if (candidate.isAbsolute) {

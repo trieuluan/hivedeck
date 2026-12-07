@@ -807,7 +807,7 @@ export function SharedAppLayout() {
     () => {
       try {
         return (
-          localStorage.getItem('hivedeck-desktop-sidebar-open') !== 'false'
+          localStorage.getItem('hivekanban-desktop-sidebar-open') !== 'false'
         );
       } catch {
         return true;
@@ -819,7 +819,7 @@ export function SharedAppLayout() {
     setIsDesktopSidebarOpen((prev) => {
       const next = !prev;
       try {
-        localStorage.setItem('hivedeck-desktop-sidebar-open', String(next));
+        localStorage.setItem('hivekanban-desktop-sidebar-open', String(next));
       } catch {
         // localStorage may be unavailable
       }

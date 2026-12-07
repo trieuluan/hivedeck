@@ -224,7 +224,7 @@ impl ClaudeCode {
     ///   headless-only; the user interacts with the TUI directly);
     /// - no stdio permission-prompt tool (approvals are handled in the TUI);
     /// - the forced session id is bound via `--session-id <uuid>` (or resumed
-    ///   via `--resume <uuid>`), so hivedeck can track and later resume it;
+    ///   via `--resume <uuid>`), so hivekanban can track and later resume it;
     /// - the task prompt is delivered as the positional query argument
     ///   (`claude [flags] "<prompt>"`), which is the only way to seed the
     ///   conversation in interactive mode.
@@ -767,7 +767,7 @@ impl StandardCodingAgentExecutor for ClaudeCode {
 
 /// Claude Code in **headed** mode: rather than the headless `-p` stream-json
 /// protocol, the agent runs in a real terminal (its interactive TUI) inside a
-/// detached tmux session, and hivedeck mirrors the session transcript
+/// detached tmux session, and hivekanban mirrors the session transcript
 /// read-only into the normalized-log timeline. It does NOT interact with the
 /// agent — it only spawns it, attaches a terminal emulator as a viewer, and
 /// tracks/resumes the session.
@@ -829,7 +829,7 @@ pub struct ClaudeCodeHeaded {
     pub inner: ClaudeCode,
 
     /// Load the Sombrax Telegram channel into the headed session. When enabled,
-    /// hivedeck appends [`TELEGRAM_CHANNEL_FLAG`] to the interactive command
+    /// hivekanban appends [`TELEGRAM_CHANNEL_FLAG`] to the interactive command
     /// and auto-confirms the startup prompts (folder-trust + the dev-channel
     /// warning) by pressing Enter in the tmux session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -869,18 +869,18 @@ pub struct ClaudeCodeHeaded {
     pub open_terminal: bool,
 }
 
-/// ADR-033: a headless Claude Code run acting as the HiveDeck captain. The
+/// ADR-033: a headless Claude Code run acting as the HiveKanban captain. The
 /// container sets these; the executor turns them into `--agents` (the
-/// captain's definition) and `--mcp-config` (HiveDeck's MCP endpoint), and
+/// captain's definition) and `--mcp-config` (HiveKanban's MCP endpoint), and
 /// strips them from the child's environment.
-pub const CAPTAIN_AGENTS_ENV: &str = "HIVEDECK_CLAUDE_CAPTAIN_AGENTS";
-pub const CAPTAIN_MCP_CONFIG_ENV: &str = "HIVEDECK_CLAUDE_CAPTAIN_MCP_CONFIG";
+pub const CAPTAIN_AGENTS_ENV: &str = "HIVEKANBAN_CLAUDE_CAPTAIN_AGENTS";
+pub const CAPTAIN_MCP_CONFIG_ENV: &str = "HIVEKANBAN_CLAUDE_CAPTAIN_MCP_CONFIG";
 
-/// Tools a captain may use without asking: HiveDeck's MCP tools plus
+/// Tools a captain may use without asking: HiveKanban's MCP tools plus
 /// read-only file tools, so it can look at screenshots you attach and at the
 /// project's code. In `-p` mode anything else that needs permission (edits,
 /// shell) is refused, which is what a captain wants.
-pub const CAPTAIN_ALLOWED_TOOLS: &str = "mcp__hivedeck,Read,Glob,Grep";
+pub const CAPTAIN_ALLOWED_TOOLS: &str = "mcp__hivekanban,Read,Glob,Grep";
 
 /// Extra flags for a captain run. Headless runs take the prompt on stdin, so
 /// nothing positional can be swallowed. The captain's `--mcp-config` is
@@ -931,17 +931,17 @@ impl ClaudeCodeHeaded {
 
 /// Build the `--settings` JSON that wires a `PreToolUse` **command** hook into a
 /// headed session, routing tool approvals through `hook_command` (e.g. a `curl`
-/// to hivedeck's headed-approval endpoint).
+/// to hivekanban's headed-approval endpoint).
 ///
 /// The matcher mirrors the corresponding headless [`ClaudeCode::get_hooks`] mode:
 /// - **plan** (`plan == true`): only `ExitPlanMode`/`AskUserQuestion` are gated —
 ///   everything else auto-runs (and `--permission-mode=plan` already blocks
 ///   mutations), so the operator answers plan questions / plan approval through
-///   hivedeck instead of the in-TUI prompt.
+///   hivekanban instead of the in-TUI prompt.
 /// - **approvals** (Supervised, `approvals == true && !plan`): the deny-list gates
 ///   everything except safe read-only tools, matching the headless "approvals" set.
 /// - **auto** (`!approvals && !plan`): only `AskUserQuestion` is gated so
-///   questionnaires still surface in hivedeck instead of stalling in tmux.
+///   questionnaires still surface in hivekanban instead of stalling in tmux.
 ///
 /// Returned as a value; the caller serializes it and passes it as the single
 /// argument to `--settings`.
@@ -1054,7 +1054,7 @@ impl ClaudeCode {
         let (program_path, mut args) = command_parts.into_resolved().await?;
         let captain = captain_args(env);
         if !captain.is_empty() {
-            // The captain only needs HiveDeck's tools; a profile-level
+            // The captain only needs HiveKanban's tools; a profile-level
             // skip-permissions would override that allowlist.
             args.retain(|a| a != "--dangerously-skip-permissions");
         }
@@ -2320,7 +2320,7 @@ impl ClaudeLogProcessor {
                             );
                         }
                     }
-                    Some("hivedeck_watchdog_error") => {
+                    Some("hivekanban_watchdog_error") => {
                         let content = summary
                             .clone()
                             .or(description.clone())
@@ -4792,7 +4792,7 @@ mod tests {
     #[test]
     fn headed_approval_settings_auto_mode_gates_only_ask_user_question() {
         // auto mode: only AskUserQuestion is gated so questionnaires surface in
-        // HiveDeck even when the terminal runs hidden.
+        // HiveKanban even when the terminal runs hidden.
         let settings =
             headed_approval_settings("curl -sS http://x/req --data-binary @-", false, false);
         let hook = &settings["hooks"]["PreToolUse"][0];
@@ -5479,7 +5479,7 @@ mod captain_args_tests {
             vec![
                 "--agents".to_string(),
                 "{\"a\":1}".to_string(),
-                "--allowedTools=mcp__hivedeck,Read,Glob,Grep".to_string(),
+                "--allowedTools=mcp__hivekanban,Read,Glob,Grep".to_string(),
             ]
         );
     }
@@ -5505,7 +5505,7 @@ mod captain_args_tests {
             vec![
                 "--agents".to_string(),
                 "{\"a\":1}".to_string(),
-                "--allowedTools=mcp__hivedeck,Read,Glob,Grep,mcp__codemap".to_string(),
+                "--allowedTools=mcp__hivekanban,Read,Glob,Grep,mcp__codemap".to_string(),
             ]
         );
     }

@@ -71,7 +71,7 @@ pub fn claude_route(
         // Claude Code from sending the user's own Anthropic credentials to it.
         (
             "ANTHROPIC_AUTH_TOKEN".to_string(),
-            "hivedeck-local".to_string(),
+            "hivekanban-local".to_string(),
         ),
     ];
     for (var, alias_role) in [
@@ -137,15 +137,15 @@ pub fn openai_compat_route(
             .flatten(),
         env: vec![
             ("OPENAI_BASE_URL".to_string(), v1_url.clone()),
-            ("OPENAI_API_KEY".to_string(), "hivedeck-local".to_string()),
+            ("OPENAI_API_KEY".to_string(), "hivekanban-local".to_string()),
             ("ANTHROPIC_BASE_URL".to_string(), v1_url),
             (
                 "ANTHROPIC_AUTH_TOKEN".to_string(),
-                "hivedeck-local".to_string(),
+                "hivekanban-local".to_string(),
             ),
             ("GOOGLE_GEMINI_BASE_URL".to_string(), root_url.clone()),
             ("GEMINI_API_BASE_URL".to_string(), root_url),
-            ("GEMINI_API_KEY".to_string(), "hivedeck-local".to_string()),
+            ("GEMINI_API_KEY".to_string(), "hivekanban-local".to_string()),
         ],
     })
 }

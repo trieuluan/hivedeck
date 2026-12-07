@@ -52,7 +52,7 @@ pub fn is_headless_shell_binary(path: &Path) -> bool {
 }
 
 pub fn locate_system_chromium() -> Option<PathBuf> {
-    if let Ok(raw) = std::env::var("HIVEDECK_CHROME_PATH") {
+    if let Ok(raw) = std::env::var("HIVEKANBAN_CHROME_PATH") {
         let trimmed = raw.trim();
         if trimmed == "__NONE__" {
             return None;

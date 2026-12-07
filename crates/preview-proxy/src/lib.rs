@@ -1264,7 +1264,7 @@ mod tests {
 
     #[test]
     fn test_mcp_agent_bridge_script_bundled() {
-        assert!(MCP_AGENT_BRIDGE_SCRIPT.contains("hivedeck-mcp-bridge"));
+        assert!(MCP_AGENT_BRIDGE_SCRIPT.contains("hivekanban-mcp-bridge"));
         assert!(MCP_AGENT_BRIDGE_SCRIPT.contains("export_state"));
     }
 }

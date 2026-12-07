@@ -167,7 +167,7 @@ fn valid_repo(repo: &str) -> bool {
 
 pub async fn catalog(Query(options): Query<Options>) -> Json<ApiResponse<Catalog>> {
     let mut repos = vec!["anthropics/claude-plugins-official".to_owned()];
-    if let Ok(extra) = std::env::var("HIVEDECK_CLAUDE_MARKETPLACES") {
+    if let Ok(extra) = std::env::var("HIVEKANBAN_CLAUDE_MARKETPLACES") {
         repos.extend(
             extra
                 .split(',')

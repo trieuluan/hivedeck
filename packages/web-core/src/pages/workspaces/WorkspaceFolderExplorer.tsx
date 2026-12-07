@@ -331,7 +331,7 @@ export function WorkspaceFolderExplorer({
                 onClick={(e) => {
                   e.stopPropagation();
                   window.dispatchEvent(
-                    new CustomEvent('hivedeck:insert-chat-markdown', {
+                    new CustomEvent('hivekanban:insert-chat-markdown', {
                       detail: {
                         workspaceId,
                         markdown: formatWorkspaceChatFileMention(node.path, {
@@ -468,7 +468,7 @@ export function WorkspaceFolderExplorer({
               type="button"
               onClick={() =>
                 window.dispatchEvent(
-                  new CustomEvent('hivedeck:open-quick-file-picker', {
+                  new CustomEvent('hivekanban:open-quick-file-picker', {
                     detail: { workspaceId },
                   })
                 )

@@ -3,9 +3,9 @@
 //! The owner installs skills, MCP servers, hooks and plugins for their own
 //! interactive use; a headless run loads all of them too, and each one costs
 //! prompt tokens (skill and tool descriptions) or time (hooks) on every turn.
-//! HiveDeck never hardcodes which ones to cut: it lists what each CLI has
+//! HiveKanban never hardcodes which ones to cut: it lists what each CLI has
 //! installed ([`inventory`]) and lets the owner switch items off for
-//! HiveDeck's headless runs only ([`ExtensionPrefs`]). Nothing here edits the
+//! HiveKanban's headless runs only ([`ExtensionPrefs`]). Nothing here edits the
 //! CLI's own config; the choices are applied as per-run flags.
 
 use std::{
@@ -84,7 +84,7 @@ pub struct ExtensionPrefs {
     pub clis: BTreeMap<String, CliExtensionPrefs>,
 }
 
-/// The CLIs HiveDeck knows how to inventory and control.
+/// The CLIs HiveKanban knows how to inventory and control.
 pub const SUPPORTED_CLIS: [&str; 11] = [
     "CLAUDE_CODE",
     "CODEX",
@@ -159,11 +159,11 @@ pub struct InstalledItem {
     pub description: Option<String>,
     /// Where it was found (a path or config file), for the owner's reference.
     pub source: String,
-    /// Whether HiveDeck can switch it off for this CLI.
+    /// Whether HiveKanban can switch it off for this CLI.
     pub toggleable: bool,
 }
 
-/// What one CLI has installed, as HiveDeck can see it.
+/// What one CLI has installed, as HiveKanban can see it.
 #[derive(Debug, Clone, Serialize, TS)]
 pub struct CliInventory {
     pub cli: String,
@@ -595,7 +595,7 @@ fn front_matter(text: &str) -> (Option<String>, Option<String>) {
 // ---------------------------------------------------------------------------
 
 /// Extra flags for a headless Claude Code run. `extra_mcp` is a JSON
-/// `--mcp-config` the run adds on its own (the captain's HiveDeck server);
+/// `--mcp-config` the run adds on its own (the captain's HiveKanban server);
 /// it is folded in so a strict MCP config still includes it.
 pub fn claude_args(
     prefs: &CliExtensionPrefs,
@@ -771,7 +771,7 @@ pub fn codex_config_overrides(prefs: &CliExtensionPrefs) -> Vec<(String, Value)>
     let mut out: Vec<(String, Value)> = prefs
         .disabled_mcp
         .iter()
-        .filter(|name| name.as_str() != "hivedeck")
+        .filter(|name| name.as_str() != "hivekanban")
         .map(|name| {
             (
                 format!("mcp_servers.{}.enabled", toml_key_segment(name)),
@@ -897,7 +897,7 @@ mod tests {
             "mcpServers": { "noisy": {"command": "a"}, "kept": {"command": "b"} },
             "projects": { "/repo": { "mcpServers": { "proj": {"command": "c"} } } }
         });
-        let captain = r#"{"mcpServers":{"hivedeck":{"type":"http","url":"u"}}}"#;
+        let captain = r#"{"mcpServers":{"hivekanban":{"type":"http","url":"u"}}}"#;
         let args = claude_args_with(
             &prefs,
             &claude_json,
@@ -919,7 +919,7 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            ["hivedeck", "kept", "proj"]
+            ["hivekanban", "kept", "proj"]
                 .map(String::from)
                 .into_iter()
                 .collect()
@@ -931,7 +931,7 @@ mod tests {
         let mut prefs = CliExtensionPrefs::default();
         prefs.disabled_mcp.insert("probe".into());
         let installed = serde_json::json!({"mcpServers": {"probe": {"command": "old"}}});
-        let run = r#"{"mcpServers":{"probe":{"command":"new"},"hivedeck":{"url":"local"},"other":{"command":"other"}}}"#;
+        let run = r#"{"mcpServers":{"probe":{"command":"new"},"hivekanban":{"url":"local"},"other":{"command":"other"}}}"#;
         let args = claude_args_with(
             &prefs,
             &installed,
@@ -946,7 +946,7 @@ mod tests {
         let config: Value = serde_json::from_str(config).unwrap();
         assert!(args.contains(&"--strict-mcp-config".to_string()));
         assert_eq!(config["mcpServers"]["probe"]["command"], "new");
-        assert!(config["mcpServers"].get("hivedeck").is_some());
+        assert!(config["mcpServers"].get("hivekanban").is_some());
         assert!(config["mcpServers"].get("other").is_some());
     }
 
@@ -1006,7 +1006,7 @@ mod tests {
     fn codex_overrides_never_disable_the_captain_server() {
         let mut prefs = CliExtensionPrefs::default();
         prefs.disabled_mcp.insert("node_repl".into());
-        prefs.disabled_mcp.insert("hivedeck".into());
+        prefs.disabled_mcp.insert("hivekanban".into());
         prefs
             .disabled_plugins
             .insert("codex-app-tools@openai-bundled".into());

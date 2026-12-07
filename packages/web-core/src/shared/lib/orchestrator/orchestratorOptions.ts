@@ -1,7 +1,7 @@
-// The orchestrator is HiveDeck's own captain (ADR-030): a headed Claude Code
-// session launched with `--agent hivedeck-captain`, whose instructions ship in
+// The orchestrator is HiveKanban's own captain (ADR-030): a headed Claude Code
+// session launched with `--agent hivekanban-captain`, whose instructions ship in
 // this repo (`assets/captain/captain.md`, overridable at
-// `~/.hivedeck/captain.md`) and whose MCP tools come from this backend's
+// `~/.hivekanban/captain.md`) and whose MCP tools come from this backend's
 // `/mcp` endpoint — see `orchestrator_executor_config` in
 // crates/server/src/routes/workspaces/create.rs. The `/loop` body this file
 // composes is only the SHORT per-tick pointer; the behavior lives in
@@ -75,7 +75,7 @@ export const ORCHESTRATOR_LOOP_INTERVAL = '5m';
 
 /**
  * Compose the `/loop`-wrapped spawn prompt for the captain session
- * (`claude --agent hivedeck-captain`). It arms the timer at
+ * (`claude --agent hivekanban-captain`). It arms the timer at
  * {@link ORCHESTRATOR_LOOP_INTERVAL} with a SHORT per-tick pointer; the full
  * behavior (owner first, watch, dispatch, plan, report) lives in
  * `assets/captain/captain.md`, so `/loop` can re-submit the pointer each tick
@@ -88,7 +88,7 @@ export function composeOrchestratorPrompt(
   enabledIds: ReadonlySet<string>
 ): string {
   const base =
-    `/loop ${ORCHESTRATOR_LOOP_INTERVAL} Run one tick as the HiveDeck captain, ` +
+    `/loop ${ORCHESTRATOR_LOOP_INTERVAL} Run one tick as the HiveKanban captain, ` +
     `following your instructions in order: owner messages first, then watch ` +
     `active cards, dispatch from Todo, plan new goals, and end with your report.`;
   const picked = ORCHESTRATOR_DIRECTIVES.filter((d) => enabledIds.has(d.id));

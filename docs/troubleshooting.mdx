@@ -1,6 +1,6 @@
 ---
 title: "Troubleshooting"
-description: "Common issues and solutions when using HiveDeck"
+description: "Common issues and solutions when using HiveKanban"
 ---
 
 ## Agent Reports Empty Codebase
@@ -24,14 +24,14 @@ If you need more detailed logs to help debug an issue, you can enable debug-leve
 **Usage:**
 
 ```bash
-RUST_LOG=debug npx hivedeck
+RUST_LOG=debug npx hivekanban
 ```
 
 This will provide verbose logging output that can help identify the root cause of issues.
 
 ## DANGER: Wiping Your Database 
 
-If you encounter irrecoverable errors and need to completely wipe your HiveDeck database, you can delete the application data directory for your operating system. 
+If you encounter irrecoverable errors and need to completely wipe your HiveKanban database, you can delete the application data directory for your operating system. 
 
 <Warning>
 This action is irreversible and will result in the loss of ALL your tasks and settings. Make sure to back up any important information before proceeding.
@@ -42,23 +42,23 @@ This action is irreversible and will result in the loss of ALL your tasks and se
 <Tabs>
 <Tab title="macOS">
 ```bash
-~/Library/Application Support/dev.hivedeck.app/
+~/Library/Application Support/dev.hivekanban.app/
 ```
 </Tab>
 
 <Tab title="Linux">
 ```bash
-~/.local/share/hivedeck/
+~/.local/share/hivekanban/
 ```
 </Tab>
 
 <Tab title="Windows">
 ```
-%APPDATA%\bloop\hivedeck\
+%APPDATA%\bloop\hivekanban\
 ```
 
-Typically: `C:\Users\<username>\AppData\Roaming\bloop\hivedeck\`
+Typically: `C:\Users\<username>\AppData\Roaming\bloop\hivekanban\`
 </Tab>
 </Tabs>
 
-After deleting the application data directory, restart HiveDeck to reset with an empty database and default settings.
+After deleting the application data directory, restart HiveKanban to reset with an empty database and default settings.

@@ -555,7 +555,7 @@ body.dnd-dragging * {
   cursor: grabbing !important;
 }
 
-/* HiveDeck signature 2A + 2C "Hex Beacon Sonar" live status indicator */
+/* HiveKanban signature 2A + 2C "Hex Beacon Sonar" live status indicator */
 @keyframes hd-hex-orbit {
   from {
     transform: rotate(0deg);

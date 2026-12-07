@@ -90,7 +90,7 @@ export const useUniversalPlanStore = create<UniversalPlanState>()(
       },
     }),
     {
-      name: 'hivedeck:universal-plan-mode',
+      name: 'hivekanban:universal-plan-mode',
       partialize: (state) => ({
         planModeByWorkspace: state.planModeByWorkspace,
         previousPolicyByWorkspace: state.previousPolicyByWorkspace,

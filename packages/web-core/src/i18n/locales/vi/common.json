@@ -442,7 +442,7 @@
     "projectsGuide": {
       "intro": {
         "title": "Chào mừng",
-        "content": "Chào mừng bạn đến với HiveDeck. Đọc các mục trợ giúp trong bảng này để hiểu cách hoạt động, rồi tạo issue đầu tiên. Bạn có thể mở lại trợ giúp hoặc gửi góp ý bất cứ lúc nào từ thanh điều hướng."
+        "content": "Chào mừng bạn đến với HiveKanban. Đọc các mục trợ giúp trong bảng này để hiểu cách hoạt động, rồi tạo issue đầu tiên. Bạn có thể mở lại trợ giúp hoặc gửi góp ý bất cứ lúc nào từ thanh điều hướng."
       },
       "welcome": {
         "title": "Project",
@@ -686,7 +686,7 @@
     "filterFoldersAndFiles": "Lọc thư mục và file...",
     "goBack": "Quay lại",
     "goForward": "Tiến tới",
-    "hivedeckRunsAiCodingAgentsWith": "HiveDeck chạy các AI coding agent với",
+    "hivekanbanRunsAiCodingAgentsWith": "HiveKanban chạy các AI coding agent với",
     "implement": "Triển khai",
     "inTheFeatureWorktreeExecutingThe": "trong worktree của tính năng, làm lần lượt danh sách task theo thứ tự phụ thuộc. Các task đánh dấu",
     "inTheLiveWorkspace": "trong workspace đang chạy.",

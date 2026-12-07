@@ -20,7 +20,7 @@ export async function launchMcpOAuthFlow({
     );
     const popup = window.open(
       authorize_url,
-      'hivedeck_mcp_oauth',
+      'hivekanban_mcp_oauth',
       'width=540,height=720,menubar=no,toolbar=no,status=no'
     );
     if (!popup) {
@@ -49,7 +49,7 @@ export async function launchMcpOAuthFlow({
       if (
         event.data &&
         typeof event.data === 'object' &&
-        event.data.type === 'hivedeck-mcp-oauth-complete'
+        event.data.type === 'hivekanban-mcp-oauth-complete'
       ) {
         finish(Boolean(event.data.ok), event.data.error);
       }

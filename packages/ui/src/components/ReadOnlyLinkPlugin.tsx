@@ -4,10 +4,10 @@ import { $isLinkNode, LinkNode } from '@lexical/link';
 import { $getNodeByKey, $nodesOfType } from 'lexical';
 
 const ARTIFACT_FILE_URL_RE =
-  /^file:\/\/.*\/\.hivedeck\/artifacts\/([0-9a-fA-F-]{36})\/([^?#]+)(?:\?[^#]*)?(#.*)?$/;
+  /^file:\/\/.*\/\.(?:hivekanban|hivedeck)\/artifacts\/([0-9a-fA-F-]{36})\/([^?#]+)(?:\?[^#]*)?(#.*)?$/;
 
 /**
- * Rewrite local `file://.../.hivedeck/artifacts/<issueId>/<path>` links
+ * Rewrite local `file://.../.hivekanban/artifacts/<issueId>/<path>` links
  * into served `/api/issues/<issueId>/artifacts/file?path=...` URLs so
  * artifact links from agents are clickable in the browser.
  */
@@ -33,7 +33,7 @@ export function sanitizeHref(href?: string): string | undefined {
   const trimmed = href.trim();
   // Block dangerous protocols
   if (/^(javascript|vbscript|data):/i.test(trimmed)) return undefined;
-  // Rewrite local HiveDeck artifact file:// URLs to API file routes
+  // Rewrite local HiveKanban artifact file:// URLs to API file routes
   const rewrittenArtifact = rewriteArtifactFileHref(trimmed);
   if (rewrittenArtifact) return rewrittenArtifact;
   // Allow anchors and common relative forms (disabled unless they are app routes)
@@ -44,7 +44,7 @@ export function sanitizeHref(href?: string): string | undefined {
     trimmed.startsWith('/')
   )
     return trimmed;
-  // Allow https and local loopback http (HiveDeck / local dev previews)
+  // Allow https and local loopback http (HiveKanban / local dev previews)
   if (
     /^https:\/\//i.test(trimmed) ||
     /^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(trimmed)
@@ -92,7 +92,8 @@ function parseLineFragment(fragment?: string): {
   const lineEnd = match[2] ? Number.parseInt(match[2], 10) : undefined;
   return {
     lineStart: Number.isFinite(lineStart) ? lineStart : undefined,
-    lineEnd: lineEnd !== undefined && Number.isFinite(lineEnd) ? lineEnd : undefined,
+    lineEnd:
+      lineEnd !== undefined && Number.isFinite(lineEnd) ? lineEnd : undefined,
   };
 }
 
@@ -193,7 +194,9 @@ function applyReadOnlyLinkPolicy(
   }
 
   if (isClickableHref(safeHref)) {
-    const artifactInfo = onOpenArtifact ? parseArtifactHref(safeHref) : undefined;
+    const artifactInfo = onOpenArtifact
+      ? parseArtifactHref(safeHref)
+      : undefined;
     dom.setAttribute('href', safeHref);
     dom.setAttribute('target', '_blank');
     dom.setAttribute('rel', 'noopener noreferrer');
@@ -222,8 +225,8 @@ function applyReadOnlyLinkPolicy(
  * Plugin that handles link sanitization and security attributes in read-only mode.
  * - Blocks dangerous protocols (javascript:, vbscript:, data:)
  * - HTTPS, local loopback HTTP, and app/artifact routes: clickable with target="_blank"
- * - Artifact links open inside HiveDeck workbench/lightbox when `onOpenArtifact` is provided
- * - Workspace file:// links open inside HiveDeck workbench when `onOpenWorkspaceFile` is provided
+ * - Artifact links open inside HiveKanban workbench/lightbox when `onOpenArtifact` is provided
+ * - Workspace file:// links open inside HiveKanban workbench when `onOpenWorkspaceFile` is provided
  * - Other internal/relative links (./, ../, #): rendered but not clickable
  */
 export function ReadOnlyLinkPlugin({

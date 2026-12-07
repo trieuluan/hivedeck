@@ -182,7 +182,7 @@ async fn get_sound(Path(sound): Path<SoundFile>) -> Result<Response, ApiError> {
 }
 
 /// One CLI's installed skills/MCP/hooks/plugins plus the owner's choices
-/// for HiveDeck's headless runs (ADR-038).
+/// for HiveKanban's headless runs (ADR-038).
 #[derive(Debug, Serialize, TS)]
 pub struct AgentExtensionsEntry {
     pub inventory: executors::extensions::CliInventory,

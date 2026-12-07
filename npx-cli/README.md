@@ -1,13 +1,13 @@
-# HiveDeck
+# HiveKanban
 
 > A visual project management tool for developers that integrates with git repositories and coding agents like Claude Code and Amp.
 
 ## Quick Start
 
-Run HiveDeck instantly without installation:
+Run HiveKanban instantly without installation:
 
 ```bash
-npx hivedeck
+npx hivekanban
 ```
 
 This will launch the application locally and open it in your browser automatically.
@@ -15,15 +15,15 @@ This will launch the application locally and open it in your browser automatical
 Helpful entrypoints:
 
 ```bash
-npx hivedeck --help
-npx hivedeck --version
-npx hivedeck review --help
-npx hivedeck mcp --help
+npx hivekanban --help
+npx hivekanban --version
+npx hivekanban review --help
+npx hivekanban mcp --help
 ```
 
-## What is HiveDeck?
+## What is HiveKanban?
 
-HiveDeck is a modern project management tool designed specifically for developers. It helps you organize your coding projects with kanban-style task management while providing powerful integrations with git repositories and AI coding agents.
+HiveKanban is a modern project management tool designed specifically for developers. It helps you organize your coding projects with kanban-style task management while providing powerful integrations with git repositories and AI coding agents.
 
 ### ✨ Key Features
 
@@ -76,7 +76,7 @@ HiveDeck is a modern project management tool designed specifically for developer
 
 ## Core Functionality
 
-HiveDeck provides a complete project management experience with these key capabilities:
+HiveKanban provides a complete project management experience with these key capabilities:
 
 **Project Repository Management**
 
@@ -116,7 +116,7 @@ HiveDeck provides a complete project management experience with these key capabi
 
 ## Configuration
 
-HiveDeck supports customization through its configuration system:
+HiveKanban supports customization through its configuration system:
 
 - **Editor Integration**: Choose your preferred code editor
 - **Sound Notifications**: Customize completion sounds
@@ -176,7 +176,7 @@ HiveDeck supports customization through its configuration system:
 **Ready to supercharge your development workflow?**
 
 ```bash
-npx hivedeck
+npx hivekanban
 ```
 
 _Start managing your projects with the power of AI coding agents today!_

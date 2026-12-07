@@ -2,7 +2,7 @@
 //!
 //! 9router's own round-robin counts requests per combo, so a running agent
 //! session hops provider on every call and never hits a prompt cache. Here
-//! HiveDeck rotates per *session* instead: for a combo `coder = [a, b, c]`
+//! HiveKanban rotates per *session* instead: for a combo `coder = [a, b, c]`
 //! it keeps `coder-r1 = [a, b, c]`, `coder-r2 = [b, c, a]`, `coder-r3 =
 //! [c, a, b]` in 9router (all walked as `fallback`), and each agent session
 //! is pinned to one of them by its id. A session stays on one provider (warm
@@ -128,7 +128,7 @@ pub async fn sync(
     Ok(counts)
 }
 
-/// Delete every rotation combo HiveDeck created.
+/// Delete every rotation combo HiveKanban created.
 pub async fn remove_all(settings: &NineRouterSettings) -> Result<(), NineRouterError> {
     let client = management_client(settings)?;
     for c in client.combos().await? {

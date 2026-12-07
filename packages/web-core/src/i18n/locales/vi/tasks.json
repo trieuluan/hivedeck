@@ -541,7 +541,7 @@
   },
   "spawnOrchestrator": {
     "title": "Khởi động thuyền trưởng",
-    "description": "Khởi động thuyền trưởng của HiveDeck: một agent điều hành board theo vòng lặp — giao card Todo cho agent, theo dõi và gỡ vướng cho chúng, rồi chuyển việc đã xong sang In Review cho bạn. Nó chạy từ một thư mục cố định và làm việc với mọi project qua MCP. Chọn agent và các chỉ thị cho lần chạy này.",
+    "description": "Khởi động thuyền trưởng của HiveKanban: một agent điều hành board theo vòng lặp — giao card Todo cho agent, theo dõi và gỡ vướng cho chúng, rồi chuyển việc đã xong sang In Review cho bạn. Nó chạy từ một thư mục cố định và làm việc với mọi project qua MCP. Chọn agent và các chỉ thị cho lần chạy này.",
     "nameLabel": "Tên",
     "directivesLabel": "Chỉ thị",
     "existingRunning": "Thuyền trưởng đang chạy. Mở để dùng tiếp phiên đang chạy — nếu phiên đã kết thúc, một phiên mới sẽ tự khởi động.",
@@ -581,7 +581,7 @@
     "removing": "Đang xoá...",
     "agentLabel": "Agent làm thuyền trưởng",
     "runningOn": "Đang chạy trên {{agent}}.",
-    "runningOnLoop": "Đang chạy trên {{agent}}: HiveDeck đánh thức khi thẻ hoặc agent thay đổi, và mỗi {{minutes}} phút khi còn việc.",
+    "runningOnLoop": "Đang chạy trên {{agent}}: HiveKanban đánh thức khi thẻ hoặc agent thay đổi, và mỗi {{minutes}} phút khi còn việc.",
     "executorSelector": {
       "countChip": "{{shown}} / {{total}} executor",
       "searchPlaceholder": "Tìm theo tên hoặc enum...",
@@ -611,7 +611,7 @@
       "retry": "Thử lại",
       "summary": "{{total}} executor · {{supported}} hỗ trợ captain",
       "descriptions": {
-        "CLAUDE_CODE": "CLI Anthropic chạy nền, đọc project và gọi tool HiveDeck qua MCP.",
+        "CLAUDE_CODE": "CLI Anthropic chạy nền, đọc project và gọi tool HiveKanban qua MCP.",
         "CLAUDE_CODE_HEADED": "Claude Code chạy tương tác; không tự đánh thức khi board thay đổi.",
         "CODEX": "CLI OpenAI chạy nền, dùng định dạng tool Responses của OpenAI.",
         "OPENCODE": "SST OpenCode với provider OpenAI-compatible, linh hoạt cho local model.",
@@ -620,25 +620,25 @@
         "QWEN_CODE": "Qwen Code CLI; hỗ trợ endpoint OpenAI-compatible cho model nội bộ.",
         "COPILOT": "GitHub Copilot CLI; custom model qua BYOK và cấu hình provider.",
         "DROID": "Factory Droid; custom model nhận model và base URL riêng.",
-        "AMP": "Amp Code; server-side request không chạy trong loopback cục bộ của HiveDeck.",
+        "AMP": "Amp Code; server-side request không chạy trong loopback cục bộ của HiveKanban.",
         "CURSOR_AGENT": "Cursor Agent CLI; agent riêng, không hỗ trợ chế độ captain.",
         "ANTIGRAVITY": "Google Antigravity là IDE; không chạy như CLI captain."
       },
-      "fallbackSupported": "Chạy nền và hỗ trợ chế độ captain của HiveDeck.",
+      "fallbackSupported": "Chạy nền và hỗ trợ chế độ captain của HiveKanban.",
       "fallbackHeaded": "Hỗ trợ captain nhưng không tự chạy nền."
     },
     "agents": {
       "claude": {
         "label": "Claude Code",
-        "description": "Chạy nền; HiveDeck đánh thức nó khi thẻ hoặc agent thay đổi. Dùng được với mọi model trong combo planner."
+        "description": "Chạy nền; HiveKanban đánh thức nó khi thẻ hoặc agent thay đổi. Dùng được với mọi model trong combo planner."
       },
       "codex": {
         "label": "Codex",
-        "description": "Chạy nền; HiveDeck đánh thức nó khi thẻ hoặc agent thay đổi."
+        "description": "Chạy nền; HiveKanban đánh thức nó khi thẻ hoặc agent thay đổi."
       }
     },
     "titleProject": "Thuyền trưởng · {{name}}",
-    "codexModelNote": "Codex gọi tool của HiveDeck theo định dạng riêng của OpenAI: hãy để model OpenAI (cx/…) đứng đầu combo planner, hoặc chọn Claude Code. Model khác chỉ lập kế hoạch được chứ không thao tác được board."
+    "codexModelNote": "Codex gọi tool của HiveKanban theo định dạng riêng của OpenAI: hãy để model OpenAI (cx/…) đứng đầu combo planner, hoặc chọn Claude Code. Model khác chỉ lập kế hoạch được chứ không thao tác được board."
   },
   "linkPrToIssue": {
     "title": "Liên kết pull request",
@@ -672,7 +672,7 @@
     "acceptConfirmMessage": "Chuyển thẻ sang Done (không chạy git merge).",
     "merging": "Đang merge…",
     "confirmTitle": "Merge card này?",
-    "confirmMessage": "HiveDeck sẽ commit phần còn sót, rebase lên branch đích nếu cần, merge thay đổi, push branch, lưu trữ workspace và chuyển card sang Done.",
+    "confirmMessage": "HiveKanban sẽ commit phần còn sót, rebase lên branch đích nếu cần, merge thay đổi, push branch, lưu trữ workspace và chuyển card sang Done.",
     "confirm": "Merge & push",
     "workspaceKeptHint": "Workspace được giữ lại — có thể dọn sau ở nút Dọn đã xong.",
     "cleanupWorkspaceLabel": "Xoá luôn workspace và nhánh git",

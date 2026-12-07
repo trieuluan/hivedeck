@@ -385,7 +385,7 @@ export function notifyKanbanDrawerExpand(workspaceId: string): void {
     window.location?.pathname?.startsWith('/projects/')
   ) {
     window.dispatchEvent(
-      new CustomEvent('hivedeck:expand-full-workspace', {
+      new CustomEvent('hivekanban:expand-full-workspace', {
         detail: { workspaceId },
       })
     );

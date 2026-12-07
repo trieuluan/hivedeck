@@ -12,7 +12,7 @@ use tracing_subscriber::{EnvFilter, prelude::*};
 use utils::{assets::asset_dir, port_file::write_port_file_with_proxy};
 
 #[derive(Debug, Error)]
-pub enum HiveDeckError {
+pub enum HiveKanbanError {
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error(transparent)]
@@ -24,7 +24,7 @@ pub enum HiveDeckError {
 }
 
 #[tokio::main]
-async fn main() -> Result<(), HiveDeckError> {
+async fn main() -> Result<(), HiveKanbanError> {
     // Install rustls crypto provider before any TLS operations
     rustls::crypto::aws_lc_rs::default_provider()
         .install_default()

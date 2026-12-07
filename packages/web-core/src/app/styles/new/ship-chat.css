@@ -1,6 +1,6 @@
 /*
  * Chat surfaces (captain + workspace chats). Uses the app's own tokens so the
- * chat matches the rest of HiveDeck in light and dark; this file only sets
+ * chat matches the rest of HiveKanban in light and dark; this file only sets
  * reading rhythm, code blocks and a few component states.
  */
 .ship-chat {

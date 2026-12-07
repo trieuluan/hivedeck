@@ -2,7 +2,7 @@
 
 Ngày: 2026-11-19. Tiếp nối [native-llm-harness](native-llm-harness.md), [harness-selection](harness-selection.md), [executor-capability-matrix](executor-capability-matrix.md).
 
-**Kết luận:** **Không fork.** **Có gom bớt**: giữ 3 executor được hỗ trợ chính thức thay vì 11, và thêm **Pi** làm executor opt-in cho các model API key/9router và cho captain, sau khi có benchmark. Pi gọn nhất trong các CLI đã khảo sát (overhead khoảng 2k token so với 8–21k). Hệ extension của Pi cho HiveDeck chỉnh prompt, tool và approval mà không cần fork. Không thể gom về đúng *một* CLI mà không mất đường dùng subscription Claude.
+**Kết luận:** **Không fork.** **Có gom bớt**: giữ 3 executor được hỗ trợ chính thức thay vì 11, và thêm **Pi** làm executor opt-in cho các model API key/9router và cho captain, sau khi có benchmark. Pi gọn nhất trong các CLI đã khảo sát (overhead khoảng 2k token so với 8–21k). Hệ extension của Pi cho HiveKanban chỉnh prompt, tool và approval mà không cần fork. Không thể gom về đúng *một* CLI mà không mất đường dùng subscription Claude.
 
 ## 1. Overhead mỗi request: đo trên máy
 
@@ -18,7 +18,7 @@ Phương pháp: một server giả chạy cục bộ (`127.0.0.1`), chỉ ghi l�
 
 (*) Lệnh cài Pi vào scratchpad bị chặn, nên chưa đo Pi bằng cùng phương pháp. Số của Pi lấy từ source tag `v1.5.2` và hai phép đo độc lập: [Testdino](https://testdino.com/blog/harness-overhead-benchmark) đo 1.894 token, [Portkey](https://portkey.ai/blog/the-harness-tax/) đo khoảng 2.600. Hai nguồn này cũng đo Codex khoảng 15k và Claude Code khoảng 27k, khớp thứ hạng với bảng trên.
 
-Phần lớn overhead là **tool schema**, không phải system prompt. Với Claude Code, các tool HiveDeck không dùng (Cron*, Worktree, WebSearch, DesignSync…) chiếm khoảng 40 KB.
+Phần lớn overhead là **tool schema**, không phải system prompt. Với Claude Code, các tool HiveKanban không dùng (Cron*, Worktree, WebSearch, DesignSync…) chiếm khoảng 40 KB.
 
 ## 2. Overhead nhỏ hơn có làm rẻ hơn tương ứng không?
 
@@ -32,19 +32,19 @@ Không theo tỷ lệ 1:1. Từ request thứ 2, overhead nằm trong prefix đ�
 | OpenCode | 50,0% | $3,24 | 78% |
 
 - Pi rẻ hơn Codex khoảng **1,4 lần** mỗi lần pass, nhưng thấp hơn 2 task trên 30. Claude Code đắt bất thường, phần lớn vì cache hit thấp và context ban đầu to.
-- Nghiên cứu HarnessTax (Arena/Berkeley, 2026-09) cũng ghi nhận: đổi harness làm chất lượng chỉ lệch vài điểm, nhưng chi phí lệch tới 5 lần. Bảng xếp hạng đảo chiều theo task, model và phiên bản (leaderboard HF xếp Claude Code trên Codex). Đây là số liệu bên ngoài, chưa chạy lại trên các card HiveDeck.
+- Nghiên cứu HarnessTax (Arena/Berkeley, 2026-09) cũng ghi nhận: đổi harness làm chất lượng chỉ lệch vài điểm, nhưng chi phí lệch tới 5 lần. Bảng xếp hạng đảo chiều theo task, model và phiên bản (leaderboard HF xếp Claude Code trên Codex). Đây là số liệu bên ngoài, chưa chạy lại trên các card HiveKanban.
 - Với **subscription**, overhead không tính bằng tiền mà ăn vào **hạn mức**: request 21k token tiêu quota nhanh hơn request 2k. Vì vậy cắt tool của Claude Code vẫn đáng làm (mục 5).
 
-## 3. Pi ghép vào HiveDeck thế nào
+## 3. Pi ghép vào HiveKanban thế nào
 
 Nguồn: docs của repo `earendil-works/pi` (MIT, khoảng 123k sao, đẩy commit 2026-11-19, release `v1.5.2` ngày 2026-11-10).
 
-| Nhu cầu của HiveDeck | Pi | Ghi chú |
+| Nhu cầu của HiveKanban | Pi | Ghi chú |
 |---|---|---|
 | Điều khiển headless | `pi --mode rpc`: JSONL qua stdin/stdout, lệnh có `id`, stream event, `agent_settled` | Cùng kiểu với Codex app-server. Adapter Rust ước khoảng 3–5k dòng (OpenCode khoảng 5,5k, Codex khoảng 5,9k). |
-| Approval / question | **Không có approval sẵn.** Extension `permission-gate.ts` / `protected-paths.ts` gọi `ctx.ui.confirm/select`, RPC chuyển thành `extension_ui_request` ↔ `extension_ui_response` | Ánh xạ được sang approval service. HiveDeck phải tự viết và duy trì extension gate. |
+| Approval / question | **Không có approval sẵn.** Extension `permission-gate.ts` / `protected-paths.ts` gọi `ctx.ui.confirm/select`, RPC chuyển thành `extension_ui_request` ↔ `extension_ui_response` | Ánh xạ được sang approval service. HiveKanban phải tự viết và duy trì extension gate. |
 | Sandbox | Không có. Docs khuyên chạy trong container/VM | Giống OpenCode; worktree không phải ranh giới bảo mật. |
-| MCP (`hivedeck`) | Có sẵn: stdio và streamable HTTP, `~/.pi/agent/mcp.json`, tool `mcp__<server>__<tool>` | Không hỗ trợ SSE kiểu cũ. `/mcp` của HiveDeck là HTTP, cần thử end-to-end. |
+| MCP (`hivekanban`) | Có sẵn: stdio và streamable HTTP, `~/.pi/agent/mcp.json`, tool `mcp__<server>__<tool>` | Không hỗ trợ SSE kiểu cũ. `/mcp` của HiveKanban là HTTP, cần thử end-to-end. |
 | 9router | `models.json` với `baseUrl` và `api`: `openai-completions`, `openai-responses`, `anthropic-messages` | Cả 3 endpoint 9router đã probe thành công ([capability matrix](executor-capability-matrix.md)). |
 | Session / resume | File session dạng cây, `--session`, `--continue`, `--fork`, compaction tự động | Chưa kiểm tra resume sau lỗi. |
 | Chỉnh prompt và tool | `SYSTEM.md` / `APPEND_SYSTEM.md`, chọn tool, hook `before_agent_start`, extension TypeScript | **Đây là "nắm quyền" mà không cần fork.** |
@@ -63,7 +63,7 @@ Không, nếu muốn giữ subscription. Claude subscription chỉ dùng hợp l
 | Crew dùng gói Claude | **Claude Code** (giữ) | Đường subscription hợp lệ duy nhất. Cắt tool không dùng qua `--tools`/`--disallowedTools` để giảm khoảng 20k token mỗi request xuống gần mức 12k. |
 | Crew dùng gói ChatGPT | **Codex** (giữ) | Tương tự. Xem lại nếu xác minh được Pi + "Sign in with ChatGPT" là hợp lệ. |
 | Crew dùng API key / 9router (DeepSeek…) | **Pi** (mới, opt-in), hoặc OpenCode trong lúc chờ | Overhead thấp nhất, chi phí mỗi lần pass thấp nhất trong dữ liệu bên ngoài. |
-| Captain | **Pi** với tool tối thiểu + MCP `hivedeck` | Captain không cần shell hay edit. Pi cho tắt hết tool tích hợp, chỉ giữ MCP, prompt rất nhỏ. |
+| Captain | **Pi** với tool tối thiểu + MCP `hivekanban` | Captain không cần shell hay edit. Pi cho tắt hết tool tích hợp, chỉ giữ MCP, prompt rất nhỏ. |
 | Amp, Gemini, Cursor, Qwen, Copilot, Droid | **Ẩn khỏi UI** (giữ code) | Không CLI nào được cài trên máy; đây là phần phân tán không đem lại gì. |
 
 Kết quả là từ 11 executor còn 3 được hỗ trợ chính thức (Claude Code, Codex, Pi), cộng OpenCode giữ làm phương án dự phòng cho đến khi Pi qua benchmark.
@@ -72,12 +72,12 @@ Kết quả là từ 11 executor còn 3 được hỗ trợ chính thức (Claud
 
 1. **Cắt tool Claude Code (S):** truyền danh sách tool tối thiểu cho crew/captain headless. Đo lại kích thước request bằng server giả ở mục 1, rồi kiểm tra cache qua 9router. Lợi ích nhanh nhất, không đổi executor.
 2. **Ẩn executor không dùng (S):** ẩn khỏi UI, không xoá code. Ghi ADR.
-3. **Adapter Pi opt-in (M–L):** RPC client Rust, normalize log, extension permission-gate ánh xạ sang approval, `models.json` trỏ 9router, MCP `hivedeck`, resume. E2E như [opencode-9router-e2e](opencode-9router-e2e.md). Pin phiên bản.
+3. **Adapter Pi opt-in (M–L):** RPC client Rust, normalize log, extension permission-gate ánh xạ sang approval, `models.json` trỏ 9router, MCP `hivekanban`, resume. E2E như [opencode-9router-e2e](opencode-9router-e2e.md). Pin phiên bản.
 4. **Benchmark công bằng (M):** Pi, OpenCode và Codex cùng model `ds/deepseek-v4-pro`, cùng card và permission. Điều kiện chặn giữ nguyên như [benchmark-opencode-codex](benchmark-opencode-codex.md): credential riêng và trần chi phí 10 USD. Chỉ đổi mặc định cho vai trò API key khi Pi đạt ngưỡng owner duyệt.
 5. **Captain trên Pi (M):** sau card 3. So token mỗi lần thức dậy (wakeup) với captain headless Claude hiện tại.
 
 ## Giới hạn
 
 - Số đo mục 1 là một lần chạy, một prompt tầm thường, ước lượng ký tự/4. Pi chưa được đo trên máy.
-- Mục 2 dùng số liệu bên ngoài với model, task và phiên bản khác. Chưa có dữ liệu chất lượng trên card HiveDeck.
+- Mục 2 dùng số liệu bên ngoài với model, task và phiên bản khác. Chưa có dữ liệu chất lượng trên card HiveKanban.
 - Chưa kiểm chứng điều khoản subscription của OpenAI với Pi.

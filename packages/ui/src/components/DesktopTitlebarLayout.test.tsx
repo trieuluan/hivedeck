@@ -50,7 +50,7 @@ describe('DesktopSidebarHeader', () => {
 
 describe('DesktopTitlebar', () => {
   const baseProps = {
-    brand: <span>HIVE DECK</span>,
+    brand: <span>HIVE KANBAN</span>,
     isMacWindowed: true,
     isSidebarOpen: true,
     onToggleSidebar: vi.fn(),
@@ -65,7 +65,7 @@ describe('DesktopTitlebar', () => {
   it('omits sidebar toggle, Back/Forward, and short divider when hideNavigationCluster is true', () => {
     render(<DesktopTitlebar {...baseProps} hideNavigationCluster />);
 
-    expect(screen.getByText('HIVE DECK')).toBeTruthy();
+    expect(screen.getByText('HIVE KANBAN')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Hide Sidebar' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Forward' })).toBeNull();
@@ -364,7 +364,7 @@ describe('SidebarProjectCards accordion transitions', () => {
         projects={[
           {
             id: 'proj-1',
-            name: 'HiveDeck',
+            name: 'HiveKanban',
             sortOrder: 0,
             color: null,
             parentId: null,

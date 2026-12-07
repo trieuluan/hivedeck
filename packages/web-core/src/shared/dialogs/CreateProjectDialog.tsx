@@ -920,7 +920,7 @@ const CreateProjectDialogImpl = create<CreateProjectDialogProps>(
                               weight="bold"
                             />
                             <span>
-                              Khi bấm Tạo project, HiveDeck sẽ khởi tạo Git và lưu commit đầu tiên trên nhánh <code>main</code> (giữ nguyên toàn bộ file hiện có).
+                              Khi bấm Tạo project, HiveKanban sẽ khởi tạo Git và lưu commit đầu tiên trên nhánh <code>main</code> (giữ nguyên toàn bộ file hiện có).
                             </span>
                           </div>
                         )}

@@ -114,11 +114,11 @@ jobs:
 
       - name: Build (zigbuild)
         if: matrix.zig
-        run: cargo zigbuild --release --target ${{ matrix.target }} --bin server --bin hivedeck-mcp --bin review
+        run: cargo zigbuild --release --target ${{ matrix.target }} --bin server --bin hivekanban-mcp --bin review
 
       - name: Build (native)
         if: ${{ !matrix.zig }}
-        run: cargo build --release --target ${{ matrix.target }} --bin server --bin hivedeck-mcp --bin review
+        run: cargo build --release --target ${{ matrix.target }} --bin server --bin hivekanban-mcp --bin review
 
       # Package each binary as <base>-<platform>.zip, where the entry inside the
       # zip is the bare binary name the CLI extracts and runs.
@@ -129,12 +129,12 @@ jobs:
           set -euo pipefail
           T="${{ matrix.target }}"; P="${{ matrix.platform }}"
           mkdir -p dist-assets
-          cp "target/$T/release/server" hivedeck
-          zip -q "dist-assets/hivedeck-$P.zip" hivedeck && rm hivedeck
-          cp "target/$T/release/hivedeck-mcp" hivedeck-mcp
-          zip -q "dist-assets/hivedeck-mcp-$P.zip" hivedeck-mcp && rm hivedeck-mcp
-          cp "target/$T/release/review" hivedeck-review
-          zip -q "dist-assets/hivedeck-review-$P.zip" hivedeck-review && rm hivedeck-review
+          cp "target/$T/release/server" hivekanban
+          zip -q "dist-assets/hivekanban-$P.zip" hivekanban && rm hivekanban
+          cp "target/$T/release/hivekanban-mcp" hivekanban-mcp
+          zip -q "dist-assets/hivekanban-mcp-$P.zip" hivekanban-mcp && rm hivekanban-mcp
+          cp "target/$T/release/review" hivekanban-review
+          zip -q "dist-assets/hivekanban-review-$P.zip" hivekanban-review && rm hivekanban-review
           ls -la dist-assets
 
       - name: Package (windows)
@@ -143,15 +143,15 @@ jobs:
         run: |
           $T = "${{ matrix.target }}"; $P = "${{ matrix.platform }}"
           New-Item -ItemType Directory -Force -Path dist-assets | Out-Null
-          Copy-Item "target/$T/release/server.exe" "hivedeck.exe"
-          Compress-Archive -Force -Path "hivedeck.exe" -DestinationPath "dist-assets/hivedeck-$P.zip"
-          Remove-Item "hivedeck.exe"
-          Copy-Item "target/$T/release/hivedeck-mcp.exe" "hivedeck-mcp.exe"
-          Compress-Archive -Force -Path "hivedeck-mcp.exe" -DestinationPath "dist-assets/hivedeck-mcp-$P.zip"
-          Remove-Item "hivedeck-mcp.exe"
-          Copy-Item "target/$T/release/review.exe" "hivedeck-review.exe"
-          Compress-Archive -Force -Path "hivedeck-review.exe" -DestinationPath "dist-assets/hivedeck-review-$P.zip"
-          Remove-Item "hivedeck-review.exe"
+          Copy-Item "target/$T/release/server.exe" "hivekanban.exe"
+          Compress-Archive -Force -Path "hivekanban.exe" -DestinationPath "dist-assets/hivekanban-$P.zip"
+          Remove-Item "hivekanban.exe"
+          Copy-Item "target/$T/release/hivekanban-mcp.exe" "hivekanban-mcp.exe"
+          Compress-Archive -Force -Path "hivekanban-mcp.exe" -DestinationPath "dist-assets/hivekanban-mcp-$P.zip"
+          Remove-Item "hivekanban-mcp.exe"
+          Copy-Item "target/$T/release/review.exe" "hivekanban-review.exe"
+          Compress-Archive -Force -Path "hivekanban-review.exe" -DestinationPath "dist-assets/hivekanban-review-$P.zip"
+          Remove-Item "hivekanban-review.exe"
 
       - uses: actions/upload-artifact@v4
         with:

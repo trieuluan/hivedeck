@@ -69,7 +69,7 @@ export const useDismissedProcessesStore = create<DismissedProcessesState>()(
       },
     }),
     {
-      name: 'hivedeck:dismissed-processes',
+      name: 'hivekanban:dismissed-processes',
       partialize: (state) => ({
         dismissedByWorkspace: state.dismissedByWorkspace,
       }),

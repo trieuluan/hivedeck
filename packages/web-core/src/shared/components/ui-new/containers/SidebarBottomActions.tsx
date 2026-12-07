@@ -21,12 +21,12 @@ export function SidebarRailHeader() {
     <button
       type="button"
       onClick={() => appNavigation.goToRoot()}
-      title="HiveDeck"
+      title="HiveKanban"
       className="group flex flex-col items-center gap-1 rounded-lg p-1 transition-transform hover:scale-105 focus:outline-none"
     >
       <img
-        src="/hivedeck-mark.png"
-        alt="HiveDeck"
+        src="/hivekanban-mark.png"
+        alt="HiveKanban"
         className="size-8 rounded-lg object-cover ring-1 ring-border/70"
       />
     </button>

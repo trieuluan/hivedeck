@@ -1,18 +1,18 @@
-# Nghiên cứu: HiveDeck có nên tự gọi LLM API?
+# Nghiên cứu: HiveKanban có nên tự gọi LLM API?
 
 Ngày: 2026-11-19
 
-**Kết luận:** Khả thi, nhưng **chưa nên thay CLI bằng harness tự viết**. Chọn **D: giữ executor hiện tại, chuẩn hoá hợp đồng và trải nghiệm**. HiveDeck đã gom điều phối về một nơi; viết lại coding agent sẽ chuyển gánh nặng bảo mật, chất lượng và vận hành sang dự án. SDK không nhất thiết loại bỏ tiến trình CLI. Chỉ thử API trực tiếp khi có nhu cầu cụ thể mà executor hiện tại không đáp ứng và có ngân sách riêng.
+**Kết luận:** Khả thi, nhưng **chưa nên thay CLI bằng harness tự viết**. Chọn **D: giữ executor hiện tại, chuẩn hoá hợp đồng và trải nghiệm**. HiveKanban đã gom điều phối về một nơi; viết lại coding agent sẽ chuyển gánh nặng bảo mật, chất lượng và vận hành sang dự án. SDK không nhất thiết loại bỏ tiến trình CLI. Chỉ thử API trực tiếp khi có nhu cầu cụ thể mà executor hiện tại không đáp ứng và có ngân sách riêng.
 
 ## 1. Hiện trạng
 
 - `crates/executors/src/executors/mod.rs` định nghĩa `CodingAgent` và `StandardCodingAgentExecutor`: `CLAUDE_CODE`, `CLAUDE_CODE_HEADED`, `CODEX`, `OPENCODE`, `OPENCODE_HEADED`, `AMP`, `GEMINI`, `CURSOR_AGENT` (alias `CURSOR`), `QWEN_CODE`, `COPILOT`, `DROID`; `QA_MOCK` chỉ có với feature `qa-mode`. Hợp đồng gồm chạy ban đầu, follow-up và chuẩn hoá log; không đồng nghĩa mọi executor hỗ trợ cùng tính năng.
 - Claude: `crates/executors/src/executors/claude.rs`, `claude/client.rs`, `claude/protocol.rs`. Headless chạy `claude` với `stream-json` hai chiều; headed chạy tương tác qua tmux. Quyền có thể qua `--permission-prompt-tool=stdio` và hooks; headed xử lý khác. Session ID và `--resume` gắn với Claude. Tùy cấu hình có thể bỏ qua permission: không mặc định suy ra mọi lượt đều được duyệt.
 - Codex: `crates/executors/src/executors/codex.rs`, `codex/client.rs`, `codex/jsonrpc.rs`, `codex/normalize_logs.rs`. Chạy `codex app-server`, giao tiếp JSON-RPC qua stdio; thread/turn, sandbox và approval gắn với giao thức Codex. Session resume phụ thuộc thread và dữ liệu của Codex, không chuyển nguyên vẹn sang provider khác.
-- OpenCode: `crates/executors/src/executors/opencode.rs`, `opencode/sdk.rs`, `opencode/normalize_logs.rs`. HiveDeck khởi chạy **OpenCode server**, gọi HTTP, nhận sự kiện SSE `/event`, tạo hoặc resume session; adapter chuyển permission và question sang approval service. Đây không phải client LLM native trong tiến trình HiveDeck. Headed có đường chạy tương tác riêng.
+- OpenCode: `crates/executors/src/executors/opencode.rs`, `opencode/sdk.rs`, `opencode/normalize_logs.rs`. HiveKanban khởi chạy **OpenCode server**, gọi HTTP, nhận sự kiện SSE `/event`, tạo hoặc resume session; adapter chuyển permission và question sang approval service. Đây không phải client LLM native trong tiến trình HiveKanban. Headed có đường chạy tương tác riêng.
 - Log: adapter đọc output/sự kiện riêng, chuẩn hoá thành entry và JSON patch qua `crates/executors/src/logs/`; `crates/services/src/services/container.rs` quản lý `MsgStore` và gọi `normalize_logs`. Các client có logic riêng cho delta, trạng thái tool, lỗi và session; không thể thay stream JSON của từng CLI bằng stream token thô mà vẫn giữ UI.
 - Approval/câu hỏi: `crates/executors/src/approvals.rs` định nghĩa service chung; `crates/executors/src/executors/claude/client.rs`, `codex/client.rs`, `opencode/sdk.rs` ánh xạ request và response theo từng protocol. Tính năng, policy và đường headed khác nhau; cần kiểm tra từng adapter, không hứa parity.
-- MCP: `crates/executors/src/mcp_config.rs` chuyển cấu hình sang schema từng agent; `executors/mod.rs` chọn nơi lưu; Codex có cấu hình MCP riêng, OpenCode dùng `mcp`, Claude dùng schema tương ứng. Runtime CLI/server vẫn là MCP client thực thi tool. HiveDeck còn cung cấp MCP cho agent; xem `docs/ADR/ADR-023-mcp-card-tool-surface.md`.
+- MCP: `crates/executors/src/mcp_config.rs` chuyển cấu hình sang schema từng agent; `executors/mod.rs` chọn nơi lưu; Codex có cấu hình MCP riêng, OpenCode dùng `mcp`, Claude dùng schema tương ứng. Runtime CLI/server vẫn là MCP client thực thi tool. HiveKanban còn cung cấp MCP cho agent; xem `docs/ADR/ADR-023-mcp-card-tool-surface.md`.
 - Phụ thuộc CLI không chỉ ở lệnh spawn: còn protocol, format log, permission, session store, tool, cấu hình, đăng nhập và version. `crates/executors/src/executor_discovery.rs`, `command.rs`, `profile.rs`, `extensions.rs` cùng `docs/ADR/ADR-038-per-cli-extension-controls.md` cho thấy các điểm tích hợp bổ sung. `docs/ADR/ADR-026-embedded-9router.md` và `docs/ADR/ADR-042-provider-spend.md` mô tả routing/spend hiện có; 9router không thay coding-agent harness.
 
 ## 2. Phải tự xây lại gì?
@@ -32,7 +32,7 @@ S/M/L là độ lớn tương đối, không phải cam kết lịch: S vài ng�
 | Ảnh và tệp | Kiểm tra MIME/kích thước, chuyển ảnh, đính kèm, giới hạn model, tránh lộ dữ liệu | M |
 | Chất lượng và bảo trì | System prompts, `AGENTS.md`, skills, subagent, hành vi Git, eval hồi quy thực tế, cập nhật API và vá bảo mật | L liên tục |
 
-PoC một provider với vài tool có thể nhỏ hơn đáng kể; **không** chứng minh tương đương Claude/Codex về an toàn, resume hay chất lượng. API/SDK có thể cung cấp một số khả năng, nhưng kiểm thử và chính sách tích hợp vẫn thuộc HiveDeck.
+PoC một provider với vài tool có thể nhỏ hơn đáng kể; **không** chứng minh tương đương Claude/Codex về an toàn, resume hay chất lượng. API/SDK có thể cung cấp một số khả năng, nhưng kiểm thử và chính sách tích hợp vẫn thuộc HiveKanban.
 
 ## 3. Chi phí và xác thực
 
@@ -45,9 +45,9 @@ PoC một provider với vài tool có thể nhỏ hơn đáng kể; **không** 
 
 | Phương án | Ưu | Nhược |
 | --- | --- | --- |
-| A. Harness tự viết, API trực tiếp | Toàn quyền UX, tool, routing và quan sát; không cần CLI vendor | Chi phí token riêng; toàn bộ mục 2 là trách nhiệm HiveDeck; rủi ro bảo mật và chất lượng; khóa vào thay đổi API |
+| A. Harness tự viết, API trực tiếp | Toàn quyền UX, tool, routing và quan sát; không cần CLI vendor | Chi phí token riêng; toàn bộ mục 2 là trách nhiệm HiveKanban; rủi ro bảo mật và chất lượng; khóa vào thay đổi API |
 | B. Agent SDK | Giảm công xây loop/tool; tận dụng runtime chính thức | Không nhất thiết in-process hoặc không CLI: [Codex TypeScript SDK bọc CLI](https://github.com/openai/codex/blob/main/sdk/typescript/README.md); [Python SDK dùng app-server subprocess](https://github.com/openai/codex/blob/main/sdk/python/src/openai_codex/client.py). Tích hợp Rust có thể cần bridge; kiểm tra auth, phí, lifecycle và tính năng từng SDK, không mặc định dùng subscription |
-| C. OpenCode đa provider làm mặc định | Một giao diện agent cho nhiều provider; HiveDeck đã có adapter HTTP/SSE | Vẫn phụ thuộc server/process và release OpenCode; mất hoặc khác tính năng đặc thù Claude/Codex, auth và quota theo provider; cần benchmark trước khi đổi mặc định |
+| C. OpenCode đa provider làm mặc định | Một giao diện agent cho nhiều provider; HiveKanban đã có adapter HTTP/SSE | Vẫn phụ thuộc server/process và release OpenCode; mất hoặc khác tính năng đặc thù Claude/Codex, auth và quota theo provider; cần benchmark trước khi đổi mặc định |
 | D. Giữ executor, chuẩn hoá lớp chung | Giữ subscription và khả năng riêng theo luồng được hỗ trợ; ít rủi ro; giảm phân tán trong UX | Vẫn cài, cập nhật và xử lý khác biệt CLI; không có một runtime native thống nhất |
 
 SDK là giao diện lập trình, không đồng nghĩa runtime nhúng. Không so sánh chi phí B như một loại billing cố định: phụ thuộc SDK, credential và provider thực tế.

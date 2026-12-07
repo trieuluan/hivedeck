@@ -1,6 +1,6 @@
-# hivedeck-telegram-bridge
+# hivekanban-telegram-bridge
 
-A **send-only** daemon that streams hivedeck coding-agent escalations to a
+A **send-only** daemon that streams hivekanban coding-agent escalations to a
 Telegram supergroup, so blocked agents can be unblocked remotely (by a human or
 the PM agent). Part of the automation layer — see `../../automation/README.md`.
 

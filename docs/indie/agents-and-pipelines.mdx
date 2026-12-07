@@ -107,7 +107,7 @@ it a second time.
 
 <Note>
 Bundled pipeline files are seeded once per filename and tracked in a
-`.seed-manifest.json` file inside `~/.hivedeck/pipelines/` (invisible to
+`.seed-manifest.json` file inside `~/.hivekanban/pipelines/` (invisible to
 the Settings pipeline list). When a bundled pipeline gains a new stage, or a
 new pipeline ships, an existing pipelines directory picks up exactly the new
 file or stage automatically on the next backend start — you no longer need to
@@ -148,14 +148,14 @@ honest.
 </CardGroup>
 
 <Note>
-The crew is delivered as the `hivedeck` Claude Code plugin, which links to
+The crew is delivered as the `hivekanban` Claude Code plugin, which links to
 the `sombrax-codex` plugin for the review stages and the `sombrax-telegram` plugin
 for fan-out. See [Claude Code plugins & skills](/integrations/claude-code-plugins).
 </Note>
 
 The Product agent can also attach a pipeline when it files a card — say "create
 a card and put it through Async Fable" and it reads the pipelines directly from
-`~/.hivedeck/pipelines/*.toml` and composes the same `## Pipeline` block into
+`~/.hivekanban/pipelines/*.toml` and composes the same `## Pipeline` block into
 the card description that the New Issue dialog would, defaulting to each
 pipeline's `default_enabled` stages unless you name specific ones. It only adds
 the Orchestrate stage when you explicitly ask for the card to be executed or

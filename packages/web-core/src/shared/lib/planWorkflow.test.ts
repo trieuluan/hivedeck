@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   getPlanWorkflowMeta,
-  isHivedeckArtifactFilePath,
+  isHivekanbanArtifactFilePath,
   isPlanArtifactPath,
 } from './planWorkflow';
 
@@ -53,19 +53,19 @@ describe('planWorkflow', () => {
     expect(isPlanArtifactPath('README.md')).toBe(false);
   });
 
-  it('recognizes HiveDeck artifact files separately from repo source files', () => {
-    expect(isHivedeckArtifactFilePath('plan.md')).toBe(true);
-    expect(isHivedeckArtifactFilePath('mockup.html')).toBe(true);
+  it('recognizes HiveKanban artifact files separately from repo source files', () => {
+    expect(isHivekanbanArtifactFilePath('plan.md')).toBe(true);
+    expect(isHivekanbanArtifactFilePath('mockup.html')).toBe(true);
     expect(
-      isHivedeckArtifactFilePath(
-        '/Users/louis/.hivedeck/artifacts/p1/i1/mockup-desktop-1440.png'
+      isHivekanbanArtifactFilePath(
+        '/Users/louis/.hivekanban/artifacts/p1/i1/mockup-desktop-1440.png'
       )
     ).toBe(true);
     expect(
-      isHivedeckArtifactFilePath('$HIVEDECK_ARTIFACTS_DIR/mockup.html')
+      isHivekanbanArtifactFilePath('$HIVEKANBAN_ARTIFACTS_DIR/mockup.html')
     ).toBe(true);
-    expect(isHivedeckArtifactFilePath('desktop/ui/app.js')).toBe(false);
-    expect(isHivedeckArtifactFilePath('src/components/MockupView.tsx')).toBe(
+    expect(isHivekanbanArtifactFilePath('desktop/ui/app.js')).toBe(false);
+    expect(isHivekanbanArtifactFilePath('src/components/MockupView.tsx')).toBe(
       false
     );
   });

@@ -4,7 +4,7 @@
 //! 9router accepts an `x-9r-cli-token` header on every `/api/*` route. Its
 //! own CLI derives the token on the same machine as
 //! `sha256(machine-id + "9r-cli-auth" + cli-secret)[..16]` from two files in
-//! 9router's data dir. HiveDeck does the same, only after the user opts in
+//! 9router's data dir. HiveKanban does the same, only after the user opts in
 //! (`NineRouterSettings::allow_management`), and only talks to loopback.
 //! The token is never stored, logged or sent anywhere else.
 
@@ -24,7 +24,7 @@ pub enum ApiError {
         "9router's CLI credentials were not found in {0}; start 9router once so it creates them"
     )]
     MissingCredentials(String),
-    #[error("9router rejected HiveDeck's CLI token (HTTP {0})")]
+    #[error("9router rejected HiveKanban's CLI token (HTTP {0})")]
     Unauthorized(u16),
     #[error("9router API error (HTTP {status}): {message}")]
     Http { status: u16, message: String },

@@ -222,7 +222,7 @@ impl MimoCode {
             let api_key = prepared
                 .get("OPENAI_API_KEY")
                 .cloned()
-                .unwrap_or_else(|| "hivedeck-local".to_string());
+                .unwrap_or_else(|| "hivekanban-local".to_string());
             let effective_model = self
                 .resolve_effective_model(&prepared)
                 .unwrap_or_else(|| "hiverouter/coder".to_string());

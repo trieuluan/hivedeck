@@ -29,7 +29,7 @@ import { useAppNavigation } from '@/shared/hooks/useAppNavigation';
 
 export type CaptainMode = 'dock' | 'slideup' | 'pinned';
 
-const STORAGE_PREFIX = 'hivedeck.captainColumn.';
+const STORAGE_PREFIX = 'hivekanban.captainColumn.';
 
 export function loadCaptainMode(projectId: string): CaptainMode {
   try {

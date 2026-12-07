@@ -9,7 +9,8 @@ use strum::IntoEnumIterator;
 
 use crate::executors::BaseCodingAgent;
 
-const HIVEDECK_EXCLUDES_HEADER: &str = "# HiveDeck dynamic CLI runtime excludes";
+const HIVEKANBAN_EXCLUDES_HEADER: &str = "# HiveKanban dynamic CLI runtime excludes";
+const LEGACY_HIVEDECK_EXCLUDES_HEADER: &str = "# HiveDeck dynamic CLI runtime excludes";
 const UNIVERSAL_RUNTIME_GLOBS: [&str; 4] = [
     "**/worktrees/agent-*",
     ".codemap/",
@@ -51,7 +52,8 @@ fn sync_ignore_file_lines(ignore_path: &Path, patterns: &[&str]) {
         return;
     }
 
-    let has_header = existing_lines.contains(HIVEDECK_EXCLUDES_HEADER);
+    let has_header = existing_lines.contains(HIVEKANBAN_EXCLUDES_HEADER)
+        || existing_lines.contains(LEGACY_HIVEDECK_EXCLUDES_HEADER);
     if let Some(parent) = ignore_path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -64,7 +66,7 @@ fn sync_ignore_file_lines(ignore_path: &Path, patterns: &[&str]) {
         if !updated.is_empty() {
             updated.push('\n');
         }
-        updated.push_str(HIVEDECK_EXCLUDES_HEADER);
+        updated.push_str(HIVEKANBAN_EXCLUDES_HEADER);
         updated.push('\n');
     }
     for pattern in missing {
@@ -584,7 +586,7 @@ mod tests {
         let exclude_contents = std::fs::read_to_string(&exclude_path).unwrap();
         assert!(exclude_contents.contains("*.tmp"));
         assert_eq!(
-            exclude_contents.matches(HIVEDECK_EXCLUDES_HEADER).count(),
+            exclude_contents.matches(HIVEKANBAN_EXCLUDES_HEADER).count(),
             1
         );
     }

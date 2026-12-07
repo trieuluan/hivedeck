@@ -1,8 +1,8 @@
 {
   "$schema": "https://mintlify.com/docs.json",
   "theme": "mint",
-  "name": "HiveDeck",
-  "description": "The independent, self-hosted fork of HiveDeck for a single-developer process — no team, no cloud, no auth.",
+  "name": "HiveKanban",
+  "description": "The independent, self-hosted fork of HiveKanban for a single-developer process — no team, no cloud, no auth.",
   "appearance": {
     "default": "light"
   },
@@ -21,7 +21,7 @@
   "navigation": {
     "groups": [
       {
-        "group": "HiveDeck",
+        "group": "HiveKanban",
         "pages": [
           "index",
           "indie/philosophy",
@@ -126,7 +126,7 @@
           "integrations/github-integration",
           "integrations/vscode-extension",
           "integrations/mcp-server-configuration",
-          "integrations/hivedeck-mcp-server"
+          "integrations/hivekanban-mcp-server"
         ]
       },
       {
@@ -146,7 +146,7 @@
     "links": [
       {
         "label": "GitHub",
-        "href": "https://github.com/trieuluan/hivedeck"
+        "href": "https://github.com/trieuluan/hivekanban"
       }
     ],
     "primary": {
@@ -179,7 +179,7 @@
   ],
   "footer": {
     "socials": {
-      "github": "https://github.com/trieuluan/hivedeck"
+      "github": "https://github.com/trieuluan/hivekanban"
     }
   }
 }

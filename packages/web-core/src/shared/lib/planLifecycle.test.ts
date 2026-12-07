@@ -231,12 +231,12 @@ describe('planLifecycle', () => {
     const entries: PatchTypeWithKey[] = [
       makeToolEntry('edit-plan', 'write_to_file', {
         action: 'file_edit',
-        path: '/Users/louis/.hivedeck/artifacts/p1/i1/plan.md',
+        path: '/Users/louis/.hivekanban/artifacts/p1/i1/plan.md',
         changes: [],
       }),
       makeToolEntry('edit-mockup', 'write_to_file', {
         action: 'file_edit',
-        path: '/Users/louis/.hivedeck/artifacts/p1/i1/mockup.html',
+        path: '/Users/louis/.hivekanban/artifacts/p1/i1/mockup.html',
         changes: [],
       }),
       makeToolEntry('cmd-shot', 'run_command', {

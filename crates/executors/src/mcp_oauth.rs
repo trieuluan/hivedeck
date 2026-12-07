@@ -191,7 +191,7 @@ pub fn extract_resource_metadata_url(www_authenticate: &str) -> Option<String> {
 fn build_http_client() -> Result<reqwest::Client, PluginError> {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
-        .user_agent("HiveDeck-MCP-OAuth/1.0")
+        .user_agent("HiveKanban-MCP-OAuth/1.0")
         .build()
         .map_err(|err| PluginError::BadRequest(format!("Failed to build HTTP client: {err}")))
 }
@@ -360,7 +360,7 @@ async fn register_dynamic_client(
     redirect_uri: &str,
 ) -> Result<(String, Option<String>), PluginError> {
     let payload = serde_json::json!({
-        "client_name": "HiveDeck",
+        "client_name": "HiveKanban",
         "redirect_uris": [redirect_uri],
         "grant_types": ["authorization_code", "refresh_token"],
         "response_types": ["code"],
@@ -920,7 +920,7 @@ async fn probe_mcp_server_uncached(
             "params": {
                 "protocolVersion": "2025-03-26",
                 "capabilities": {},
-                "clientInfo": { "name": "HiveDeck", "version": "1.0" }
+                "clientInfo": { "name": "HiveKanban", "version": "1.0" }
             }
         });
         let init_resp = client
@@ -987,6 +987,7 @@ async fn probe_mcp_server_uncached(
         let root_str = root.to_string_lossy();
         let expand = |raw: &str| {
             raw.replace("${CLAUDE_PLUGIN_ROOT}", &root_str)
+                .replace("${HIVEKANBAN_PLUGIN_ROOT}", &root_str)
                 .replace("${HIVEDECK_PLUGIN_ROOT}", &root_str)
         };
 
@@ -1035,7 +1036,7 @@ async fn probe_mcp_server_uncached(
             })
         });
 
-        let init_msg = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"HiveDeck\",\"version\":\"1.0\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}\n";
+        let init_msg = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"HiveKanban\",\"version\":\"1.0\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}\n";
         let _ = stdin.write_all(init_msg.as_bytes()).await;
         let _ = stdin.flush().await;
 

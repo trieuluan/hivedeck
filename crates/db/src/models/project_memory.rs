@@ -1138,7 +1138,7 @@ mod tests {
     #[test]
     fn infer_category_detects_pitfall_command_and_architecture() {
         assert_eq!(
-            infer_memory_category("Không sửa trực tiếp vào ~/Development/hivedeck"),
+            infer_memory_category("Không sửa trực tiếp vào ~/Development/hivekanban"),
             MemoryCategory::Pitfall
         );
         assert_eq!(
@@ -1161,7 +1161,7 @@ mod tests {
             &pool,
             NewProject {
                 id: root_id,
-                name: "HiveDeck",
+                name: "HiveKanban",
                 key: Some("HIVE"),
                 color: "#ea762a",
                 sort_order: 0,
@@ -1278,7 +1278,7 @@ mod tests {
             &pool,
             NewProject {
                 id: project_id,
-                name: "HiveDeck",
+                name: "HiveKanban",
                 key: Some("HIVE"),
                 color: "#ea762a",
                 sort_order: 0,
@@ -1389,7 +1389,7 @@ mod tests {
             &pool,
             NewProject {
                 id: project_id,
-                name: "HiveDeck",
+                name: "HiveKanban",
                 key: Some("HIVE"),
                 color: "#ea762a",
                 sort_order: 0,

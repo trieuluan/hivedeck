@@ -6,7 +6,7 @@ import { TerminalPanel } from '@vibe/ui/components/TerminalPanel';
 import { XTermInstance } from './XTermInstance';
 
 // Agent tabs run each vendor's official CLI with the user's own login;
-// HiveDeck only hosts the terminal.
+// HiveKanban only hosts the terminal.
 const AGENT_TAB_OPTIONS: { id: AgentCli; label: string }[] = [
   { id: 'claude', label: 'Claude Code' },
   { id: 'codex', label: 'Codex' },

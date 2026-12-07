@@ -93,7 +93,7 @@ pub fn router() -> Router<DeploymentImpl> {
 }
 
 pub fn pid_file_path(workspace_id: Uuid) -> PathBuf {
-    std::env::temp_dir().join(format!("hivedeck-flutter-{workspace_id}.pid"))
+    std::env::temp_dir().join(format!("hivekanban-flutter-{workspace_id}.pid"))
 }
 
 pub fn is_valid_device_id(id: &str) -> bool {
@@ -240,7 +240,7 @@ pub fn parse_flutter_devices_json(raw: &str) -> Vec<FlutterDevice> {
                 return None;
             }
             let name = if id == "web-server" {
-                "Web Server (Preview trong HiveDeck)".to_string()
+                "Web Server (Preview trong HiveKanban)".to_string()
             } else {
                 raw_name
             };
@@ -731,7 +731,7 @@ pub async fn capture_simulator_screenshot(
         return Err(ApiError::BadRequest("Invalid device_id".to_string()));
     }
 
-    let dir = utils::path::get_hivedeck_home_dir()
+    let dir = utils::path::get_hivekanban_home_dir()
         .join("screenshots")
         .join(workspace.id.to_string());
     tokio::fs::create_dir_all(&dir).await?;

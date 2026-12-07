@@ -983,7 +983,7 @@ fn resolve_manifest_value(
 }
 
 fn validate_mcp_entry(entry: &PluginMcpEntry) -> Result<(), PluginError> {
-    if entry.name == "hivedeck" || !valid_name(&entry.name) {
+    if entry.name == "hivekanban" || !valid_name(&entry.name) {
         return Err(PluginError::BadRequest(format!(
             "Invalid MCP server name: {}",
             entry.name
@@ -1014,6 +1014,7 @@ fn validate_mcp_entry(entry: &PluginMcpEntry) -> Result<(), PluginError> {
             for item in entry.command.iter().chain(entry.args.iter()) {
                 if item.contains("${") {
                     let allowed = item.contains("${CLAUDE_PLUGIN_ROOT}")
+                        || item.contains("${HIVEKANBAN_PLUGIN_ROOT}")
                         || item.contains("${HIVEDECK_PLUGIN_ROOT}");
                     if !allowed {
                         return Err(PluginError::BadRequest(format!(
@@ -1356,7 +1357,7 @@ fn parse_manifest(
         let dir_name = root
             .file_name()
             .and_then(|n| n.to_str())
-            .filter(|n| valid_name(n) && *n != "hivedeck")
+            .filter(|n| valid_name(n) && *n != "hivekanban")
             .map(str::to_string)
             .unwrap_or_else(|| skills[0].name.clone());
         let version = expected_version
@@ -1391,7 +1392,7 @@ fn parse_manifest(
         .and_then(Value::as_str)
         .map(str::trim)
         .ok_or_else(|| PluginError::BadRequest("Manifest missing required 'name'".into()))?;
-    if name == "hivedeck" || !valid_name(name) {
+    if name == "hivekanban" || !valid_name(name) {
         return Err(PluginError::BadRequest(format!(
             "Invalid plugin name: {name}"
         )));
@@ -2635,6 +2636,7 @@ pub fn set_plugin_mcp_secret(
 fn expand_plugin_root(raw: &str, root: &Path) -> String {
     let root_str = root.to_string_lossy();
     raw.replace("${CLAUDE_PLUGIN_ROOT}", &root_str)
+        .replace("${HIVEKANBAN_PLUGIN_ROOT}", &root_str)
         .replace("${HIVEDECK_PLUGIN_ROOT}", &root_str)
 }
 
@@ -2661,7 +2663,7 @@ pub fn list_on_demand_mcps(
         }
         for entry in &plugin.mcp {
             if !entry.enabled
-                || entry.name == "hivedeck"
+                || entry.name == "hivekanban"
                 || entry.injection_mode != McpInjectionMode::OnDemand
                 || !entry.roles.iter().any(|item| item == role)
                 || (!entry.boards.is_empty()
@@ -2733,7 +2735,7 @@ pub fn select_mcp_for_run_with_on_demand(
         }
         for entry in &plugin.mcp {
             if !entry.enabled
-                || entry.name == "hivedeck"
+                || entry.name == "hivekanban"
                 || !entry.roles.iter().any(|item| item == role)
                 || (!entry.boards.is_empty()
                     && !board.is_some_and(|board| entry.boards.iter().any(|item| item == board)))
@@ -2786,7 +2788,7 @@ pub fn select_mcp_for_run_with_on_demand(
                                 )
                             })?;
                         let variable = format!(
-                            "HIVEDECK_MCP_PLUGIN_{}_{}_{}_TOKEN",
+                            "HIVEKANBAN_MCP_PLUGIN_{}_{}_{}_TOKEN",
                             sanitize_env_part(&plugin_name),
                             sanitize_env_part(&entry.name),
                             sanitize_env_part(ref_name),
@@ -2806,7 +2808,7 @@ pub fn select_mcp_for_run_with_on_demand(
             && let Some(token) = oauth_token
         {
             let variable = format!(
-                "HIVEDECK_MCP_PLUGIN_{}_{}_OAUTH_TOKEN",
+                "HIVEKANBAN_MCP_PLUGIN_{}_{}_OAUTH_TOKEN",
                 sanitize_env_part(&plugin_name),
                 sanitize_env_part(&entry.name),
             );
@@ -2955,7 +2957,7 @@ pub fn resolve_mentioned_role_on_demand(
         if let Some(plugin) = plugins.iter().find(|p| p.enabled && p.name == *plugin_name) {
             for entry in &plugin.mcp {
                 if entry.enabled
-                    && entry.name != "hivedeck"
+                    && entry.name != "hivekanban"
                     && entry.roles.iter().any(|item| item == role)
                     && (entry.boards.is_empty()
                         || board.is_some_and(|b| entry.boards.iter().any(|item| item == b)))
@@ -3243,7 +3245,7 @@ pub fn materialize_run_skills(
         fs::create_dir_all(&manifest_dir)?;
         fs::write(
             manifest_dir.join("plugin.json"),
-            json!({"name": "hivedeck-run"}).to_string(),
+            json!({"name": "hivekanban-run"}).to_string(),
         )?;
     }
 
@@ -3309,7 +3311,7 @@ pub fn write_cursor_plugin_dir(
     fs::create_dir_all(&manifest_dir)?;
     fs::write(
         manifest_dir.join("plugin.json"),
-        json!({"name": "hivedeck-run"}).to_string(),
+        json!({"name": "hivekanban-run"}).to_string(),
     )?;
     if !servers.is_empty() {
         fs::write(
@@ -4158,7 +4160,7 @@ mod tests {
             args: vec!["--x".into()],
             url: None,
             headers: BTreeMap::new(),
-            env: BTreeMap::from([("TOKEN".into(), "HIVEDECK_MCP_PROBE_TOKEN".into())]),
+            env: BTreeMap::from([("TOKEN".into(), "HIVEKANBAN_MCP_PROBE_TOKEN".into())]),
             instructions: None,
         }];
 
@@ -4176,21 +4178,21 @@ mod tests {
                 &fs::read_to_string(cursor_dir.join(".cursor-plugin/plugin.json")).unwrap()
             )
             .unwrap(),
-            json!({"name": "hivedeck-run"})
+            json!({"name": "hivekanban-run"})
         );
         assert_eq!(
             serde_json::from_str::<Value>(
                 &fs::read_to_string(cursor_dir.join(".mcp.json")).unwrap()
             )
             .unwrap(),
-            json!({"mcpServers": {"probe": {"command": "srv", "args": ["--x"], "env": {"TOKEN": "${HIVEDECK_MCP_PROBE_TOKEN}"}}}})
+            json!({"mcpServers": {"probe": {"command": "srv", "args": ["--x"], "env": {"TOKEN": "${HIVEKANBAN_MCP_PROBE_TOKEN}"}}}})
         );
         assert!(cursor_dir.join("skills/probe-skill/SKILL.md").is_file());
 
         let droid_path = write_droid_settings(asset_dir.path(), "run-droid", &servers).unwrap();
         assert_eq!(
             serde_json::from_str::<Value>(&fs::read_to_string(&droid_path).unwrap()).unwrap(),
-            json!({"mcp": {"mcpServers": {"probe": {"type": "stdio", "command": "srv", "args": ["--x"], "env": {"TOKEN": "${HIVEDECK_MCP_PROBE_TOKEN}"}}}}})
+            json!({"mcp": {"mcpServers": {"probe": {"type": "stdio", "command": "srv", "args": ["--x"], "env": {"TOKEN": "${HIVEKANBAN_MCP_PROBE_TOKEN}"}}}}})
         );
 
         for cli in ["amp", "copilot", "droid"] {

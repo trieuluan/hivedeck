@@ -344,7 +344,7 @@ config_path: string, };
 
 export type NineRouterSettings = { 
 /**
- * Start 9router when HiveDeck boots (unless it is already running).
+ * Start 9router when HiveKanban boots (unless it is already running).
  */
 auto_start: boolean, 
 /**
@@ -352,7 +352,7 @@ auto_start: boolean,
  */
 port: number, 
 /**
- * User opted in to HiveDeck reading quotas and managing combos through
+ * User opted in to HiveKanban reading quotas and managing combos through
  * 9router's local CLI token (ADR-027).
  */
 allow_management: boolean, 
@@ -398,7 +398,7 @@ latest_version: string | null,
  */
 update_available: boolean, 
 /**
- * HiveDeck can update this install itself (managed installs only).
+ * HiveKanban can update this install itself (managed installs only).
  */
 can_update: boolean, 
 /**
@@ -411,7 +411,7 @@ previous_version: string | null,
  */
 global_version: string | null, package_dir: string | null, 
 /**
- * PID of the HiveDeck-started process, if any.
+ * PID of the HiveKanban-started process, if any.
  */
 pid: number | null, node_available: boolean, npm_available: boolean, 
 /**
@@ -497,7 +497,7 @@ existing_models: Array<string> | null,
  */
 up_to_date: boolean, 
 /**
- * HiveDeck changed this combo and can restore what it replaced.
+ * HiveKanban changed this combo and can restore what it replaced.
  */
 undo_available: boolean, };
 
@@ -525,7 +525,7 @@ export type ExcludedModel = { id: string, provider: string, reason: string,
  */
 until: string | null, 
 /**
- * Hidden by HiveDeck until the user restores it (e.g. the model is not
+ * Hidden by HiveKanban until the user restores it (e.g. the model is not
  * available on this account at all).
  */
 permanent: boolean, };
@@ -593,7 +593,7 @@ export type InstalledItem = { name: string, description?: string,
  */
 source: string, 
 /**
- * Whether HiveDeck can switch it off for this CLI.
+ * Whether HiveKanban can switch it off for this CLI.
  */
 toggleable: boolean, };
 
@@ -1096,7 +1096,7 @@ allowed_origins: Array<string>,
 nine_router: NineRouterSettings, 
 /**
  * Deprecated and ignored. Pipelines are now file-based
- * (`~/.hivedeck/pipelines/*.toml`, see `services::services::pipelines`);
+ * (`~/.hivekanban/pipelines/*.toml`, see `services::services::pipelines`);
  * this field is retained only so pre-existing configs still deserialise. It
  * is no longer read or written by the UI.
  */
@@ -1342,7 +1342,7 @@ export type ClaudeCode = { append_prompt: AppendPrompt, claude_code_router?: boo
 export type ClaudeCodeHeaded = { 
 /**
  * Load the Sombrax Telegram channel into the headed session. When enabled,
- * hivedeck appends [`TELEGRAM_CHANNEL_FLAG`] to the interactive command
+ * hivekanban appends [`TELEGRAM_CHANNEL_FLAG`] to the interactive command
  * and auto-confirms the startup prompts (folder-trust + the dev-channel
  * warning) by pressing Enter in the tmux session.
  */
@@ -1610,6 +1610,6 @@ export type ExecutorDiscoveredOptions = { model_selector: ModelSelectorConfig, s
 
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]?: JsonValue } | null;
 
-export const DEFAULT_PR_DESCRIPTION_PROMPT = "Update the PR that was just created with a better title and description.\nThe PR number is #{pr_number} and the URL is {pr_url}.\n\nAnalyze the changes in this branch and write:\n1. A concise, descriptive title that summarizes the changes, postfixed with \"(HiveDeck)\"\n2. A detailed description that explains:\n   - What changes were made\n   - Why they were made (based on the task context)\n   - Any important implementation details\n   - At the end, include a note: \"This PR was written using [HiveDeck](https://github.com/trieuluan/hivedeck)\"\n\nUpdate the PR using gh pr edit.";
+export const DEFAULT_PR_DESCRIPTION_PROMPT = "Update the PR that was just created with a better title and description.\nThe PR number is #{pr_number} and the URL is {pr_url}.\n\nAnalyze the changes in this branch and write:\n1. A concise, descriptive title that summarizes the changes, postfixed with \"(HiveKanban)\"\n2. A detailed description that explains:\n   - What changes were made\n   - Why they were made (based on the task context)\n   - Any important implementation details\n   - At the end, include a note: \"This PR was written using [HiveKanban](https://github.com/trieuluan/hivekanban)\"\n\nUpdate the PR using gh pr edit.";
 
 export const DEFAULT_COMMIT_REMINDER_PROMPT = "There are uncommitted changes. Please stage and commit them now with a descriptive commit message.";

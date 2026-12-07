@@ -66,7 +66,7 @@ export function hasPendingApprovalProposal(issue: Issue): boolean {
     metadata &&
       typeof metadata === 'object' &&
       !Array.isArray(metadata) &&
-      'hivedeck_approval_proposal' in metadata
+      'hivekanban_approval_proposal' in metadata
   );
 }
 

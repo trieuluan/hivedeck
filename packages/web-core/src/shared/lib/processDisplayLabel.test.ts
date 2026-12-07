@@ -31,7 +31,7 @@ describe('formatProcessDisplayInfo', () => {
         typ: {
           type: 'ScriptRequest',
           script:
-            'export PATH=/Users/louis/Development/flutter/bin:"$PATH"; /Users/louis/Development/flutter/bin/flutter run -d web-server --pid-file /tmp/hivedeck-flutter-1.pid',
+            'export PATH=/Users/louis/Development/flutter/bin:"$PATH"; /Users/louis/Development/flutter/bin/flutter run -d web-server --pid-file /tmp/hivekanban-flutter-1.pid',
           language: 'Bash',
           context: 'DevServer',
           working_dir: 'mobileapp.tourscomplete.com',
@@ -52,7 +52,7 @@ describe('formatProcessDisplayInfo', () => {
       executor_action: {
         typ: {
           type: 'CodingAgentFollowUpRequest',
-          prompt: '<!-- hivedeck:auto-tick -->\nSửa overflow ở tab Lịch tuần',
+          prompt: '<!-- hivekanban:auto-tick -->\nSửa overflow ở tab Lịch tuần',
           session_id: 's1',
           reset_to_message_id: null,
           executor_config: { executor: BaseCodingAgent.ANTIGRAVITY },

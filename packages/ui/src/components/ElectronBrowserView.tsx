@@ -91,8 +91,8 @@ const ARTIFACT_SAFE_SCROLL_SCRIPT = `(() => {
     }
   };
   apply();
-  if (!window.__hivedeckSafeScrollInstalled && document.body) {
-    window.__hivedeckSafeScrollInstalled = true;
+  if (!window.__hivekanbanSafeScrollInstalled && document.body) {
+    window.__hivekanbanSafeScrollInstalled = true;
     new MutationObserver(apply).observe(document.body, {
       childList: true,
       subtree: true,

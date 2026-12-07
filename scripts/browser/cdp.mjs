@@ -1,5 +1,5 @@
 // Headless Chrome driven over the DevTools protocol, with no dependencies
-// (Node 22+ ships WebSocket). Agents use this to test the HiveDeck UI from a
+// (Node 22+ ships WebSocket). Agents use this to test the HiveKanban UI from a
 // headless run: it needs no OS permission, no approval and no external
 // browser host, unlike Computer Use or a Paradev/Superset browser pane.
 
@@ -71,7 +71,7 @@ export async function launch({
     throw new Error('Node 22+ is required (global WebSocket).');
   }
   const chrome = findChrome();
-  const profile = mkdtempSync(join(tmpdir(), 'hivedeck-cdp-'));
+  const profile = mkdtempSync(join(tmpdir(), 'hivekanban-cdp-'));
   const args = [
     '--remote-debugging-port=0',
     `--user-data-dir=${profile}`,

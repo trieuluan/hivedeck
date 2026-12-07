@@ -481,7 +481,7 @@ async fn plugin_injection_across_clis_hash_stability_and_uninstall() {
         assert!(skill_dirs[0].join("fixture-skill/SKILL.md").is_file());
         let catalog = plugins::skills_catalog(&skill_dirs).unwrap();
         assert!(
-            catalog.contains("fixture-skill: Fixture skill for HiveDeck plugin injection tests")
+            catalog.contains("fixture-skill: Fixture skill for HiveKanban plugin injection tests")
         );
         assert!(catalog.contains("fixture-skill/SKILL.md"));
         let settings =

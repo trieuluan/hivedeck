@@ -1,9 +1,9 @@
 {
-  "name": "hivedeck",
+  "name": "hivekanban",
   "version": "0.3.0",
   "private": true,
   "bin": {
-    "hivedeck": "npx-cli/bin/cli.js"
+    "hivekanban": "npx-cli/bin/cli.js"
   },
   "files": [
     "npx-cli/bin/cli.js",
@@ -49,7 +49,7 @@
     "prepack": "pnpm run build:npx && pnpm run build:npx-cli",
     "electron:dev": "if [ -f .env ]; then set -a && . ./.env && set +a; fi && bash scripts/dev-isolated.sh pnpm --filter @vibe/desktop-electron run dev",
     "electron:build": "cargo build --release --bin server && pnpm --filter @vibe/local-web run build && pnpm --filter @vibe/desktop-electron run dist",
-    "dev:isolated": "HIVEDECK_ISOLATED=1 pnpm run dev",
+    "dev:isolated": "HIVEKANBAN_ISOLATED=1 pnpm run dev",
     "test:dev-isolated": "node --test scripts/dev-isolated.test.mjs",
     "probe:isolated": "python3 scripts/probe-isolated-mcp.py"
   },

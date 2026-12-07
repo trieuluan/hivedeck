@@ -1300,7 +1300,7 @@ function PlanEntry({
                 type="button"
                 onClick={() =>
                   window.dispatchEvent(
-                    new CustomEvent('hivedeck:approve-and-execute-plan', {
+                    new CustomEvent('hivekanban:approve-and-execute-plan', {
                       detail: {
                         workspaceId,
                         planKey,

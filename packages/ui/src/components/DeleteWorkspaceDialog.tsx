@@ -84,7 +84,7 @@ const DeleteWorkspaceDialogImpl = NiceModal.create<DeleteWorkspaceDialogProps>(
               <div className="rounded-md border border-sky-500/25 bg-sky-500/10 px-3 py-2 text-xs text-sky-200 leading-relaxed">
                 Đây là workspace chạy trên <strong>Folder trực tiếp</strong>{' '}
                 (không dùng Git worktree). Chỉ xoá bản ghi workspace trong
-                HiveDeck; thư mục và tệp nguồn trên máy của bạn được giữ nguyên.
+                HiveKanban; thư mục và tệp nguồn trên máy của bạn được giữ nguyên.
               </div>
             ) : (
               <div className="flex flex-col gap-1">

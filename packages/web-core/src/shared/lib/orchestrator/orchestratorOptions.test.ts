@@ -47,9 +47,9 @@ describe('composeOrchestratorPrompt — single-loop per-tick pointer', () => {
 
   it('points at the captain instructions, not an external plugin', () => {
     const prompt = composeOrchestratorPrompt(new Set());
-    // The session runs as HiveDeck's own captain (ADR-030); the pointer defers
+    // The session runs as HiveKanban's own captain (ADR-030); the pointer defers
     // to its instructions and names the tick order.
-    expect(prompt).toContain('HiveDeck captain');
+    expect(prompt).toContain('HiveKanban captain');
     expect(prompt).toContain('owner messages first');
     expect(prompt).not.toContain('vibe-kanban-indie');
   });

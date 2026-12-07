@@ -21,7 +21,7 @@ pub struct ProjectStatus {
 }
 
 /// Canonical board columns every project starts with: (name, color, is_terminal).
-/// Matches the `hivedeck` project's board, in board order.
+/// Matches the `hivekanban` project's board, in board order.
 pub const DEFAULT_STATUSES: [(&str, &str, bool); 5] = [
     ("Todo", "#94a3b8", false),
     ("In Progress", "#3b82f6", false),

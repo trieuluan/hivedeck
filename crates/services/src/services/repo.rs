@@ -141,10 +141,10 @@ impl RepoService {
 
         let mut args = vec!["-c", "commit.gpgsign=false"];
         if !has_user_name {
-            args.extend(["-c", "user.name=HiveDeck"]);
+            args.extend(["-c", "user.name=HiveKanban"]);
         }
         if !has_user_email {
-            args.extend(["-c", "user.email=hivedeck@local"]);
+            args.extend(["-c", "user.email=hivekanban@local"]);
         }
         args.extend(["commit", "--allow-empty", "-m", "Initial commit"]);
         Self::run_git_command(path, &args)?;

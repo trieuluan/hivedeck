@@ -188,7 +188,7 @@ function InlineImageViewer({
         type: blob.type || tab.mime || 'image/png',
       });
       window.dispatchEvent(
-        new CustomEvent('hivedeck:attach-chat-files', {
+        new CustomEvent('hivekanban:attach-chat-files', {
           detail: { workspaceId, files: [file] },
         })
       );
@@ -600,7 +600,7 @@ function InlineArtifactDocViewer({
   const handleCommentSection = useCallback(
     (heading: string) => {
       window.dispatchEvent(
-        new CustomEvent('hivedeck:insert-chat-markdown', {
+        new CustomEvent('hivekanban:insert-chat-markdown', {
           detail: {
             workspaceId,
             markdown: `> Góp ý mục "${heading}":\n`,
@@ -613,7 +613,7 @@ function InlineArtifactDocViewer({
 
   const handleRequestRevision = useCallback(() => {
     window.dispatchEvent(
-      new CustomEvent('hivedeck:insert-chat-markdown', {
+      new CustomEvent('hivekanban:insert-chat-markdown', {
         detail: {
           workspaceId,
           markdown: 'Hãy chỉnh lại Plan ở điểm sau:\n- ',
@@ -625,7 +625,7 @@ function InlineArtifactDocViewer({
   const handleApproveAndExecute = useCallback(() => {
     setIsStartingExecution(true);
     window.dispatchEvent(
-      new CustomEvent('hivedeck:approve-and-execute-plan', {
+      new CustomEvent('hivekanban:approve-and-execute-plan', {
         detail: {
           workspaceId,
           mode: 'approve',
@@ -652,7 +652,7 @@ function InlineArtifactDocViewer({
   const handleContinueInterruptedPlan = useCallback(() => {
     setIsStartingExecution(true);
     window.dispatchEvent(
-      new CustomEvent('hivedeck:approve-and-execute-plan', {
+      new CustomEvent('hivekanban:approve-and-execute-plan', {
         detail: {
           workspaceId,
           mode: 'continue_interrupted',
@@ -1319,7 +1319,7 @@ function InlineWorkspaceFileViewer({
     });
     if (!refText) return;
     window.dispatchEvent(
-      new CustomEvent('hivedeck:insert-chat-markdown', {
+      new CustomEvent('hivekanban:insert-chat-markdown', {
         detail: { workspaceId, markdown: refText },
       })
     );

@@ -901,7 +901,7 @@ export const Actions = {
       const repos = await workspacesApi.getRepos(workspaceId);
       const repo = repos.find((r) => r.id === repoId);
 
-      // Resolve hivedeck identifier from remote workspace + issue
+      // Resolve hivekanban identifier from remote workspace + issue
       let issueIdentifier: string | undefined;
       const remoteWs = ctx.remoteWorkspaces.find(
         (w) => w.local_workspace_id === workspaceId
@@ -1467,7 +1467,7 @@ export const Actions = {
         await ConfirmDialog.show({
           title: 'No Cancelled column',
           message:
-            'This project has no Cancelled column yet. Restart HiveDeck to add it, or add a terminal column named "Cancelled".',
+            'This project has no Cancelled column yet. Restart HiveKanban to add it, or add a terminal column named "Cancelled".',
           confirmText: 'OK',
           showCancelButton: false,
         });

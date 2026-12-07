@@ -14,7 +14,7 @@ impl McpServer {
         match self.context.as_ref() {
             Some(context) => McpServer::success(context),
             None => Err(ErrorData::invalid_request(
-                "No workspace context: this is HiveDeck's global MCP endpoint. \
+                "No workspace context: this is HiveKanban's global MCP endpoint. \
                  Use list_projects / list_issues / list_workspaces instead.",
                 None,
             )),

@@ -194,7 +194,7 @@ export function WorkspaceQuickFileOpenDialog({
     });
     if (!markdown) return;
     window.dispatchEvent(
-      new CustomEvent('hivedeck:insert-chat-markdown', {
+      new CustomEvent('hivekanban:insert-chat-markdown', {
         detail: { workspaceId, markdown },
       })
     );

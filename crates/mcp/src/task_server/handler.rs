@@ -19,16 +19,16 @@ impl ServerHandler for McpServer {
 
         let preamble = match self.mode() {
             McpMode::Global => {
-                "A HiveDeck MCP server for task, issue, repository, workspace, and session management."
+                "A HiveKanban MCP server for task, issue, repository, workspace, and session management."
             }
             McpMode::Orchestrator => {
-                "An orchestrator-scoped HiveDeck MCP server with tools limited to the configured workspace and orchestrator session context."
+                "An orchestrator-scoped HiveKanban MCP server with tools limited to the configured workspace and orchestrator session context."
             }
             McpMode::Preview => {
-                "A HiveDeck Chromium CDP Preview Browser MCP server scoped to the workspace's Auxiliary Pane browser."
+                "A HiveKanban Chromium CDP Preview Browser MCP server scoped to the workspace's Auxiliary Pane browser."
             }
             McpMode::Memory => {
-                "A scoped HiveDeck Project Memory MCP server exposing only search_memories and propose_memory for crew agents."
+                "A scoped HiveKanban Project Memory MCP server exposing only search_memories and propose_memory for crew agents."
             }
         };
         let mut instruction = format!(
@@ -44,7 +44,7 @@ impl ServerHandler for McpServer {
         }
 
         ServerInfo::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new("hivedeck-mcp", "1.0.0"))
+            .with_server_info(Implementation::new("hivekanban-mcp", "1.0.0"))
             .with_protocol_version(ProtocolVersion::V_2025_03_26)
             .with_instructions(instruction)
     }

@@ -1,7 +1,7 @@
-// HiveDeck launcher for HiveRouter (see docs/ADR/ADR-026-embedded-9router.md).
+// HiveKanban launcher for HiveRouter (see docs/ADR/ADR-026-embedded-9router.md).
 //
 // Runs HiveRouter's standalone Next.js server directly, skipping its CLI (tray
-// icon, self-update, interactive menu, "kill previous instance"). HiveDeck
+// icon, self-update, interactive menu, "kill previous instance"). HiveKanban
 // passes PORT and HOSTNAME in the environment.
 //
 // Tool-output image normalization, Antigravity image support, and Responses
@@ -15,7 +15,7 @@ const path = require('path');
 
 const pkgDir = process.argv[2];
 if (!pkgDir || !fs.existsSync(path.join(pkgDir, 'package.json'))) {
-  console.error(`[hivedeck] hiverouter package not found at: ${pkgDir}`);
+  console.error(`[hivekanban] hiverouter package not found at: ${pkgDir}`);
   process.exit(2);
 }
 
@@ -29,19 +29,19 @@ try {
   process.env.NODE_PATH = runtime.buildEnvWithRuntime(process.env).NODE_PATH;
   require('module').Module._initPaths();
 } catch (err) {
-  console.error(`[hivedeck] SQLite runtime setup skipped: ${err && err.message}`);
+  console.error(`[hivekanban] SQLite runtime setup skipped: ${err && err.message}`);
 }
 
 const customServer = path.join(appDir, 'custom-server.js');
 const standaloneServer = path.join(appDir, 'server.js');
 
 if (!fs.existsSync(standaloneServer)) {
-  console.error(`[hivedeck] hiverouter standalone server not found in ${appDir}`);
+  console.error(`[hivekanban] hiverouter standalone server not found in ${appDir}`);
   process.exit(2);
 }
 
 console.log(
-  `[hivedeck] starting hiverouter from ${pkgDir} on ${process.env.HOSTNAME}:${process.env.PORT}`
+  `[hivekanban] starting hiverouter from ${pkgDir} on ${process.env.HOSTNAME}:${process.env.PORT}`
 );
 process.chdir(appDir);
 // custom-server.js wraps http.createServer (real client IP, h2c downgrade)
