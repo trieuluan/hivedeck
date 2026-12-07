@@ -3720,6 +3720,34 @@ impl ContainerService for LocalContainerService {
                 }
             }
         }
+        // Provide exact host-absolute paths for `.vibe-attachments/...` files so agents
+        // (especially Captain sessions whose bash shell `cd`s into linked project repos)
+        // never fail reading uploaded screenshots or files due to a shifted cwd.
+        if artifact_action.interactive_config().is_none() {
+            let attachment_base_dir = match &artifact_action.typ {
+                ExecutorActionType::CodingAgentInitialRequest(req) => {
+                    req.effective_dir(&current_dir)
+                }
+                ExecutorActionType::CodingAgentFollowUpRequest(req) => {
+                    req.effective_dir(&current_dir)
+                }
+                _ => current_dir.clone(),
+            };
+            let prompt = match &mut artifact_action.typ {
+                ExecutorActionType::CodingAgentInitialRequest(request) => Some(&mut request.prompt),
+                ExecutorActionType::CodingAgentFollowUpRequest(request) => {
+                    Some(&mut request.prompt)
+                }
+                _ => None,
+            };
+            if let Some(prompt) = prompt
+                && !prompt.trim_start().starts_with('/')
+                && let Some(attachments_block) =
+                    resolve_vibe_attachment_paths_block(prompt, &attachment_base_dir)
+            {
+                prompt.push_str(&attachments_block);
+            }
+        }
         if artifact_issue.is_some() {
             let is_follow_up = matches!(
                 artifact_action.typ,
@@ -3905,21 +3933,25 @@ impl ContainerService for LocalContainerService {
             );
         }
 
-        // Grant read access to linked project repositories for project-scoped captains
-        // so @relative/path mentions in captain chat resolve cleanly from ~/.hivekanban/orchestrator.
-        if workspace.kind == Some(WorkspaceKind::Orchestrator)
-            && let Some(project_id) =
+        // Grant read access to linked project repositories and Captain's container dir
+        // so @relative/path and .vibe-attachments/ paths resolve reliably across cwd changes.
+        if workspace.kind == Some(WorkspaceKind::Orchestrator) {
+            if current_dir.exists() && !env.additional_dirs.contains(&current_dir) {
+                env.additional_dirs.push(current_dir.clone());
+            }
+            if let Some(project_id) =
                 Workspace::captain_project_id(&self.db.pool, workspace.id).await?
-        {
-            let repo_ids =
-                db::models::project_repo::ProjectRepo::list_repo_ids(&self.db.pool, project_id)
-                    .await?;
-            if !repo_ids.is_empty() {
-                let project_repos =
-                    db::models::repo::Repo::find_by_ids(&self.db.pool, &repo_ids).await?;
-                for repo in project_repos {
-                    if repo.path.exists() && !env.additional_dirs.contains(&repo.path) {
-                        env.additional_dirs.push(repo.path);
+            {
+                let repo_ids =
+                    db::models::project_repo::ProjectRepo::list_repo_ids(&self.db.pool, project_id)
+                        .await?;
+                if !repo_ids.is_empty() {
+                    let project_repos =
+                        db::models::repo::Repo::find_by_ids(&self.db.pool, &repo_ids).await?;
+                    for repo in project_repos {
+                        if repo.path.exists() && !env.additional_dirs.contains(&repo.path) {
+                            env.additional_dirs.push(repo.path);
+                        }
                     }
                 }
             }
@@ -4897,5 +4929,84 @@ mod auto_confirm_tests {
     fn no_match_continues() {
         let action = next_auto_confirm_action("$ some other shell output", false, true, true);
         assert_eq!(action, AutoConfirmAction::Continue);
+    }
+}
+
+/// Resolve `.vibe-attachments/<file>` links in `prompt` against `base_dir` and
+/// return a hidden prompt block with their host-absolute paths when files exist.
+fn resolve_vibe_attachment_paths_block(prompt: &str, base_dir: &Path) -> Option<String> {
+    let prefix = format!("{}/", utils::path::VIBE_ATTACHMENTS_DIR);
+    let mut seen = std::collections::HashSet::new();
+    let mut resolved = Vec::new();
+    let mut search_from = 0;
+
+    while let Some(offset) = prompt[search_from..].find(&prefix) {
+        let file_start = search_from + offset + prefix.len();
+        let file_end = prompt[file_start..]
+            .find([' ', '\t', '\r', '\n', ')', ']', '"', '\'', '>', '`'])
+            .map(|end| file_start + end)
+            .unwrap_or(prompt.len());
+        let rel_file = prompt[file_start..file_end].trim();
+
+        if !rel_file.is_empty()
+            && !rel_file.contains("..")
+            && !rel_file.contains('\\')
+            && seen.insert(rel_file.to_string())
+        {
+            let full_path = base_dir
+                .join(utils::path::VIBE_ATTACHMENTS_DIR)
+                .join(rel_file);
+            if full_path.is_file() {
+                resolved.push(format!(
+                    "- `{prefix}{rel_file}` -> `{}`",
+                    full_path.display()
+                ));
+            }
+        }
+
+        search_from = file_end;
+    }
+
+    if resolved.is_empty() {
+        return None;
+    }
+
+    Some(format!(
+        "\n\n<!-- hivekanban:attached-files -->\nAttached files in this message (read using these exact absolute paths, as your current working directory may differ):\n{}",
+        resolved.join("\n")
+    ))
+}
+
+#[cfg(test)]
+mod vibe_attachment_paths_tests {
+    use super::*;
+
+    #[test]
+    fn resolves_existing_attachments_deduplicated_and_skips_traversal_or_missing() {
+        let base_dir = std::env::temp_dir().join(format!("hivekanban-att-test-{}", Uuid::new_v4()));
+        let att_dir = base_dir.join(utils::path::VIBE_ATTACHMENTS_DIR);
+        std::fs::create_dir_all(&att_dir).unwrap();
+        let shot_path = att_dir.join("shot.png");
+        std::fs::write(&shot_path, b"png").unwrap();
+
+        let prompt = "![Shot](.vibe-attachments/shot.png)\nRepeat .vibe-attachments/shot.png\nMissing: .vibe-attachments/missing.png\nBad: .vibe-attachments/../secret.txt";
+        let block = resolve_vibe_attachment_paths_block(prompt, &base_dir)
+            .expect("existing attachment should produce path mapping");
+
+        assert!(block.contains("<!-- hivekanban:attached-files -->"));
+        let expected_line = format!(
+            "- `.vibe-attachments/shot.png` -> `{}`",
+            shot_path.display()
+        );
+        assert_eq!(block.matches(&expected_line).count(), 1);
+        assert!(!block.contains("missing.png"));
+        assert!(!block.contains("secret.txt"));
+
+        assert_eq!(
+            resolve_vibe_attachment_paths_block("plain message without attachments", &base_dir),
+            None
+        );
+
+        let _ = std::fs::remove_dir_all(&base_dir);
     }
 }

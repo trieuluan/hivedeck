@@ -32,6 +32,11 @@ export function MarkdownSyncPlugin({
   const [editor] = useLexicalComposerContext();
   const lastSerializedRef = useRef<string | undefined>(initialValue);
   const prevTransformersRef = useRef(transformers);
+  const isSyncingFromValueRef = useRef(false);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const onEditorStateChangeRef = useRef(onEditorStateChange);
+  onEditorStateChangeRef.current = onEditorStateChange;
 
   // Detect transformer changes and force re-parse
   if (transformers !== prevTransformersRef.current) {
@@ -49,6 +54,8 @@ export function MarkdownSyncPlugin({
   useLayoutEffect(() => {
     if (value === lastSerializedRef.current) return;
 
+    isSyncingFromValueRef.current = true;
+    lastSerializedRef.current = value;
     try {
       editor.update(
         () => {
@@ -71,17 +78,18 @@ export function MarkdownSyncPlugin({
         },
         { discrete: true },
       );
-      lastSerializedRef.current = value;
     } catch (err) {
       console.error("Failed to parse markdown", err);
+    } finally {
+      isSyncingFromValueRef.current = false;
     }
   }, [editor, value, transformers]);
 
   // Handle editor changes (editor → external)
   useEffect(() => {
     return editor.registerUpdateListener(({ editorState }) => {
-      onEditorStateChange?.(editorState);
-      if (!onChange) return;
+      onEditorStateChangeRef.current?.(editorState);
+      if (isSyncingFromValueRef.current || !onChangeRef.current) return;
 
       const markdown = editorState.read(() =>
         $convertToMarkdownString(transformers),
@@ -90,9 +98,9 @@ export function MarkdownSyncPlugin({
       if (markdown === lastSerializedRef.current) return;
 
       lastSerializedRef.current = markdown;
-      onChange(markdown);
+      onChangeRef.current(markdown);
     });
-  }, [editor, onChange, onEditorStateChange, transformers]);
+  }, [editor, transformers]);
 
   return null;
 }

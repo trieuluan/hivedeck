@@ -1118,7 +1118,11 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
       cancelDebouncedSave();
       setLocalMessage('');
       clearUploadedAttachments();
-      if (isNewSessionMode) await clearDraft();
+      if (isNewSessionMode) {
+        await clearDraft();
+      } else if (scratchData) {
+        void clearDraft().catch(() => {});
+      }
       if (!isSlashCommand) {
         reviewContext?.clearComments();
       }
@@ -1143,6 +1147,7 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     setLocalMessage,
     clearUploadedAttachments,
     isNewSessionMode,
+    scratchData,
     clearDraft,
     reviewContext,
     tryHandleUniversalLearn,
@@ -1206,6 +1211,10 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
       await executionProcessesApi.sendInput(headedLiveProcess.id, text);
       cancelDebouncedSave();
       setLocalMessage('');
+      clearUploadedAttachments();
+      if (scratchData) {
+        void clearDraft().catch(() => {});
+      }
       requestAnimationFrame(() => onScrollToBottom('auto'));
     } catch (err) {
       setLiveSendError(err instanceof Error ? err.message : String(err));
@@ -1217,6 +1226,9 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     headedLiveProcess,
     cancelDebouncedSave,
     setLocalMessage,
+    clearUploadedAttachments,
+    scratchData,
+    clearDraft,
     onScrollToBottom,
     tryHandleUniversalLearn,
   ]);
