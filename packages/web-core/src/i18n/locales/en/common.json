@@ -503,8 +503,16 @@
     "permissionAsk": "Ask",
     "permissionPlan": "Plan",
     "agent": "Agent",
+    "role": "Role",
     "default": "Default",
     "model": "Model",
+    "thinkingLevel": "Thinking",
+    "thinkingUnsupported": "Not configurable for this model",
+    "executionMode": "Execution mode & MCP permissions",
+    "askUnsupportedHint": "This CLI runs one-shot without mid-turn approval prompts",
+    "modeHintAuto": "Runs tools, edits, and MCPs automatically without prompting.",
+    "modeHintAsk": "Asks before commands or edits. Use \"Allow for session\" to remember a tool.",
+    "modeHintPlan": "Auto-allows read-only tools, EXPLORE & research MCPs; writes plan.md and blocks repo edits.",
     "agentLocked": "The captain always runs as its own agent."
   },
   "crashScreen": {

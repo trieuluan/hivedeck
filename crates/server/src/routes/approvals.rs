@@ -1,3 +1,8 @@
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{Mutex, OnceLock},
+};
+
 use axum::{
     Router,
     extract::{State, ws::Message},
@@ -21,6 +26,30 @@ use crate::{
     DeploymentImpl,
     middleware::signed_ws::{MaybeSignedWebSocket, SignedWsUpgrade},
 };
+
+static HEADED_SESSION_APPROVED: OnceLock<Mutex<HashMap<Uuid, HashSet<String>>>> = OnceLock::new();
+
+fn headed_session_approved_map() -> &'static Mutex<HashMap<Uuid, HashSet<String>>> {
+    HEADED_SESSION_APPROVED.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn is_headed_session_tool_approved(execution_process_id: Uuid, tool_name: &str) -> bool {
+    headed_session_approved_map()
+        .lock()
+        .ok()
+        .is_some_and(|map| {
+            map.get(&execution_process_id)
+                .is_some_and(|tools| tools.contains(tool_name))
+        })
+}
+
+fn record_headed_session_approval(execution_process_id: Uuid, tool_name: &str) {
+    if let Ok(mut map) = headed_session_approved_map().lock() {
+        map.entry(execution_process_id)
+            .or_default()
+            .insert(tool_name.to_string());
+    }
+}
 
 /// Subset of the Claude Code `PreToolUse` hook payload (delivered on the hook's
 /// stdin) that the headed approval bridge needs. Extra fields are ignored.
@@ -125,6 +154,12 @@ async fn headed_approval_request(
 
     let tool_input = payload.tool_input.clone();
 
+    if !matches!(tool_name.as_str(), "AskUserQuestion" | "ExitPlanMode")
+        && is_headed_session_tool_approved(execution_process_id, &tool_name)
+    {
+        return ResponseJson(hook_allow_with_input(tool_input));
+    }
+
     // Classify the interaction so the web UI / MCP can render and resolve it,
     // and so we return the right shape on `allow`:
     // - AskUserQuestion → question approval; answered via `updatedInput.answers`.
@@ -176,7 +211,14 @@ async fn headed_approval_request(
     let decision = match outcome {
         // Tool/plan approvals: allow and round-trip the original input (an
         // approved ExitPlanMode requires `updatedInput`; harmless for others).
-        ApprovalOutcome::Approved => hook_allow_with_input(tool_input.clone()),
+        ApprovalOutcome::Approved {
+            remember_for_session,
+        } => {
+            if remember_for_session.unwrap_or(false) && tool_name != "ExitPlanMode" {
+                record_headed_session_approval(execution_process_id, &tool_name);
+            }
+            hook_allow_with_input(tool_input.clone())
+        }
         ApprovalOutcome::Denied { reason } => hook_decision(
             "deny",
             Some(reason.as_deref().unwrap_or("Denied in hivekanban")),

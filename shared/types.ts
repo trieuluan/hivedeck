@@ -272,7 +272,7 @@ questions?: Array<ApprovalQuestion>,
  */
 plan_content?: string, created_at: string, timeout_at: string, };
 
-export type ApprovalStatus = { "status": "pending" } | { "status": "approved" } | { "status": "denied", reason?: string, } | { "status": "timed_out" };
+export type ApprovalStatus = { "status": "pending" } | { "status": "approved", remember_for_session?: boolean, } | { "status": "denied", reason?: string, } | { "status": "timed_out" };
 
 export type ApprovalKind = "tool" | "question" | "plan_approval";
 
@@ -284,7 +284,7 @@ export type QuestionAnswer = { question: string, answer: Array<string>, };
 
 export type QuestionStatus = { "status": "answered", answers: Array<QuestionAnswer>, } | { "status": "timed_out" };
 
-export type ApprovalOutcome = { "status": "approved" } | { "status": "denied", reason?: string, } | { "status": "answered", answers: Array<QuestionAnswer>, } | { "status": "timed_out" };
+export type ApprovalOutcome = { "status": "approved", remember_for_session?: boolean, } | { "status": "denied", reason?: string, } | { "status": "answered", answers: Array<QuestionAnswer>, } | { "status": "timed_out" };
 
 export type ApprovalResponse = { execution_process_id: string, status: ApprovalOutcome, };
 

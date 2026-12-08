@@ -1135,7 +1135,11 @@ impl ClaudeCode {
         // Create cancellation token for graceful shutdown
         let cancel = CancellationToken::new();
         let (exit_signal_tx, exit_signal_rx) = tokio::sync::oneshot::channel();
-        let bash_requires_approval = !self.plan.unwrap_or(false) && self.approvals.unwrap_or(false);
+        let plan_mode = self.plan.unwrap_or(false);
+        let bash_requires_approval = !plan_mode && self.approvals.unwrap_or(false);
+        let artifacts_dir = env
+            .get("HIVEKANBAN_ARTIFACTS_DIR")
+            .map(std::path::PathBuf::from);
 
         // Spawn task to handle the SDK client with control protocol
         let prompt_clone = combined_prompt.clone();
@@ -1149,6 +1153,8 @@ impl ClaudeCode {
                 log_writer.clone(),
                 approvals_clone,
                 bash_requires_approval,
+                plan_mode,
+                artifacts_dir,
                 repo_context,
                 commit_reminder_prompt,
                 cancel_for_task.clone(),
@@ -3084,7 +3090,7 @@ impl ClaudeLogProcessor {
                 }
 
                 let entry_opt = match approval_status {
-                    ApprovalStatus::Pending | ApprovalStatus::Approved => None,
+                    ApprovalStatus::Pending | ApprovalStatus::Approved { .. } => None,
                     ApprovalStatus::Denied { reason } => Some(NormalizedEntry {
                         timestamp: None,
                         entry_type: NormalizedEntryType::UserFeedback {
@@ -5346,6 +5352,8 @@ mod tests {
             LogWriter::new(writer),
             None,
             false,
+            false,
+            None,
             crate::env::RepoContext::default(),
             String::new(),
             CancellationToken::new(),

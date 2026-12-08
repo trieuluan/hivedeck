@@ -1,23 +1,24 @@
-use std::sync::Arc;
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
+use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 use workspace_utils::approvals::{ApprovalStatus, QuestionStatus};
 
-use super::types::PermissionMode;
+use super::types::{
+    PermissionMode, PermissionRuleValue, PermissionUpdate, PermissionUpdateDestination,
+    PermissionUpdateType,
+};
 use crate::{
     approvals::{ExecutorApprovalError, ExecutorApprovalService},
     env::RepoContext,
-    executors::{
-        ExecutorError,
-        claude::{
-            ClaudeJson,
-            types::{
-                PermissionResult, PermissionUpdate, PermissionUpdateDestination,
-                PermissionUpdateType,
-            },
-        },
-        codex::client::LogWriter,
-    },
+    executors::{ExecutorError, claude::ClaudeJson, codex::client::LogWriter},
 };
 
 const EXIT_PLAN_MODE_NAME: &str = "ExitPlanMode";
@@ -34,6 +35,10 @@ pub struct ClaudeAgentClient {
     approvals: Option<Arc<dyn ExecutorApprovalService>>,
     auto_approve: bool, // true when approvals is None
     bash_requires_approval: bool,
+    plan_mode: bool,
+    exited_plan_mode: AtomicBool,
+    artifacts_dir: Option<PathBuf>,
+    approved_tools: Mutex<HashSet<String>>,
     repo_context: RepoContext,
     commit_reminder_prompt: String,
     cancel: CancellationToken,
@@ -45,6 +50,8 @@ impl ClaudeAgentClient {
         log_writer: LogWriter,
         approvals: Option<Arc<dyn ExecutorApprovalService>>,
         bash_requires_approval: bool,
+        plan_mode: bool,
+        artifacts_dir: Option<PathBuf>,
         repo_context: RepoContext,
         commit_reminder_prompt: String,
         cancel: CancellationToken,
@@ -55,10 +62,18 @@ impl ClaudeAgentClient {
             approvals,
             auto_approve,
             bash_requires_approval: !auto_approve && bash_requires_approval,
+            plan_mode,
+            exited_plan_mode: AtomicBool::new(false),
+            artifacts_dir,
+            approved_tools: Mutex::new(HashSet::new()),
             repo_context,
             commit_reminder_prompt,
             cancel,
         })
+    }
+
+    fn is_plan_mode_active(&self) -> bool {
+        self.plan_mode && !self.exited_plan_mode.load(Ordering::Acquire)
     }
 
     async fn handle_approval(
@@ -66,6 +81,7 @@ impl ClaudeAgentClient {
         tool_use_id: String,
         tool_name: String,
         tool_input: serde_json::Value,
+        permission_suggestions: Option<Vec<PermissionUpdate>>,
     ) -> Result<PermissionResult, ExecutorError> {
         let approval_service = self
             .approvals
@@ -111,8 +127,11 @@ impl ClaudeAgentClient {
             .await?;
 
         match status {
-            ApprovalStatus::Approved => {
+            ApprovalStatus::Approved {
+                remember_for_session,
+            } => {
                 if tool_name == EXIT_PLAN_MODE_NAME {
+                    self.exited_plan_mode.store(true, Ordering::Release);
                     Ok(PermissionResult::Allow {
                         updated_input: tool_input,
                         updated_permissions: Some(vec![PermissionUpdate {
@@ -125,9 +144,17 @@ impl ClaudeAgentClient {
                         }]),
                     })
                 } else {
+                    let remember =
+                        remember_for_session.unwrap_or(false) || self.is_plan_mode_active();
+                    let updated_permissions = if remember {
+                        self.approved_tools.lock().await.insert(tool_name.clone());
+                        session_scoped_updates(permission_suggestions, &tool_name)
+                    } else {
+                        None
+                    };
                     Ok(PermissionResult::Allow {
                         updated_input: tool_input,
-                        updated_permissions: None,
+                        updated_permissions,
                     })
                 }
             }
@@ -284,7 +311,7 @@ impl ClaudeAgentClient {
         &self,
         tool_name: String,
         input: serde_json::Value,
-        _permission_suggestions: Option<Vec<PermissionUpdate>>,
+        permission_suggestions: Option<Vec<PermissionUpdate>>,
         tool_use_id: Option<String>,
     ) -> Result<PermissionResult, ExecutorError> {
         if tool_name.eq_ignore_ascii_case("bash") {
@@ -316,12 +343,74 @@ impl ClaudeAgentClient {
             }
         }
         if self.auto_approve {
-            Ok(PermissionResult::Allow {
+            return Ok(PermissionResult::Allow {
                 updated_input: input,
                 updated_permissions: None,
-            })
-        } else if let Some(latest_tool_use_id) = tool_use_id {
-            self.handle_approval(latest_tool_use_id, tool_name, input)
+            });
+        }
+        if tool_name != EXIT_PLAN_MODE_NAME && self.approved_tools.lock().await.contains(&tool_name)
+        {
+            return Ok(PermissionResult::Allow {
+                updated_input: input,
+                updated_permissions: session_scoped_updates(permission_suggestions, &tool_name),
+            });
+        }
+        if self.is_plan_mode_active() {
+            if tool_name != EXIT_PLAN_MODE_NAME {
+                if is_plan_write_tool(&tool_name) {
+                    let target_path = input
+                        .get("file_path")
+                        .or_else(|| input.get("notebook_path"))
+                        .or_else(|| input.get("path"))
+                        .and_then(|v| v.as_str());
+                    if target_path.is_some_and(|p| {
+                        is_path_inside_plan_outputs(p, self.artifacts_dir.as_deref())
+                    }) {
+                        return Ok(PermissionResult::Allow {
+                            updated_input: input,
+                            updated_permissions: None,
+                        });
+                    }
+                    return Ok(PermissionResult::Deny {
+                        message: "Plan mode is read-only for repository files. Write your plan or HTML mockup inside $HIVEKANBAN_ARTIFACTS_DIR (or .claude/plans/), or call ExitPlanMode when ready for review.".to_string(),
+                        interrupt: Some(false),
+                    });
+                }
+                if tool_name.eq_ignore_ascii_case("bash") {
+                    let cmd = input
+                        .get("command")
+                        .or_else(|| input.get("cmd"))
+                        .and_then(|v| v.as_str());
+                    if cmd.is_some_and(|c| is_plan_safe_bash_command(c)) {
+                        return Ok(PermissionResult::Allow {
+                            updated_input: input,
+                            updated_permissions: None,
+                        });
+                    }
+                } else if tool_name.starts_with("mcp__") {
+                    if !is_mutating_mcp_tool(&tool_name) {
+                        self.approved_tools.lock().await.insert(tool_name.clone());
+                        return Ok(PermissionResult::Allow {
+                            updated_input: input,
+                            updated_permissions: session_scoped_updates(
+                                permission_suggestions,
+                                &tool_name,
+                            ),
+                        });
+                    }
+                } else if is_plan_read_only_tool(&tool_name) {
+                    return Ok(PermissionResult::Allow {
+                        updated_input: input,
+                        updated_permissions: session_scoped_updates(
+                            permission_suggestions,
+                            &tool_name,
+                        ),
+                    });
+                }
+            }
+        }
+        if let Some(latest_tool_use_id) = tool_use_id {
+            self.handle_approval(latest_tool_use_id, tool_name, input, permission_suggestions)
                 .await
         } else {
             // Auto approve tools with no matching tool_use_id
@@ -434,5 +523,437 @@ impl ClaudeAgentClient {
 
     pub async fn log_message(&self, line: &str) -> Result<(), ExecutorError> {
         self.log_writer.log_raw(line).await
+    }
+}
+
+use super::types::PermissionResult;
+
+fn session_scoped_updates(
+    suggestions: Option<Vec<PermissionUpdate>>,
+    tool_name: &str,
+) -> Option<Vec<PermissionUpdate>> {
+    match suggestions {
+        Some(mut items) if !items.is_empty() => {
+            for item in &mut items {
+                item.destination = Some(PermissionUpdateDestination::Session);
+            }
+            Some(items)
+        }
+        _ => Some(vec![PermissionUpdate {
+            update_type: PermissionUpdateType::AddRules,
+            mode: None,
+            destination: Some(PermissionUpdateDestination::Session),
+            rules: Some(vec![PermissionRuleValue {
+                tool_name: tool_name.to_string(),
+                rule_content: None,
+            }]),
+            behavior: Some("allow".to_string()),
+            directories: None,
+        }]),
+    }
+}
+
+fn is_plan_write_tool(tool_name: &str) -> bool {
+    matches!(tool_name, "Write" | "Edit" | "MultiEdit" | "NotebookEdit")
+}
+
+fn is_plan_read_only_tool(tool_name: &str) -> bool {
+    matches!(
+        tool_name,
+        "Read"
+            | "Glob"
+            | "Grep"
+            | "LS"
+            | "NotebookRead"
+            | "Task"
+            | "Agent"
+            | "ToolSearch"
+            | "TodoWrite"
+            | "TodoRead"
+            | "TaskCreate"
+            | "TaskUpdate"
+            | "TaskList"
+            | "TaskGet"
+            | "WebFetch"
+            | "WebSearch"
+            | "EnterPlanMode"
+            | "Skill"
+    )
+}
+
+fn is_mutating_mcp_tool(tool_name: &str) -> bool {
+    let suffix = tool_name.rsplit("__").next().unwrap_or(tool_name);
+    suffix.starts_with("merge_")
+        || suffix.starts_with("push_")
+        || suffix.starts_with("create_release")
+        || suffix.starts_with("delete_")
+        || suffix.starts_with("remove_")
+        || suffix.starts_with("drop_")
+}
+
+pub(crate) fn is_path_inside_plan_outputs(raw_path: &str, artifacts_dir: Option<&Path>) -> bool {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let normalized = trimmed.replace('\\', "/");
+    if normalized.contains("/.claude/plans/") || normalized.starts_with(".claude/plans/") {
+        return true;
+    }
+    let Some(dir) = artifacts_dir else {
+        return false;
+    };
+    let target = Path::new(trimmed);
+    if !target.is_absolute() || dir.as_os_str().is_empty() {
+        return false;
+    }
+    if target.starts_with(dir) {
+        return true;
+    }
+    if let Ok(canon_dir) = std::fs::canonicalize(dir) {
+        if let Ok(canon_target) = std::fs::canonicalize(target) {
+            return canon_target.starts_with(&canon_dir);
+        }
+        if let Some(parent) = target.parent()
+            && let Ok(canon_parent) = std::fs::canonicalize(parent)
+        {
+            return canon_parent.starts_with(&canon_dir);
+        }
+    }
+    false
+}
+
+fn strip_quoted_and_safe_redirects(cmd: &str) -> String {
+    let pre = cmd
+        .replace("2>/dev/null", " ")
+        .replace(">/dev/null", " ")
+        .replace("2>&1", " ")
+        .replace(">&2", " ")
+        .replace("1>&2", " ");
+    let mut out = String::with_capacity(pre.len());
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escape = false;
+    for ch in pre.chars() {
+        if escape {
+            escape = false;
+            continue;
+        }
+        if ch == '\\' && !in_single {
+            escape = true;
+            continue;
+        }
+        if ch == '\'' && !in_double {
+            in_single = !in_single;
+            continue;
+        }
+        if ch == '"' && !in_single {
+            in_double = !in_double;
+            continue;
+        }
+        if !in_single && !in_double {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn is_plan_safe_bash_command(cmd: &str) -> bool {
+    let trimmed = cmd.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let unquoted = strip_quoted_and_safe_redirects(trimmed);
+    if unquoted.contains('>') || unquoted.contains("`") || unquoted.contains("$(") {
+        return false;
+    }
+    for segment in unquoted.split(['|', ';']).flat_map(|s| s.split("&&")) {
+        let mut tokens = segment.split_whitespace();
+        let mut head = None;
+        for tok in tokens.by_ref() {
+            if tok.contains('=') && !tok.starts_with('-') {
+                continue;
+            }
+            head = Some(tok);
+            break;
+        }
+        let Some(bin) = head else {
+            continue;
+        };
+        let bin_name = bin.rsplit('/').next().unwrap_or(bin);
+        match bin_name {
+            "cat" | "head" | "tail" | "ls" | "find" | "grep" | "egrep" | "fgrep" | "rg" | "ag"
+            | "fd" | "wc" | "sort" | "uniq" | "cut" | "tr" | "awk" | "jq" | "yq" | "tree"
+            | "stat" | "file" | "readlink" | "realpath" | "dirname" | "basename" | "pwd"
+            | "which" | "echo" | "printf" | "env" | "printenv" | "date" | "uname" | "ps" | "du"
+            | "df" | "diff" | "cmp" | "strings" => {}
+            "sed" => {
+                if segment
+                    .split_whitespace()
+                    .any(|a| a == "-i" || a.starts_with("-i") || a == "--in-place")
+                {
+                    return false;
+                }
+            }
+            "git" => {
+                let Some(sub) = segment
+                    .split_whitespace()
+                    .skip_while(|t| !t.ends_with("git"))
+                    .skip(1)
+                    .find(|t| !t.starts_with('-'))
+                else {
+                    return false;
+                };
+                if !matches!(
+                    sub,
+                    "status"
+                        | "diff"
+                        | "log"
+                        | "show"
+                        | "branch"
+                        | "tag"
+                        | "rev-parse"
+                        | "ls-files"
+                        | "grep"
+                        | "blame"
+                        | "describe"
+                ) {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use tempfile::TempDir;
+
+    use super::*;
+
+    #[test]
+    fn plan_safe_bash_command_allows_read_queries_and_rejects_mutations() {
+        assert!(is_plan_safe_bash_command(
+            "grep -rnE 'CREATE TABLE|create_table' crates/ 2>/dev/null | head -n 40"
+        ));
+        assert!(is_plan_safe_bash_command("git status && git diff --stat"));
+        assert!(!is_plan_safe_bash_command("echo hi > foo.txt"));
+        assert!(!is_plan_safe_bash_command("rm -rf tmp"));
+        assert!(!is_plan_safe_bash_command("sed -i '' 's/a/b/' src/lib.rs"));
+        assert!(!is_plan_safe_bash_command("git commit -m 'test'"));
+    }
+
+    #[test]
+    fn plan_outputs_allows_artifacts_dir_and_claude_plans() {
+        let dir = TempDir::new().unwrap();
+        let plan_file = dir.path().join("plan.md");
+        assert!(is_path_inside_plan_outputs(
+            &plan_file.to_string_lossy(),
+            Some(dir.path())
+        ));
+        assert!(is_path_inside_plan_outputs(
+            "/Users/dev/.claude/plans/my-plan.md",
+            Some(dir.path())
+        ));
+        assert!(!is_path_inside_plan_outputs(
+            "/repo/src/main.rs",
+            Some(dir.path())
+        ));
+    }
+
+    #[tokio::test]
+    async fn plan_mode_auto_allows_codemap_mcp_and_read_tools_without_prompt() {
+        let dir = TempDir::new().unwrap();
+        let client = ClaudeAgentClient::new(
+            LogWriter::new(tokio::io::sink()),
+            Some(Arc::new(crate::approvals::NoopExecutorApprovalService)),
+            false,
+            true,
+            Some(dir.path().to_path_buf()),
+            RepoContext::default(),
+            String::new(),
+            CancellationToken::new(),
+        );
+
+        let res = client
+            .on_can_use_tool(
+                "mcp__codemap__explore_task".to_string(),
+                serde_json::json!({"query": "find routers"}),
+                None,
+                Some("tu_1".to_string()),
+            )
+            .await
+            .unwrap();
+        assert!(matches!(res, PermissionResult::Allow { .. }));
+
+        let bash_res = client
+            .on_can_use_tool(
+                "Bash".to_string(),
+                serde_json::json!({"command": "grep -nE 'APIRouter' src/"}),
+                None,
+                Some("tu_2".to_string()),
+            )
+            .await
+            .unwrap();
+        assert!(matches!(bash_res, PermissionResult::Allow { .. }));
+
+        let edit_repo = client
+            .on_can_use_tool(
+                "Edit".to_string(),
+                serde_json::json!({"file_path": "/repo/src/main.rs"}),
+                None,
+                Some("tu_3".to_string()),
+            )
+            .await
+            .unwrap();
+        assert!(matches!(edit_repo, PermissionResult::Deny { .. }));
+
+        let write_plan = client
+            .on_can_use_tool(
+                "Write".to_string(),
+                serde_json::json!({"file_path": dir.path().join("plan.md")}),
+                None,
+                Some("tu_4".to_string()),
+            )
+            .await
+            .unwrap();
+        assert!(matches!(write_plan, PermissionResult::Allow { .. }));
+    }
+
+    struct CountingApprovalService {
+        calls: std::sync::atomic::AtomicUsize,
+        remember_for_session: bool,
+    }
+
+    #[async_trait::async_trait]
+    impl ExecutorApprovalService for CountingApprovalService {
+        async fn create_tool_approval(
+            &self,
+            _tool_name: &str,
+        ) -> Result<String, ExecutorApprovalError> {
+            let n = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(format!("ap_{n}"))
+        }
+
+        async fn create_question_approval(
+            &self,
+            _tool_name: &str,
+            _question_count: usize,
+        ) -> Result<String, ExecutorApprovalError> {
+            Ok("q_1".to_string())
+        }
+
+        async fn wait_tool_approval(
+            &self,
+            _approval_id: &str,
+            _cancel: CancellationToken,
+        ) -> Result<ApprovalStatus, ExecutorApprovalError> {
+            Ok(ApprovalStatus::Approved {
+                remember_for_session: Some(self.remember_for_session),
+            })
+        }
+
+        async fn wait_question_answer(
+            &self,
+            _approval_id: &str,
+            _cancel: CancellationToken,
+        ) -> Result<QuestionStatus, ExecutorApprovalError> {
+            Err(ExecutorApprovalError::ServiceUnavailable)
+        }
+    }
+
+    #[tokio::test]
+    async fn plan_mode_prompts_only_exit_plan_mode_and_supervised_remembers_session() {
+        let counting_plan = Arc::new(CountingApprovalService {
+            calls: std::sync::atomic::AtomicUsize::new(0),
+            remember_for_session: false,
+        });
+        let plan_client = ClaudeAgentClient::new(
+            LogWriter::new(tokio::io::sink()),
+            Some(counting_plan.clone()),
+            false,
+            true,
+            None,
+            RepoContext::default(),
+            String::new(),
+            CancellationToken::new(),
+        );
+        let _ = plan_client
+            .on_can_use_tool(
+                "mcp__codemap__explore_task".to_string(),
+                serde_json::json!({}),
+                None,
+                Some("tu_1".to_string()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            counting_plan
+                .calls
+                .load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+        let _ = plan_client
+            .on_can_use_tool(
+                "ExitPlanMode".to_string(),
+                serde_json::json!({"plan": "steps"}),
+                None,
+                Some("tu_2".to_string()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            counting_plan
+                .calls
+                .load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
+
+        let counting_sup = Arc::new(CountingApprovalService {
+            calls: std::sync::atomic::AtomicUsize::new(0),
+            remember_for_session: true,
+        });
+        let sup_client = ClaudeAgentClient::new(
+            LogWriter::new(tokio::io::sink()),
+            Some(counting_sup.clone()),
+            true,
+            false,
+            None,
+            RepoContext::default(),
+            String::new(),
+            CancellationToken::new(),
+        );
+        let first = sup_client
+            .on_can_use_tool(
+                "mcp__codemap__search_codebase".to_string(),
+                serde_json::json!({}),
+                None,
+                Some("tu_s1".to_string()),
+            )
+            .await
+            .unwrap();
+        assert!(matches!(
+            first,
+            PermissionResult::Allow {
+                updated_permissions: Some(_),
+                ..
+            }
+        ));
+        let second = sup_client
+            .on_can_use_tool(
+                "mcp__codemap__search_codebase".to_string(),
+                serde_json::json!({}),
+                None,
+                Some("tu_s2".to_string()),
+            )
+            .await
+            .unwrap();
+        assert!(matches!(second, PermissionResult::Allow { .. }));
+        assert_eq!(
+            counting_sup.calls.load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
     }
 }

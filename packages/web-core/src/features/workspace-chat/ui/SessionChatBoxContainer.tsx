@@ -590,6 +590,7 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
         }
         return {
           approvalId: info.approval_id,
+          toolName: info.tool_name,
           timeoutAt: info.timeout_at,
           executionProcessId: info.execution_process_id,
           questions,
@@ -1545,6 +1546,37 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     onScrollToBottom,
   ]);
 
+  const handleApproveSession = useCallback(async () => {
+    if (!pendingApproval) return;
+
+    feedbackContext?.exitFeedbackMode();
+
+    try {
+      await approveAsync({
+        approvalId: pendingApproval.approvalId,
+        executionProcessId: pendingApproval.executionProcessId,
+        rememberForSession: true,
+      });
+
+      queryClient.invalidateQueries({ queryKey: workspaceSummaryKeys.all });
+      queryClient.invalidateQueries({ queryKey: ['repo-release-preflight'] });
+      onScrollToBottom();
+    } catch {
+      // Error is handled by mutation
+    }
+  }, [
+    pendingApproval,
+    feedbackContext,
+    approveAsync,
+    queryClient,
+    onScrollToBottom,
+  ]);
+
+  const [selectorSummary, setSelectorSummary] = useState<{
+    label: string;
+    policy: PermissionPolicy | null;
+  } | null>(null);
+
   // Approve and immediately execute the reviewed plan from Right Workbench / Chat
   useEffect(() => {
     if (!workspaceId || isCaptain) return;
@@ -1965,14 +1997,43 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
       executorConfig={executorConfig}
       presetOptions={presetOptions}
       lockAgent={isCaptain}
+      showAgentBadge={!needsExecutorSelection}
+      issuePlanFirstActive={!isCaptain ? isIssuePlanFirstActive : false}
+      onIssuePlanFirstChange={
+        !isCaptain && linkedIssueId ? handleIssuePlanFirstChange : undefined
+      }
+      onSummaryChange={setSelectorSummary}
     />
   ) : undefined;
+
+  const chatSettingsSummary = effectiveExecutor
+    ? {
+        label: selectorSummary?.label || toPrettyCase(effectiveExecutor),
+        leadingIcon: (
+          <AgentIcon
+            agent={effectiveExecutor}
+            className="size-icon-xs shrink-0"
+          />
+        ),
+        modeBadge:
+          selectorSummary?.policy === PermissionPolicy.PLAN ? (
+            <span className="shrink-0 rounded-sm border border-amber-500/45 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
+              Plan
+            </span>
+          ) : selectorSummary?.policy === PermissionPolicy.SUPERVISED ? (
+            <span className="shrink-0 rounded-sm border border-border bg-primary px-1.5 py-0.5 text-[10px] font-medium text-low">
+              {isVi ? 'Hỏi quyền' : 'Ask'}
+            </span>
+          ) : undefined,
+      }
+    : undefined;
 
   // In placeholder mode, render a disabled version to maintain visual structure
   if (mode === 'placeholder') {
     return (
       <SessionChatBox<BaseCodingAgent>
         isCaptain={isCaptain}
+        chatSettingsSummary={chatSettingsSummary}
         composerLocked={isBaseLocked}
         composerLockBanner={baseGuardBanner}
         status="idle"
@@ -2298,6 +2359,7 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     <>
       <SessionChatBox<BaseCodingAgent>
         isCaptain={isCaptain}
+        chatSettingsSummary={chatSettingsSummary}
         composerLocked={isBaseLocked}
         composerLockBanner={baseGuardBanner}
         topBanner={combinedTopBanner}
@@ -2433,6 +2495,13 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
             ? {
                 isActive: true,
                 onApprove: handleApprove,
+                onApproveSession:
+                  !pendingApproval.gitAction &&
+                  pendingApproval.toolName !== 'ExitPlanMode' &&
+                  pendingApproval.toolName !== 'codex.plan' &&
+                  pendingApproval.toolName !== 'plan'
+                    ? handleApproveSession
+                    : undefined,
                 onRequestChanges: handleRequestChanges,
                 onDenyGitAction: pendingApproval.gitAction
                   ? handleDenyGitAction

@@ -31,7 +31,7 @@ use crate::{
             ConversationPatch, EntryIndexProvider, patch, shell_command_parsing::CommandCategory,
         },
     },
-    model_selector::{ModelInfo, ModelSelectorConfig, ReasoningOption},
+    model_selector::{ModelInfo, ModelSelectorConfig, PermissionPolicy, ReasoningOption},
     profile::ExecutorConfig,
 };
 
@@ -701,6 +701,7 @@ impl StandardCodingAgentExecutor for CursorAgent {
         let options = ExecutorDiscoveredOptions {
             model_selector: ModelSelectorConfig {
                 models,
+                permissions: vec![PermissionPolicy::Auto, PermissionPolicy::Plan],
                 ..Default::default()
             },
             ..Default::default()

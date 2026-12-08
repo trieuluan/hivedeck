@@ -90,12 +90,30 @@ pub struct ApprovalQuestion {
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum ApprovalStatus {
     Pending,
-    Approved,
+    Approved {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        remember_for_session: Option<bool>,
+    },
     Denied {
         #[ts(optional)]
         reason: Option<String>,
     },
     TimedOut,
+}
+
+impl ApprovalStatus {
+    pub fn approved() -> Self {
+        Self::Approved {
+            remember_for_session: None,
+        }
+    }
+
+    pub fn approved_for_session() -> Self {
+        Self::Approved {
+            remember_for_session: Some(true),
+        }
+    }
 }
 
 /// A question–answer pair. `answer` holds one or more selected labels/values.
@@ -117,7 +135,11 @@ pub enum QuestionStatus {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum ApprovalOutcome {
-    Approved,
+    Approved {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        remember_for_session: Option<bool>,
+    },
     Denied {
         #[ts(optional)]
         reason: Option<String>,
@@ -126,6 +148,14 @@ pub enum ApprovalOutcome {
         answers: Vec<QuestionAnswer>,
     },
     TimedOut,
+}
+
+impl ApprovalOutcome {
+    pub fn approved() -> Self {
+        Self::Approved {
+            remember_for_session: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

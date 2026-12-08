@@ -152,6 +152,7 @@ export interface GitActionApprovalInfo {
 interface ApprovalModeProps {
   isActive: boolean;
   onApprove: () => void;
+  onApproveSession?: () => void;
   onRequestChanges: () => void;
   onDenyGitAction?: () => void;
   onViewGitDiff?: () => void;
@@ -262,6 +263,11 @@ interface SessionChatBoxProps<TExecutor extends string = string> {
   composerLockBanner?: ReactNode;
   /** Optional contextual tray rendered flush inside the top of the composer card. */
   topBanner?: ReactNode;
+  chatSettingsSummary?: {
+    label?: string;
+    leadingIcon?: ReactNode;
+    modeBadge?: ReactNode;
+  };
 }
 
 function defaultExecutorLabel(executor: string) {
@@ -338,6 +344,7 @@ export function SessionChatBox<TExecutor extends string = string>({
   disableContentInsert = false,
   animateRunningOutline = true,
   isCaptain = false,
+  chatSettingsSummary,
 }: SessionChatBoxProps<TExecutor>) {
   const { t, i18n } = useTranslation("tasks");
   const isVietnamese = (i18n.resolvedLanguage ?? i18n.language).startsWith(
@@ -634,12 +641,25 @@ export function SessionChatBox<TExecutor extends string = string>({
               value={t("conversation.actions.requestChanges")}
             />
           ) : (
-            <PrimaryButton
-              onClick={approvalMode?.onApprove}
-              disabled={approvalMode?.isSubmitting}
-              actionIcon={approvalMode?.isSubmitting ? "spinner" : undefined}
-              value={t("conversation.actions.approve")}
-            />
+            <div className="flex items-center gap-1.5">
+              {approvalMode?.onApproveSession && (
+                <button
+                  type="button"
+                  onClick={approvalMode.onApproveSession}
+                  disabled={approvalMode?.isSubmitting}
+                  title={t("conversation.actions.approveSession")}
+                  className="h-cta rounded-sm border border-border bg-secondary px-2.5 text-xs font-medium text-normal hover:text-high disabled:cursor-not-allowed disabled:opacity-50 transition-colors"
+                >
+                  {t("conversation.actions.approveSession")}
+                </button>
+              )}
+              <PrimaryButton
+                onClick={approvalMode?.onApprove}
+                disabled={approvalMode?.isSubmitting}
+                actionIcon={approvalMode?.isSubmitting ? "spinner" : undefined}
+                value={t("conversation.actions.approve")}
+              />
+            </div>
           )}
         </>
       );
@@ -1257,31 +1277,44 @@ export function SessionChatBox<TExecutor extends string = string>({
       footerLeft={
         <>
           {showRunningAnimation && <PulsingDot className="self-center" />}
-          <ChatSettingsPopover disabled={isComposerDisabled || isRunning}>
-            {isNewSessionMode && renderAgentIcon?.(agent, "size-icon-xl")}
-            {isNewSessionMode && executor && (
-              <ToolbarDropdown
-                label={
-                  executor.selected
-                    ? formatExecutorLabel(executor.selected)
-                    : emptyExecutorLabel
-                }
-                disabled={isComposerDisabled || isRunning}
-              >
-                <DropdownMenuLabel>
-                  {t("conversation.executors")}
-                </DropdownMenuLabel>
-                {executor.options.map((exec) => (
-                  <DropdownMenuItem
-                    key={exec}
-                    icon={executor.selected === exec ? CheckIcon : undefined}
-                    onClick={() => executor.onChange(exec)}
-                  >
-                    {formatExecutorLabel(exec)}
-                  </DropdownMenuItem>
-                ))}
-              </ToolbarDropdown>
-            )}
+          <ChatSettingsPopover
+            disabled={isComposerDisabled || isRunning}
+            summaryLabel={chatSettingsSummary?.label}
+            leadingIcon={chatSettingsSummary?.leadingIcon}
+            modeBadge={chatSettingsSummary?.modeBadge}
+            executorHeader={
+              isNewSessionMode && (renderAgentIcon || executor) ? (
+                <div className="flex items-center gap-1.5 min-w-0">
+                  {renderAgentIcon?.(agent, "size-icon-sm")}
+                  {executor && (
+                    <ToolbarDropdown
+                      label={
+                        executor.selected
+                          ? formatExecutorLabel(executor.selected)
+                          : emptyExecutorLabel
+                      }
+                      disabled={isComposerDisabled || isRunning}
+                    >
+                      <DropdownMenuLabel>
+                        {t("conversation.executors")}
+                      </DropdownMenuLabel>
+                      {executor.options.map((exec) => (
+                        <DropdownMenuItem
+                          key={exec}
+                          icon={
+                            executor.selected === exec ? CheckIcon : undefined
+                          }
+                          onClick={() => executor.onChange(exec)}
+                        >
+                          {formatExecutorLabel(exec)}
+                        </DropdownMenuItem>
+                      ))}
+                    </ToolbarDropdown>
+                  )}
+                </div>
+              ) : undefined
+            }
+          >
             {modelSelector}
           </ChatSettingsPopover>
           <ToolbarIconButton

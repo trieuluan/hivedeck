@@ -227,7 +227,7 @@ impl StandardCodingAgentExecutor for Antigravity {
             model_selector: ModelSelectorConfig {
                 models,
                 default_model: None,
-                permissions: vec![PermissionPolicy::Auto, PermissionPolicy::Supervised],
+                permissions: vec![PermissionPolicy::Auto, PermissionPolicy::Plan],
                 ..Default::default()
             },
             ..Default::default()

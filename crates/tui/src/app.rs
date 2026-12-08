@@ -2333,7 +2333,7 @@ impl App {
             info.approval_id,
             utils::approvals::ApprovalResponse {
                 execution_process_id: info.execution_process_id,
-                status: utils::approvals::ApprovalOutcome::Approved,
+                status: utils::approvals::ApprovalOutcome::approved(),
             },
         );
     }

@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use agent_client_protocol::{self as acp};
 use async_trait::async_trait;
@@ -17,6 +17,7 @@ use crate::{
 pub struct AcpClient {
     event_tx: mpsc::UnboundedSender<AcpEvent>,
     approvals: Option<Arc<dyn ExecutorApprovalService>>,
+    approved_tools: Arc<Mutex<HashSet<String>>>,
     feedback_queue: Arc<Mutex<Vec<String>>>,
     cancel: CancellationToken,
 }
@@ -31,6 +32,7 @@ impl AcpClient {
         Self {
             event_tx,
             approvals,
+            approved_tools: Arc::new(Mutex::new(HashSet::new())),
             feedback_queue: Arc::new(Mutex::new(Vec::new())),
             cancel,
         }
@@ -135,6 +137,32 @@ impl acp::Client for AcpClient {
 
         let tool_call_id = args.tool_call.tool_call_id.0.to_string();
         let tool_name = args.tool_call.fields.title.as_deref().unwrap_or("tool");
+        let tool_cache_key = args
+            .tool_call
+            .fields
+            .kind
+            .as_ref()
+            .map(|k| format!("{k:?}:{tool_name}"))
+            .unwrap_or_else(|| tool_name.to_string());
+        if self.approved_tools.lock().await.contains(&tool_cache_key) {
+            let chosen_option = args
+                .options
+                .iter()
+                .find(|o| matches!(o.kind, acp::PermissionOptionKind::AllowAlways))
+                .or_else(|| {
+                    args.options
+                        .iter()
+                        .find(|o| matches!(o.kind, acp::PermissionOptionKind::AllowOnce))
+                })
+                .or_else(|| args.options.first());
+            if let Some(opt) = chosen_option {
+                return Ok(acp::RequestPermissionResponse::new(
+                    acp::RequestPermissionOutcome::Selected(acp::SelectedPermissionOutcome::new(
+                        opt.option_id.clone(),
+                    )),
+                ));
+            }
+        }
         let approval_service = self
             .approvals
             .as_ref()
@@ -161,11 +189,32 @@ impl acp::Client for AcpClient {
 
         // Map our ApprovalStatus to ACP outcome
         let outcome = match &status {
-            ApprovalStatus::Approved => {
-                let chosen = args
-                    .options
-                    .iter()
-                    .find(|o| matches!(o.kind, acp::PermissionOptionKind::AllowOnce));
+            ApprovalStatus::Approved {
+                remember_for_session,
+            } => {
+                let remember = remember_for_session.unwrap_or(false);
+                if remember {
+                    self.approved_tools.lock().await.insert(tool_cache_key);
+                }
+                let chosen = if remember {
+                    args.options
+                        .iter()
+                        .find(|o| matches!(o.kind, acp::PermissionOptionKind::AllowAlways))
+                        .or_else(|| {
+                            args.options
+                                .iter()
+                                .find(|o| matches!(o.kind, acp::PermissionOptionKind::AllowOnce))
+                        })
+                } else {
+                    args.options
+                        .iter()
+                        .find(|o| matches!(o.kind, acp::PermissionOptionKind::AllowOnce))
+                        .or_else(|| {
+                            args.options
+                                .iter()
+                                .find(|o| matches!(o.kind, acp::PermissionOptionKind::AllowAlways))
+                        })
+                };
                 if let Some(opt) = chosen {
                     acp::RequestPermissionOutcome::Selected(acp::SelectedPermissionOutcome::new(
                         opt.option_id.clone(),

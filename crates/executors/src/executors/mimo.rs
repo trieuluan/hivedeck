@@ -403,7 +403,10 @@ impl StandardCodingAgentExecutor for MimoCode {
             self.agent = Some(agent_id.clone());
         }
         if let Some(permission_policy) = executor_config.permission_policy.clone() {
-            self.yolo = Some(matches!(permission_policy, PermissionPolicy::Auto));
+            self.yolo = Some(matches!(
+                permission_policy,
+                PermissionPolicy::Auto | PermissionPolicy::Plan
+            ));
         }
     }
 
@@ -495,7 +498,11 @@ impl StandardCodingAgentExecutor for MimoCode {
     ) -> Result<futures::stream::BoxStream<'static, json_patch::Patch>, ExecutorError> {
         let initial = ExecutorDiscoveredOptions {
             model_selector: ModelSelectorConfig {
-                permissions: vec![PermissionPolicy::Auto, PermissionPolicy::Supervised],
+                permissions: vec![
+                    PermissionPolicy::Auto,
+                    PermissionPolicy::Supervised,
+                    PermissionPolicy::Plan,
+                ],
                 ..Default::default()
             },
             ..Default::default()
@@ -545,7 +552,11 @@ impl StandardCodingAgentExecutor for MimoCode {
                 model_selector: ModelSelectorConfig {
                     providers,
                     models,
-                    permissions: vec![PermissionPolicy::Auto, PermissionPolicy::Supervised],
+                    permissions: vec![
+                    PermissionPolicy::Auto,
+                    PermissionPolicy::Supervised,
+                    PermissionPolicy::Plan,
+                ],
                     ..Default::default()
                 },
                 error,

@@ -6,6 +6,7 @@ import type { QuestionAnswer } from 'shared/types';
 interface ApproveParams {
   approvalId: string;
   executionProcessId: string;
+  rememberForSession?: boolean;
 }
 
 interface DenyParams extends ApproveParams {
@@ -22,10 +23,17 @@ export function useApprovalMutation() {
     queryClient.invalidateQueries({ queryKey: workspaceSummaryKeys.all });
 
   const approveMutation = useMutation({
-    mutationFn: ({ approvalId, executionProcessId }: ApproveParams) =>
+    mutationFn: ({
+      approvalId,
+      executionProcessId,
+      rememberForSession,
+    }: ApproveParams) =>
       approvalsApi.respond(approvalId, {
         execution_process_id: executionProcessId,
-        status: { status: 'approved' },
+        status: {
+          status: 'approved',
+          ...(rememberForSession ? { remember_for_session: true } : {}),
+        },
       }),
     onError: (err) => {
       console.error('Failed to approve:', err);

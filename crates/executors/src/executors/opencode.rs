@@ -400,7 +400,11 @@ fn default_discovered_options() -> crate::executor_discovery::ExecutorDiscovered
             models: vec![],
             default_model: None,
             agents: vec![],
-            permissions: vec![PermissionPolicy::Auto, PermissionPolicy::Supervised],
+            permissions: vec![
+                PermissionPolicy::Auto,
+                PermissionPolicy::Supervised,
+                PermissionPolicy::Plan,
+            ],
         },
         slash_commands: hardcoded_slash_commands(),
         loading_models: false,
@@ -422,7 +426,10 @@ impl StandardCodingAgentExecutor for Opencode {
         }
 
         if let Some(permission_policy) = executor_config.permission_policy.clone() {
-            self.auto_approve = matches!(permission_policy, PermissionPolicy::Auto);
+            self.auto_approve = matches!(
+                permission_policy,
+                PermissionPolicy::Auto | PermissionPolicy::Plan
+            );
         }
 
         if let Some(reasoning_id) = &executor_config.reasoning_id {

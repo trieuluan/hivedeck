@@ -246,7 +246,7 @@ impl Approvals {
         is_question: bool,
     ) -> Result<(), ApprovalError> {
         match outcome {
-            ApprovalOutcome::Approved | ApprovalOutcome::Denied { .. } if is_question => {
+            ApprovalOutcome::Approved { .. } | ApprovalOutcome::Denied { .. } if is_question => {
                 Err(ApprovalError::InvalidStatus)
             }
             ApprovalOutcome::Answered { .. } if !is_question => Err(ApprovalError::InvalidStatus),
@@ -491,14 +491,14 @@ mod tests {
                 &id,
                 ApprovalResponse {
                     execution_process_id: exec,
-                    status: ApprovalOutcome::Approved,
+                    status: ApprovalOutcome::approved(),
                 },
             )
             .await
             .unwrap();
 
         let outcome = task.await.unwrap().unwrap();
-        assert!(matches!(outcome, ApprovalOutcome::Approved));
+        assert!(matches!(outcome, ApprovalOutcome::Approved { .. }));
     }
 
     #[tokio::test]

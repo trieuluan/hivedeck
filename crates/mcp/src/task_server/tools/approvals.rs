@@ -145,7 +145,7 @@ impl McpServer {
         Parameters(req): Parameters<RespondApprovalRequest>,
     ) -> Result<CallToolResult, ErrorData> {
         let status = match req.decision.trim().to_lowercase().as_str() {
-            "approve" | "approved" => ApprovalOutcome::Approved,
+            "approve" | "approved" => ApprovalOutcome::approved(),
             "deny" | "denied" => ApprovalOutcome::Denied { reason: req.reason },
             "answer" | "answered" => {
                 let answers = req

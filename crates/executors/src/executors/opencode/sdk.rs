@@ -1140,6 +1140,8 @@ pub(super) async fn spawn_event_listener(
     } = config;
 
     let mut seen_permissions: HashSet<String> = HashSet::new();
+    let approved_permissions: Arc<tokio::sync::Mutex<HashSet<String>>> =
+        Arc::new(tokio::sync::Mutex::new(HashSet::new()));
     let mut last_event_id: Option<String> = None;
     let mut base_retry_delay = Duration::from_millis(3000);
     let mut attempt: u32 = 0;
@@ -1180,6 +1182,7 @@ pub(super) async fn spawn_event_listener(
         let outcome = process_event_stream(
             EventStreamContext {
                 seen_permissions: &mut seen_permissions,
+                approved_permissions: approved_permissions.clone(),
                 client: &client,
                 base_url: &base_url,
                 directory: &directory,
@@ -1237,6 +1240,7 @@ enum EventStreamOutcome {
 
 pub(super) struct EventStreamContext<'a> {
     seen_permissions: &'a mut HashSet<String>,
+    approved_permissions: Arc<tokio::sync::Mutex<HashSet<String>>>,
     pub client: &'a reqwest::Client,
     pub base_url: &'a str,
     pub directory: &'a str,
@@ -1539,7 +1543,9 @@ async fn process_event_stream(
                 let base_url = ctx.base_url.to_string();
                 let directory = ctx.directory.to_string();
                 let log_writer = ctx.log_writer.clone();
-                let auto_approve = ctx.auto_approve;
+                let auto_approve =
+                    ctx.auto_approve || ctx.approved_permissions.lock().await.contains(&permission);
+                let approved_permissions = ctx.approved_permissions.clone();
                 let cancel = ctx.cancel.clone();
                 let done_tx = ctx.pending_approvals.push().await;
                 tokio::spawn(async move {
@@ -1580,7 +1586,7 @@ async fn process_event_stream(
                             log_approval_response(
                                 &log_writer,
                                 &tool_call_id,
-                                ApprovalStatus::Approved,
+                                ApprovalStatus::approved(),
                             )
                             .await;
 
@@ -1658,7 +1664,16 @@ async fn process_event_stream(
                     log_approval_response(&log_writer, &tool_call_id, status.clone()).await;
 
                     let (reply, message) = match status {
-                        ApprovalStatus::Approved => ("once", None),
+                        ApprovalStatus::Approved {
+                            remember_for_session,
+                        } => {
+                            if remember_for_session.unwrap_or(false) {
+                                approved_permissions.lock().await.insert(permission.clone());
+                                ("always", None)
+                            } else {
+                                ("once", None)
+                            }
+                        }
                         ApprovalStatus::Denied { reason } => {
                             let msg = reason
                                 .unwrap_or_else(|| "User denied this tool use request".to_string())
@@ -1820,7 +1835,7 @@ async fn wait_permission_approval(
     cancel: CancellationToken,
 ) -> Result<ApprovalStatus, ExecutorApprovalError> {
     let Some(approvals) = approvals else {
-        return Ok(ApprovalStatus::Approved);
+        return Ok(ApprovalStatus::approved());
     };
 
     approvals.wait_tool_approval(approval_id, cancel).await

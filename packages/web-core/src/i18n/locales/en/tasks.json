@@ -148,6 +148,7 @@
       "cancelQueue": "Cancel Queue",
       "requestChanges": "Request Changes",
       "approve": "Approve",
+      "approveSession": "Allow for session",
       "clearReviewComments": "Clear review comments",
       "edit": "Edit message",
       "scrollToPreviousMessage": "Go to previous message",

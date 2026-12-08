@@ -19,7 +19,11 @@ import {
   toPrettyCase,
   splitMessageToTitleDescription,
 } from '@/shared/lib/string';
-import type { BaseCodingAgent, Repo } from 'shared/types';
+import {
+  PermissionPolicy,
+  type BaseCodingAgent,
+  type Repo,
+} from 'shared/types';
 import { ConfirmDialog } from '@vibe/ui/components/ConfirmDialog';
 import { CreateChatBox } from '@vibe/ui/components/CreateChatBox';
 import { SettingsDialog } from '@/shared/dialogs/settings/SettingsDialog';
@@ -321,6 +325,11 @@ export function CreateChatBoxContainer({
             : 'Failed to create workspace'
           : null;
 
+  const [selectorSummary, setSelectorSummary] = useState<{
+    label: string;
+    policy: PermissionPolicy | null;
+  } | null>(null);
+
   // Wait for initial value to be applied before rendering
   // This ensures the editor mounts with content ready, so autoFocus works correctly
   if (!hasInitialValue) {
@@ -384,8 +393,35 @@ export function CreateChatBoxContainer({
                   agentIcon={
                     <AgentIcon
                       agent={effectiveExecutor}
-                      className="size-icon-xl"
+                      className="size-icon-sm shrink-0"
                     />
+                  }
+                  chatSettingsSummary={
+                    effectiveExecutor
+                      ? {
+                          label:
+                            selectorSummary?.label ||
+                            toPrettyCase(effectiveExecutor),
+                          leadingIcon: (
+                            <AgentIcon
+                              agent={effectiveExecutor}
+                              className="size-icon-xs shrink-0"
+                            />
+                          ),
+                          modeBadge:
+                            selectorSummary?.policy ===
+                            PermissionPolicy.PLAN ? (
+                              <span className="shrink-0 rounded-sm border border-amber-500/45 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
+                                Plan
+                              </span>
+                            ) : selectorSummary?.policy ===
+                              PermissionPolicy.SUPERVISED ? (
+                              <span className="shrink-0 rounded-sm border border-border bg-primary px-1.5 py-0.5 text-[10px] font-medium text-low">
+                                {t('modelSelector.permissionAsk')}
+                              </span>
+                            ) : undefined,
+                        }
+                      : undefined
                   }
                   onSend={handleSubmit}
                   isSending={createWorkspace.isPending}
@@ -411,6 +447,7 @@ export function CreateChatBoxContainer({
                         onOverrideChange={setExecutorOverrides}
                         executorConfig={executorConfig}
                         presetOptions={presetOptions}
+                        onSummaryChange={setSelectorSummary}
                       />
                     ) : undefined
                   }

@@ -150,6 +150,7 @@ impl StandardCodingAgentExecutor for Copilot {
             self.allow_all_tools = Some(matches!(
                 permission_policy,
                 crate::model_selector::PermissionPolicy::Auto
+                    | crate::model_selector::PermissionPolicy::Plan
             ));
         }
     }
@@ -298,7 +299,11 @@ impl StandardCodingAgentExecutor for Copilot {
                     reasoning_options: vec![],
                 })
                 .collect(),
-                permissions: vec![PermissionPolicy::Auto, PermissionPolicy::Supervised],
+                permissions: vec![
+                    PermissionPolicy::Auto,
+                    PermissionPolicy::Supervised,
+                    PermissionPolicy::Plan,
+                ],
                 ..Default::default()
             },
             ..Default::default()

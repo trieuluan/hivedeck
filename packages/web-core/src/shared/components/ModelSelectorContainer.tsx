@@ -13,6 +13,9 @@ import {
 import { BaseCodingAgent, PermissionPolicy } from 'shared/types';
 import type { ExecutorConfig, ModelInfo } from 'shared/types';
 import { toPrettyCase } from '@/shared/lib/string';
+import { cn } from '@/shared/lib/utils';
+import { useUniversalPlanStore } from '@/shared/stores/useUniversalPlanStore';
+import { executorSupportsNativePlanPolicy } from '@/shared/lib/universalPlanPrompt';
 import {
   getModelKey,
   getRecentModelEntries,
@@ -59,6 +62,14 @@ interface ModelSelectorContainerProps {
   presetOptions: ExecutorConfig | null | undefined;
   /** Show the agent as a fixed label (the captain must keep its own agent). */
   lockAgent?: boolean;
+  /** Show the active CLI name inside Row 1 (used in active sessions without executor dropdown). */
+  showAgentBadge?: boolean;
+  issuePlanFirstActive?: boolean;
+  onIssuePlanFirstChange?: (enabled: boolean) => void;
+  onSummaryChange?: (summary: {
+    label: string;
+    policy: PermissionPolicy | null;
+  }) => void;
 }
 
 export function ModelSelectorContainer({
@@ -73,6 +84,10 @@ export function ModelSelectorContainer({
   executorConfig,
   presetOptions,
   lockAgent = false,
+  showAgentBadge = false,
+  issuePlanFirstActive = false,
+  onIssuePlanFirstChange,
+  onSummaryChange,
 }: ModelSelectorContainerProps) {
   const { t } = useTranslation('common');
   const { theme } = useTheme();
@@ -258,14 +273,31 @@ export function ModelSelectorContainer({
       ? executorConfig.agent_id
       : (presetOptions?.agent_id ?? defaultAgentId);
 
+  const isStoredPlan = useUniversalPlanStore((s) =>
+    workspaceId ? Boolean(s.planModeByWorkspace[workspaceId]) : false
+  );
+  const previousPolicy = useUniversalPlanStore((s) =>
+    workspaceId ? s.previousPolicyByWorkspace[workspaceId] : undefined
+  );
+  const setPlanMode = useUniversalPlanStore((s) => s.setPlanMode);
+  const supportsNativePlan = executorSupportsNativePlanPolicy(agent);
+
   const supportsPermissions = (config?.permissions.length ?? 0) > 0;
 
   const basePermissionPolicy = supportsPermissions
     ? (presetOptions?.permission_policy ?? config?.permissions[0] ?? null)
     : null;
-  const permissionPolicy = supportsPermissions
+  const rawPermissionPolicy = supportsPermissions
     ? (executorConfig?.permission_policy ?? basePermissionPolicy)
     : null;
+  const isPlanActive =
+    rawPermissionPolicy === PermissionPolicy.PLAN ||
+    (!supportsNativePlan && selectedPreset === 'PLAN') ||
+    Boolean(issuePlanFirstActive) ||
+    isStoredPlan;
+  const permissionPolicy = isPlanActive
+    ? PermissionPolicy.PLAN
+    : rawPermissionPolicy;
 
   // LRU persistence (on popover close)
 
@@ -362,7 +394,40 @@ export function ModelSelectorContainer({
   };
 
   const handlePermissionPolicyChange = (policy: PermissionPolicy) => {
+    if (policy === PermissionPolicy.PLAN) {
+      if (workspaceId) {
+        setPlanMode(
+          workspaceId,
+          true,
+          rawPermissionPolicy ?? undefined,
+          selectedPreset
+        );
+      }
+      if (!supportsNativePlan && presets.includes('PLAN')) {
+        onPresetSelect?.('PLAN');
+      }
+      onIssuePlanFirstChange?.(true);
+      onOverrideChange({ permission_policy: PermissionPolicy.PLAN });
+      return;
+    }
+
+    if (workspaceId) {
+      setPlanMode(workspaceId, false);
+    }
+    onIssuePlanFirstChange?.(false);
+    if (!supportsNativePlan && selectedPreset === 'PLAN') {
+      const fallbackPreset = presets.includes('DEFAULT')
+        ? 'DEFAULT'
+        : (presets[0] ?? null);
+      onPresetSelect?.(fallbackPreset);
+    }
     if (!supportsPermissions) return;
+    if (
+      policy === PermissionPolicy.SUPERVISED &&
+      !config?.permissions.includes(PermissionPolicy.SUPERVISED)
+    ) {
+      return;
+    }
     onOverrideChange({ permission_policy: policy });
   };
 
@@ -424,30 +489,48 @@ export function ModelSelectorContainer({
     ? toPrettyCase(resolvedPreset)
     : defaultLabel;
 
-  if (!config) {
-    return (
-      <>
-        <DropdownMenu>
-          <DropdownMenuTriggerButton size="sm" label={loadingLabel} disabled />
-        </DropdownMenu>
-      </>
-    );
-  }
-
-  const showModelSelector = loadingModels || config.models.length > 0;
-  const showDefaultOption = !config.default_model && config.models.length > 0;
-  const displaySelectedModel = showModelSelector
-    ? getSelectedModel(config.models, selectedProviderId, selectedModelId)
-    : null;
-  const reasoningLabel = displaySelectedModel
+  const displaySelectedModel =
+    config && (loadingModels || config.models.length > 0)
+      ? getSelectedModel(config.models, selectedProviderId, selectedModelId)
+      : null;
+  const computedReasoningLabel = displaySelectedModel
     ? getReasoningLabel(
         displaySelectedModel.reasoning_options,
         selectedReasoningId
       )
     : null;
-  const modelLabelBase = loadingModels
+  const computedModelLabelBase = loadingModels
     ? loadingLabel
     : (displaySelectedModel?.name ?? selectedModelId ?? defaultLabel);
+  const computedSummaryLabel = useMemo(() => {
+    const cliName = agent ? toPrettyCase(agent) : null;
+    return [cliName, computedModelLabelBase, computedReasoningLabel]
+      .filter(Boolean)
+      .join(' · ');
+  }, [agent, computedModelLabelBase, computedReasoningLabel]);
+
+  useEffect(() => {
+    onSummaryChange?.({
+      label: computedSummaryLabel,
+      policy: permissionPolicy,
+    });
+  }, [computedSummaryLabel, onSummaryChange, permissionPolicy]);
+
+  if (!config) {
+    return (
+      <div className="flex flex-col gap-2">
+        <DropdownMenu>
+          <DropdownMenuTriggerButton size="sm" label={loadingLabel} disabled />
+        </DropdownMenu>
+      </div>
+    );
+  }
+
+  const showModelSelector = loadingModels || config.models.length > 0;
+  const showDefaultOption = !config.default_model && config.models.length > 0;
+  const reasoningOptions = displaySelectedModel?.reasoning_options ?? [];
+  const reasoningLabel = computedReasoningLabel;
+  const modelLabelBase = computedModelLabelBase;
   const modelLabel = reasoningLabel
     ? `${modelLabelBase} · ${reasoningLabel}`
     : modelLabelBase;
@@ -457,149 +540,237 @@ export function ModelSelectorContainer({
       toPrettyCase(selectedAgentId))
     : defaultLabel;
 
-  const permissionMeta = permissionPolicy
-    ? (permissionMetaByPolicy[permissionPolicy] ?? null)
-    : null;
-  const permissionIcon = permissionMeta?.icon ?? HandIcon;
+  const supportsSupervised = config.permissions.includes(
+    PermissionPolicy.SUPERVISED
+  );
+  const effectiveMode =
+    permissionPolicy ??
+    (previousPolicy === PermissionPolicy.SUPERVISED && supportsSupervised
+      ? PermissionPolicy.SUPERVISED
+      : PermissionPolicy.AUTO);
+  const modeHint =
+    effectiveMode === PermissionPolicy.PLAN
+      ? t('modelSelector.modeHintPlan')
+      : effectiveMode === PermissionPolicy.SUPERVISED
+        ? t('modelSelector.modeHintAsk')
+        : t('modelSelector.modeHintAuto');
 
   return (
-    <>
-      <DropdownMenu>
-        <DropdownMenuTriggerButton
-          size="sm"
-          icon={SlidersHorizontalIcon}
-          label={
-            resolvedPreset?.toLowerCase() !== 'default'
-              ? presetLabel
-              : undefined
-          }
-          showCaret={false}
-        />
-        <DropdownMenuContent align="start">
-          <DropdownMenuLabel>{t('modelSelector.preset')}</DropdownMenuLabel>
-          {presets.length > 0 ? (
-            presets.map((preset) => (
-              <DropdownMenuItem
-                key={preset}
-                icon={preset === resolvedPreset ? CheckIcon : undefined}
-                onClick={() => onPresetSelect?.(preset)}
-              >
-                {toPrettyCase(preset)}
-              </DropdownMenuItem>
-            ))
-          ) : (
-            <DropdownMenuItem disabled>{presetLabel}</DropdownMenuItem>
+    <div className="flex flex-col gap-2.5 text-xs">
+      {/* Row 1: Agent / Role + Labeled Preset */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+          {showAgentBadge && agent && (
+            <span className="inline-flex h-7 items-center gap-1 rounded-sm border border-border bg-secondary px-2 text-xs font-medium text-high">
+              <span className="text-low">{t('modelSelector.agent')}:</span>
+              <span>{toPrettyCase(agent)}</span>
+            </span>
           )}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem icon={GearIcon} onClick={onAdvancedSettings}>
-            {t('modelSelector.custom')}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+          {lockAgent && selectedAgentId ? (
+            // The captain runs as its own agent; switching it would drop its
+            // board-coordination role, so it is shown but not selectable.
+            <span
+              className="inline-flex h-7 items-center gap-1 rounded-sm border border-border px-2 text-xs text-low"
+              title={t('modelSelector.agentLocked')}
+              aria-label={`${t('modelSelector.agent')}: ${agentLabel}. ${t('modelSelector.agentLocked')}`}
+            >
+              <LockSimpleIcon className="size-3" aria-hidden="true" />
+              {agentLabel}
+            </span>
+          ) : (
+            config.agents.length > 0 && (
+              <DropdownMenu>
+                <DropdownMenuTriggerButton
+                  size="sm"
+                  label={`${t('modelSelector.role')}: ${agentLabel}`}
+                />
+                <DropdownMenuContent align="start">
+                  <DropdownMenuLabel>
+                    {t('modelSelector.role')}
+                  </DropdownMenuLabel>
+                  <DropdownMenuItem
+                    icon={selectedAgentId === null ? CheckIcon : undefined}
+                    onClick={() => handleAgentSelect(null)}
+                  >
+                    {t('modelSelector.default')}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  {config.agents.map((agentOption) => (
+                    <DropdownMenuItem
+                      key={agentOption.id}
+                      icon={
+                        agentOption.id === selectedAgentId
+                          ? CheckIcon
+                          : undefined
+                      }
+                      onClick={() => handleAgentSelect(agentOption.id)}
+                    >
+                      {agentOption.label}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )
+          )}
+        </div>
 
-      {showModelSelector && (
-        <ModelSelectorPopover
-          isOpen={isOpen}
-          onOpenChange={handleOpenChange}
-          trigger={
-            <DropdownMenuTriggerButton
-              size="sm"
-              label={modelLabel}
-              disabled={loadingModels}
-            />
-          }
-          config={config}
-          error={streamError}
-          selectedProviderId={selectedProviderId}
-          selectedModelId={selectedModelId}
-          selectedReasoningId={selectedReasoningId}
-          searchQuery={searchQuery}
-          onSearchChange={setSearchQuery}
-          onModelSelect={handleModelSelect}
-          onReasoningSelect={handleReasoningSelect}
-          recentModelEntries={recentModelEntries}
-          showDefaultOption={showDefaultOption}
-          hiveRouterRoleCombo={hiveRouterRoleCombo}
-          hiveRouterCombos={hiveRouter.isRouted ? hiveRouter.combos : undefined}
-          hiveRouterModelAliases={hiveRouterModelAliases}
-          onSelectHiveRouterCombo={(combo) => {
-            onOverrideChange({ model_id: combo, reasoning_id: null });
-            setIsOpen(false);
-          }}
-          onSelectDefault={() => handleModelSelect(null)}
-          scrollRef={scrollRef}
-          expandedProviderId={expandedProviderId}
-          onExpandedProviderIdChange={setExpandedProviderId}
-          resolvedTheme={resolvedTheme}
-        />
-      )}
-
-      {permissionPolicy && config.permissions.length > 0 && (
         <DropdownMenu>
           <DropdownMenuTriggerButton
             size="sm"
-            icon={permissionIcon}
-            showCaret={false}
+            icon={SlidersHorizontalIcon}
+            label={`${t('modelSelector.preset')}: ${presetLabel}`}
           />
           <DropdownMenuContent align="start">
-            <DropdownMenuLabel>
-              {t('modelSelector.permissions')}
-            </DropdownMenuLabel>
-            {config.permissions.map((policy) => {
-              const meta = permissionMetaByPolicy[policy];
-              return (
+            <DropdownMenuLabel>{t('modelSelector.preset')}</DropdownMenuLabel>
+            {presets.length > 0 ? (
+              presets.map((preset) => (
                 <DropdownMenuItem
-                  key={policy}
-                  icon={meta?.icon ?? HandIcon}
-                  onClick={() => handlePermissionPolicyChange(policy)}
+                  key={preset}
+                  icon={preset === resolvedPreset ? CheckIcon : undefined}
+                  onClick={() => onPresetSelect?.(preset)}
                 >
-                  {meta?.label ?? toPrettyCase(policy)}
+                  {toPrettyCase(preset)}
                 </DropdownMenuItem>
-              );
-            })}
+              ))
+            ) : (
+              <DropdownMenuItem disabled>{presetLabel}</DropdownMenuItem>
+            )}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem icon={GearIcon} onClick={onAdvancedSettings}>
+              {t('modelSelector.custom')}
+            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+      </div>
+
+      {/* Row 2: Model */}
+      {showModelSelector && (
+        <div className="flex items-center gap-2 pt-2 border-t border-border/70">
+          <span className="shrink-0 text-xs font-medium text-low min-w-[54px]">
+            {t('modelSelector.model')}
+          </span>
+          <div className="flex-1 min-w-0">
+            <ModelSelectorPopover
+              isOpen={isOpen}
+              onOpenChange={handleOpenChange}
+              trigger={
+                <DropdownMenuTriggerButton
+                  size="sm"
+                  label={modelLabel}
+                  disabled={loadingModels}
+                  className="w-full justify-between"
+                />
+              }
+              config={config}
+              error={streamError}
+              selectedProviderId={selectedProviderId}
+              selectedModelId={selectedModelId}
+              selectedReasoningId={selectedReasoningId}
+              searchQuery={searchQuery}
+              onSearchChange={setSearchQuery}
+              onModelSelect={handleModelSelect}
+              onReasoningSelect={handleReasoningSelect}
+              recentModelEntries={recentModelEntries}
+              showDefaultOption={showDefaultOption}
+              hiveRouterRoleCombo={hiveRouterRoleCombo}
+              hiveRouterCombos={
+                hiveRouter.isRouted ? hiveRouter.combos : undefined
+              }
+              hiveRouterModelAliases={hiveRouterModelAliases}
+              onSelectHiveRouterCombo={(combo) => {
+                onOverrideChange({ model_id: combo, reasoning_id: null });
+                setIsOpen(false);
+              }}
+              onSelectDefault={() => handleModelSelect(null)}
+              scrollRef={scrollRef}
+              expandedProviderId={expandedProviderId}
+              onExpandedProviderIdChange={setExpandedProviderId}
+              resolvedTheme={resolvedTheme}
+            />
+          </div>
+        </div>
       )}
 
-      {lockAgent && selectedAgentId ? (
-        // The captain runs as its own agent; switching it would drop its
-        // board-coordination role, so it is shown but not selectable.
-        <span
-          className="inline-flex h-7 items-center gap-1 rounded-sm border border-border px-2 text-xs text-low"
-          title={t('modelSelector.agentLocked')}
-          aria-label={`${t('modelSelector.agent')}: ${agentLabel}. ${t('modelSelector.agentLocked')}`}
-        >
-          <LockSimpleIcon className="size-3" aria-hidden="true" />
-          {agentLabel}
+      {/* Row 3: 1-Click Thinking / Reasoning Effort */}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="shrink-0 text-xs font-medium text-low min-w-[54px]">
+          {t('modelSelector.thinkingLevel')}
         </span>
-      ) : (
-        config.agents.length > 0 && (
-          <DropdownMenu>
-            <DropdownMenuTriggerButton size="sm" label={agentLabel} />
-            <DropdownMenuContent align="start">
-              <DropdownMenuLabel>{t('modelSelector.agent')}</DropdownMenuLabel>
-              <DropdownMenuItem
-                icon={selectedAgentId === null ? CheckIcon : undefined}
-                onClick={() => handleAgentSelect(null)}
-              >
-                {t('modelSelector.default')}
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              {config.agents.map((agentOption) => (
-                <DropdownMenuItem
-                  key={agentOption.id}
-                  icon={
-                    agentOption.id === selectedAgentId ? CheckIcon : undefined
-                  }
-                  onClick={() => handleAgentSelect(agentOption.id)}
+        {reasoningOptions.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-1 flex-1 min-w-0">
+            {reasoningOptions.map((option) => {
+              const selected = option.id === selectedReasoningId;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  onClick={() => handleReasoningSelect(option.id)}
+                  className={cn(
+                    'h-6 rounded-sm border px-2 text-xs font-medium transition-colors',
+                    selected
+                      ? 'border-brand bg-brand/15 text-high'
+                      : 'border-border bg-secondary text-low hover:text-normal'
+                  )}
                 >
-                  {agentOption.label}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )
-      )}
-    </>
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <span className="text-xs italic text-low">
+            {t('modelSelector.thinkingUnsupported')}
+          </span>
+        )}
+      </div>
+
+      {/* Row 4: Unified 3-mode Execution Policy */}
+      <div className="flex flex-col gap-1.5 pt-2 border-t border-border/70">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-medium text-low">
+            {t('modelSelector.executionMode')}
+          </span>
+          <span className="sr-only">{t('modelSelector.permissions')}</span>
+        </div>
+        <div className="grid grid-cols-3 gap-1.5">
+          {[
+            PermissionPolicy.AUTO,
+            PermissionPolicy.SUPERVISED,
+            PermissionPolicy.PLAN,
+          ].map((policy) => {
+            const meta = permissionMetaByPolicy[policy];
+            const IconComp = meta.icon;
+            const disabled =
+              policy === PermissionPolicy.SUPERVISED && !supportsSupervised;
+            const selected = effectiveMode === policy;
+            return (
+              <button
+                key={policy}
+                type="button"
+                disabled={disabled}
+                title={
+                  disabled ? t('modelSelector.askUnsupportedHint') : meta.label
+                }
+                onClick={() => handlePermissionPolicyChange(policy)}
+                className={cn(
+                  'inline-flex h-7 items-center justify-center gap-1 rounded-sm border px-2 text-xs font-medium transition-colors',
+                  disabled
+                    ? 'cursor-not-allowed border-border/50 bg-secondary/40 text-low opacity-45'
+                    : selected
+                      ? policy === PermissionPolicy.PLAN
+                        ? 'border-amber-500/55 bg-amber-500/15 text-amber-300'
+                        : 'border-brand bg-brand/15 text-high'
+                      : 'border-border bg-secondary text-normal hover:text-high'
+                )}
+              >
+                <IconComp className="size-3.5 shrink-0" weight="bold" />
+                <span className="truncate">{meta.label}</span>
+              </button>
+            );
+          })}
+        </div>
+        <p className="text-xs leading-snug text-low">{modeHint}</p>
+      </div>
+    </div>
   );
 }

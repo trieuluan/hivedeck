@@ -278,6 +278,10 @@ impl StandardCodingAgentExecutor for Droid {
                     reasoning_options: vec![],
                 })
                 .collect(),
+                permissions: vec![
+                    crate::model_selector::PermissionPolicy::Auto,
+                    crate::model_selector::PermissionPolicy::Plan,
+                ],
                 ..Default::default()
             },
             ..Default::default()

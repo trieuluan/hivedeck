@@ -239,6 +239,7 @@ impl StandardCodingAgentExecutor for Codex {
                     self.plan = false;
                 }
                 crate::model_selector::PermissionPolicy::Plan => {
+                    self.ask_for_approval = Some(AskForApproval::Never);
                     self.plan = true;
                 }
             }
@@ -963,6 +964,13 @@ impl Codex {
             (Some(SandboxMode::DangerFullAccess), None)
         );
         let plan_mode = self.plan;
+        let reasoning_effort = self
+            .model_reasoning_effort
+            .as_ref()
+            .and_then(|e| serde_json::from_str(&format!("\"{}\"", e.as_ref())).ok());
+        let artifacts_dir = env
+            .get("HIVEKANBAN_ARTIFACTS_DIR")
+            .map(std::path::PathBuf::from);
         let approvals = self.approvals.clone();
         let repo_context = env.repo_context.clone();
         let commit_reminder = env.commit_reminder;
@@ -979,6 +987,8 @@ impl Codex {
                 approvals,
                 auto_approve,
                 plan_mode,
+                reasoning_effort,
+                artifacts_dir,
                 repo_context,
                 commit_reminder,
                 commit_reminder_prompt,
@@ -1133,5 +1143,38 @@ mod tests {
             .expect("skills_catalog should list SKILL.md from env.skill_dirs");
         assert!(catalog.contains("emil-design-eng"));
         assert!(catalog.contains("Polish UI."));
+    }
+
+    #[test]
+    fn plan_policy_sets_ask_for_approval_never() {
+        use crate::executors::StandardCodingAgentExecutor;
+
+        let mut codex = super::Codex {
+            append_prompt: Default::default(),
+            sandbox: None,
+            ask_for_approval: None,
+            oss: None,
+            model: None,
+            model_reasoning_effort: None,
+            model_reasoning_summary: None,
+            model_reasoning_summary_format: None,
+            profile: None,
+            base_instructions: None,
+            include_apply_patch_tool: None,
+            compact_prompt: None,
+            developer_instructions: None,
+            plan: false,
+            model_provider: None,
+            cmd: Default::default(),
+            approvals: None,
+        };
+        let mut cfg = crate::profile::ExecutorConfig::new(crate::executors::BaseCodingAgent::Codex);
+        cfg.permission_policy = Some(crate::model_selector::PermissionPolicy::Plan);
+        codex.apply_overrides(&cfg);
+        assert!(codex.plan);
+        assert!(matches!(
+            codex.ask_for_approval,
+            Some(super::AskForApproval::Never)
+        ));
     }
 }

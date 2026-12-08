@@ -2378,6 +2378,19 @@ impl LocalContainerService {
                 );
                 let position = argv.len().saturating_sub(1);
                 argv.insert(position, format!("--mcp-config={config}"));
+
+                if plan_enabled && !argv.iter().any(|arg| arg.starts_with("--allowedTools=")) {
+                    let mut allowed =
+                        vec!["Read".to_string(), "Glob".to_string(), "Grep".to_string()];
+                    for server in &env.mcp_servers {
+                        let prefix = format!("mcp__{}", server.name);
+                        if !allowed.iter().any(|item| item == &prefix) {
+                            allowed.push(prefix);
+                        }
+                    }
+                    let pos = argv.len().saturating_sub(1);
+                    argv.insert(pos, format!("--allowedTools={}", allowed.join(",")));
+                }
             }
 
             for dir in &env.skill_dirs {
@@ -3830,6 +3843,44 @@ impl ContainerService for LocalContainerService {
                 prompt.push_str("\nFile output not committed to git must be written to $HIVEKANBAN_ARTIFACTS_DIR.");
                 if is_follow_up {
                     prompt.push_str("\n$HIVEKANBAN_ARTIFACTS_DIR is shared across follow-up turns in this workspace: update existing artifact files in place and remove any obsolete files no longer in your final output set.");
+                }
+            }
+        }
+        {
+            let plan_target = match &mut artifact_action.typ {
+                ExecutorActionType::CodingAgentInitialRequest(request) => {
+                    Some((&request.executor_config, &mut request.prompt))
+                }
+                ExecutorActionType::CodingAgentFollowUpRequest(request) => {
+                    Some((&request.executor_config, &mut request.prompt))
+                }
+                _ => None,
+            };
+            if let Some((cfg, prompt)) = plan_target
+                && cfg.permission_policy == Some(executors::model_selector::PermissionPolicy::Plan)
+                && !matches!(
+                    cfg.executor,
+                    BaseCodingAgent::ClaudeCode
+                        | BaseCodingAgent::ClaudeCodeHeaded
+                        | BaseCodingAgent::Codex
+                )
+                && !prompt.trim_start().starts_with('/')
+                && !prompt.contains("<!-- vk:plan-mode:start -->")
+            {
+                let block = [
+                    "<!-- vk:plan-mode:start -->",
+                    "## Chế độ Lên Plan (Read-Only trước khi Code)",
+                    "- CHỈ đọc và khảo sát codebase để thiết kế kế hoạch kỹ thuật. **TUYỆT ĐỐI KHÔNG sửa, tạo mới hoặc xoá bất kỳ file mã nguồn nào trong git repository, và không chạy lệnh thay đổi code/migration.**",
+                    "- Ghi bản kế hoạch chi tiết chuẩn Markdown (chia mục `## ...`, nêu rõ các file liên quan kèm dòng tham chiếu, luồng dữ liệu, và danh sách kiểm thử xác minh) vào `$HIVEKANBAN_ARTIFACTS_DIR/plan.md`.",
+                    "- Nếu yêu cầu có liên quan đến giao diện UI/UX hoặc màn hình, hãy tạo thêm mockup HTML/CSS tương tác tự chạy được vào `$HIVEKANBAN_ARTIFACTS_DIR/mockup.html` để người dùng xem trực tiếp trên Browser tab.",
+                    "- Tóm tắt ngắn gọn các ý chính trong Chat và DỪNG LẠI chờ người dùng duyệt trên Right Workbench trước khi bắt đầu code.",
+                    "<!-- vk:plan-mode:end -->",
+                ]
+                .join("\n");
+                if prompt.trim().is_empty() {
+                    *prompt = block;
+                } else {
+                    *prompt = format!("{block}\n\n{prompt}");
                 }
             }
         }

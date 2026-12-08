@@ -177,4 +177,24 @@ impl StandardCodingAgentExecutor for Amp {
             permission_policy: Some(crate::model_selector::PermissionPolicy::Auto),
         }
     }
+
+    async fn discover_options(
+        &self,
+        _workdir: Option<&std::path::Path>,
+        _repo_path: Option<&std::path::Path>,
+    ) -> Result<futures::stream::BoxStream<'static, json_patch::Patch>, ExecutorError> {
+        let options = crate::executor_discovery::ExecutorDiscoveredOptions {
+            model_selector: crate::model_selector::ModelSelectorConfig {
+                permissions: vec![
+                    crate::model_selector::PermissionPolicy::Auto,
+                    crate::model_selector::PermissionPolicy::Plan,
+                ],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        Ok(Box::pin(futures::stream::once(async move {
+            crate::logs::utils::patch::executor_discovered_options(options)
+        })))
+    }
 }

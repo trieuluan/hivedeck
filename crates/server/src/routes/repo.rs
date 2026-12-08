@@ -715,7 +715,7 @@ pub async fn create_repo_release_tag(
             .map_err(|e| ApiError::BadRequest(format!("approval request failed: {e}")))?;
 
         match outcome {
-            ApprovalOutcome::Approved => {}
+            ApprovalOutcome::Approved { .. } => {}
             ApprovalOutcome::Denied { reason } => {
                 return Err(ApiError::BadRequest(
                     reason.unwrap_or_else(|| "release_tag denied by owner".into()),

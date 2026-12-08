@@ -292,7 +292,7 @@ async fn ensure_revision_approval(
             .map_err(|e| ApiError::BadRequest(format!("approval request failed: {e}")))?;
 
         match outcome {
-            ApprovalOutcome::Approved => {
+            ApprovalOutcome::Approved { .. } => {
                 if let Some(updated) = DbIssue::set_approval(
                     &deployment.db().pool,
                     issue.id,

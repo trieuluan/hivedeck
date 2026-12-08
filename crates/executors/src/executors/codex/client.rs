@@ -1,6 +1,7 @@
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     io,
+    path::PathBuf,
     sync::{
         Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
@@ -24,7 +25,10 @@ use codex_app_server_protocol::{
     ToolRequestUserInputResponse, TurnCompletedNotification, TurnStartParams, TurnStartResponse,
     TurnStatus, UserInput,
 };
-use codex_protocol::config_types::{CollaborationMode, ModeKind, Settings};
+use codex_protocol::{
+    config_types::{CollaborationMode, ModeKind, Settings},
+    openai_models::ReasoningEffort,
+};
 use futures::TryFutureExt;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{self, Value};
@@ -54,6 +58,9 @@ pub struct AppServerClient {
     pending_feedback: Mutex<VecDeque<String>>,
     auto_approve: bool,
     plan_mode: bool,
+    reasoning_effort: Option<ReasoningEffort>,
+    artifacts_dir: Option<PathBuf>,
+    approved_tools: Mutex<HashSet<String>>,
     resolved_model: OnceLock<String>,
     pending_plan: Mutex<Option<PendingPlan>>,
     repo_context: RepoContext,
@@ -70,6 +77,8 @@ impl AppServerClient {
         approvals: Option<Arc<dyn ExecutorApprovalService>>,
         auto_approve: bool,
         plan_mode: bool,
+        reasoning_effort: Option<ReasoningEffort>,
+        artifacts_dir: Option<PathBuf>,
         repo_context: RepoContext,
         commit_reminder: bool,
         commit_reminder_prompt: String,
@@ -81,6 +90,9 @@ impl AppServerClient {
             approvals,
             auto_approve,
             plan_mode,
+            reasoning_effort,
+            artifacts_dir,
+            approved_tools: Mutex::new(HashSet::new()),
             resolved_model: OnceLock::new(),
             pending_plan: Mutex::new(None),
             thread_id: Mutex::new(None),
@@ -181,7 +193,7 @@ impl AppServerClient {
             mode,
             settings: Settings {
                 model,
-                reasoning_effort: None,
+                reasoning_effort: self.reasoning_effort.clone(),
                 developer_instructions: None,
             },
         })
@@ -310,6 +322,21 @@ impl AppServerClient {
         match request {
             ServerRequest::FileChangeRequestApproval { request_id, params } => {
                 let call_id = params.item_id.clone();
+                if self.plan_mode {
+                    let inside_artifacts = params.grant_root.as_ref().is_some_and(|root| {
+                        crate::executors::claude::client::is_path_inside_plan_outputs(
+                            &root.to_string_lossy(),
+                            self.artifacts_dir.as_deref(),
+                        )
+                    });
+                    if inside_artifacts {
+                        let response = FileChangeRequestApprovalResponse {
+                            decision: FileChangeApprovalDecision::Accept,
+                        };
+                        send_server_response(peer, request_id, response).await?;
+                        return Ok(());
+                    }
+                }
                 let status = self
                     .request_tool_approval("edit", "codex.apply_patch", &call_id)
                     .await
@@ -460,7 +487,13 @@ impl AppServerClient {
                 Ok(())
             }
             ServerRequest::McpServerElicitationRequest { request_id, params } => {
-                let accepted = if self.auto_approve || self.approvals.is_none() {
+                let mcp_tool_key = format!("mcp:{}", params.server_name);
+                let remembered = self.approved_tools.lock().await.contains(&mcp_tool_key);
+                let accepted = if self.auto_approve
+                    || self.plan_mode
+                    || remembered
+                    || self.approvals.is_none()
+                {
                     true
                 } else {
                     let call_id = params
@@ -469,13 +502,9 @@ impl AppServerClient {
                         .unwrap_or(&params.server_name)
                         .to_string();
                     let status = self
-                        .request_tool_approval(
-                            &format!("mcp:{}", params.server_name),
-                            &params.server_name,
-                            &call_id,
-                        )
+                        .request_tool_approval(&mcp_tool_key, &params.server_name, &call_id)
                         .await?;
-                    matches!(status, ApprovalStatus::Approved)
+                    matches!(status, ApprovalStatus::Approved { .. })
                 };
                 let response = McpServerElicitationRequestResponse {
                     action: if accepted {
@@ -522,8 +551,8 @@ impl AppServerClient {
         display_tool_name: &str,
         tool_call_id: &str,
     ) -> Result<ApprovalStatus, ExecutorError> {
-        if self.auto_approve {
-            return Ok(ApprovalStatus::Approved);
+        if self.auto_approve || self.approved_tools.lock().await.contains(tool_name) {
+            return Ok(ApprovalStatus::approved());
         }
         let approval_service = self
             .approvals
@@ -551,7 +580,7 @@ impl AppServerClient {
             )
             .await;
 
-        approval_service
+        let status = approval_service
             .wait_tool_approval(&approval_id, self.cancel.clone())
             .or_else(|err| async {
                 self.handle_approval_error(display_tool_name, tool_call_id)
@@ -559,7 +588,17 @@ impl AppServerClient {
                 Err(err)
             })
             .await
-            .map_err(ExecutorError::from)
+            .map_err(ExecutorError::from)?;
+        if let ApprovalStatus::Approved {
+            remember_for_session: Some(true),
+        } = &status
+        {
+            self.approved_tools
+                .lock()
+                .await
+                .insert(tool_name.to_string());
+        }
+        Ok(status)
     }
 
     async fn handle_approval_error(&self, display_tool_name: &str, tool_call_id: &str) {
@@ -679,7 +718,7 @@ impl AppServerClient {
         };
 
         match status {
-            ApprovalStatus::Approved => {
+            ApprovalStatus::Approved { .. } => {
                 self.spawn_turn_start(
                     thread_id,
                     "Implement the plan.".to_string(),
@@ -747,7 +786,16 @@ impl AppServerClient {
         }
 
         match status {
-            ApprovalStatus::Approved => (CommandExecutionApprovalDecision::Accept, None),
+            ApprovalStatus::Approved {
+                remember_for_session,
+            } => (
+                if remember_for_session.unwrap_or(false) {
+                    CommandExecutionApprovalDecision::AcceptForSession
+                } else {
+                    CommandExecutionApprovalDecision::Accept
+                },
+                None,
+            ),
             ApprovalStatus::Denied { reason } => {
                 let feedback = reason
                     .as_ref()
@@ -774,7 +822,16 @@ impl AppServerClient {
         }
 
         match status {
-            ApprovalStatus::Approved => (FileChangeApprovalDecision::Accept, None),
+            ApprovalStatus::Approved {
+                remember_for_session,
+            } => (
+                if remember_for_session.unwrap_or(false) {
+                    FileChangeApprovalDecision::AcceptForSession
+                } else {
+                    FileChangeApprovalDecision::Accept
+                },
+                None,
+            ),
             ApprovalStatus::Denied { reason } => {
                 let feedback = reason
                     .as_ref()
