@@ -131,6 +131,11 @@ import {
   LearnMemoryMode,
   LearnMemoryRequest,
   LearnMemoryResponse,
+  SessionWakeupStatus,
+  SessionWakeup,
+  ScheduleWakeupRequest,
+  SessionWakeupsResponse,
+  CancelWakeupsResponse,
 } from 'shared/types';
 import type { WorkspaceWithSession } from '@/shared/types/attempt';
 import type { Issue as RemoteIssue } from 'shared/remote-types';
@@ -2315,4 +2320,73 @@ export type {
   LearnMemoryMode,
   LearnMemoryRequest,
   LearnMemoryResponse,
+  SessionWakeupStatus,
+  SessionWakeup,
+  ScheduleWakeupRequest,
+  SessionWakeupsResponse,
+  CancelWakeupsResponse,
+};
+
+export const wakeupsApi = {
+  listForSession: async (
+    sessionId: string,
+    includeHistory = false
+  ): Promise<SessionWakeupsResponse> => {
+    const query = includeHistory ? '?include_history=true' : '';
+    const response = await makeRequest(
+      `/api/sessions/${encodeURIComponent(sessionId)}/wakeups${query}`
+    );
+    return handleApiResponse<SessionWakeupsResponse>(response);
+  },
+
+  scheduleForSession: async (
+    sessionId: string,
+    data: {
+      delay_seconds?: number | null;
+      wake_at?: string | null;
+      reason: string;
+      replace_existing?: boolean | null;
+    }
+  ): Promise<SessionWakeup> => {
+    const response = await makeRequest(
+      `/api/sessions/${encodeURIComponent(sessionId)}/wakeups`,
+      {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }
+    );
+    return handleApiResponse<SessionWakeup>(response);
+  },
+
+  fireNow: async (wakeupId: string): Promise<SessionWakeup> => {
+    const response = await makeRequest(
+      `/api/wakeups/${encodeURIComponent(wakeupId)}/fire-now`,
+      {
+        method: 'POST',
+      }
+    );
+    return handleApiResponse<SessionWakeup>(response);
+  },
+
+  cancel: async (wakeupId: string): Promise<SessionWakeup> => {
+    const response = await makeRequest(
+      `/api/wakeups/${encodeURIComponent(wakeupId)}`,
+      {
+        method: 'DELETE',
+      }
+    );
+    return handleApiResponse<SessionWakeup>(response);
+  },
+
+  cancelAllForSession: async (
+    sessionId: string
+  ): Promise<CancelWakeupsResponse> => {
+    const response = await makeRequest(
+      `/api/sessions/${encodeURIComponent(sessionId)}/wakeups`,
+      {
+        method: 'DELETE',
+      }
+    );
+    return handleApiResponse<CancelWakeupsResponse>(response);
+  },
 };

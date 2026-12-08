@@ -1057,11 +1057,29 @@ pr_number: bigint | null,
 /**
  * PR URL for this workspace (if any PR exists)
  */
-pr_url: string | null, };
+pr_url: string | null, 
+/**
+ * Target wake-up timestamp if the latest session has an active scheduled wake-up
+ */
+pending_wakeup_at?: string, 
+/**
+ * Reason for the active scheduled wake-up
+ */
+pending_wakeup_reason?: string, };
 
 export type WorkspaceSummaryResponse = { summaries: Array<WorkspaceSummary>, };
 
 export type DiffStats = { files_changed: number, lines_added: number, lines_removed: number, };
+
+export type SessionWakeupStatus = "pending" | "firing" | "fired" | "cancelled" | "superseded" | "failed";
+
+export type SessionWakeup = { id: string, workspace_id: string, session_id: string, scheduled_at: string, wake_at: string, delay_seconds: bigint, reason: string, status: SessionWakeupStatus, chained_hop: bigint, created_at: string, fired_at: string | null, cancelled_at: string | null, error: string | null, };
+
+export type ScheduleWakeupRequest = { delay_seconds: bigint | null, wake_at: string | null, reason: string, replace_existing: boolean | null, };
+
+export type SessionWakeupsResponse = { pending: SessionWakeup | null, history: Array<SessionWakeup>, };
+
+export type CancelWakeupsResponse = { cancelled_count: bigint, };
 
 export type DirectoryEntry = { name: string, path: string, is_directory: boolean, is_git_repo: boolean, last_modified: bigint | null, };
 

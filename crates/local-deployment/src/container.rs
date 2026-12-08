@@ -124,7 +124,34 @@ fn coding_agent_stall_timeout() -> Option<Duration> {
     (secs > 0).then(|| Duration::from_secs(secs))
 }
 
-fn inspect_progress_snapshot(history: &[utils::log_msg::LogMsg]) -> (usize, bool) {
+fn coding_agent_max_stall_timeout() -> Duration {
+    let secs = std::env::var("HIVEKANBAN_AGENT_MAX_STALL_TIMEOUT_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(900);
+    Duration::from_secs(secs.max(600))
+}
+
+fn extract_explicit_tool_timeout(metadata: Option<&serde_json::Value>) -> Option<Duration> {
+    let meta = metadata?;
+    if let Some(ms) = meta
+        .pointer("/input/timeout")
+        .or_else(|| meta.pointer("/timeout"))
+        .or_else(|| meta.pointer("/timeout_ms"))
+        .and_then(|v| v.as_u64())
+        .filter(|&ms| ms > 0)
+    {
+        return Some(Duration::from_millis(ms));
+    }
+    meta.pointer("/timeout_secs")
+        .and_then(|v| v.as_u64())
+        .filter(|&s| s > 0)
+        .map(Duration::from_secs)
+}
+
+fn inspect_progress_snapshot(
+    history: &[utils::log_msg::LogMsg],
+) -> (usize, bool, Option<Duration>) {
     let mut non_heartbeat_count = 0usize;
     let mut latest_entries: std::collections::BTreeMap<usize, executors::logs::NormalizedEntry> =
         std::collections::BTreeMap::new();
@@ -146,17 +173,30 @@ fn inspect_progress_snapshot(history: &[utils::log_msg::LogMsg]) -> (usize, bool
         }
     }
 
-    let has_pending_approval = latest_entries.values().any(|entry| {
-        matches!(
-            entry.entry_type,
-            NormalizedEntryType::ToolUse {
-                status: executors::logs::ToolStatus::PendingApproval { .. },
-                ..
+    let mut has_pending_approval = false;
+    let mut max_explicit_timeout: Option<Duration> = None;
+    for entry in latest_entries.values() {
+        if let NormalizedEntryType::ToolUse { status, .. } = &entry.entry_type {
+            match status {
+                executors::logs::ToolStatus::PendingApproval { .. } => {
+                    has_pending_approval = true;
+                }
+                executors::logs::ToolStatus::Created => {
+                    if let Some(t) = extract_explicit_tool_timeout(entry.metadata.as_ref()) {
+                        max_explicit_timeout =
+                            Some(max_explicit_timeout.map_or(t, |cur| cur.max(t)));
+                    }
+                }
+                _ => {}
             }
-        )
-    });
+        }
+    }
 
-    (non_heartbeat_count, has_pending_approval)
+    (
+        non_heartbeat_count,
+        has_pending_approval,
+        max_explicit_timeout,
+    )
 }
 
 impl LocalContainerService {
@@ -1382,22 +1422,28 @@ impl LocalContainerService {
                 .unwrap_or_else(|| std::future::pending().boxed()); // no signal, stall forever
 
             let stall_timeout = is_coding_agent.then(coding_agent_stall_timeout).flatten();
+            let max_stall_timeout = coding_agent_max_stall_timeout();
             let mut stall_future = if let Some(timeout) = stall_timeout {
                 let container_watch = container.clone();
                 async move {
                     let mut last_progress_at = Instant::now();
                     let mut prev_count = 0usize;
+                    let mut effective_timeout = timeout;
                     loop {
                         tokio::time::sleep(Duration::from_secs(15)).await;
                         if let Some(store) = container_watch.get_msg_store_by_id(&exec_id).await {
                             let history = store.get_history();
-                            let (count, has_pending_approval) = inspect_progress_snapshot(&history);
+                            let (count, has_pending_approval, explicit_timeout) =
+                                inspect_progress_snapshot(&history);
+                            effective_timeout = explicit_timeout
+                                .map(|t| (t + Duration::from_secs(60)).min(max_stall_timeout))
+                                .map_or(timeout, |t| timeout.max(t));
                             if has_pending_approval || count != prev_count {
                                 prev_count = count;
                                 last_progress_at = Instant::now();
                             }
                         }
-                        if last_progress_at.elapsed() >= timeout {
+                        if last_progress_at.elapsed() >= effective_timeout {
                             return;
                         }
                     }
@@ -3548,9 +3594,9 @@ impl ContainerService for LocalContainerService {
                     transport: "http".to_string(),
                     command: None,
                     args: vec![],
-                    url: Some(format!(
-                        "http://127.0.0.1:{port}{}",
-                        services::services::captain::MCP_PATH
+                    url: Some(services::services::captain::mcp_url_for_workspace(
+                        port,
+                        workspace.id,
                     )),
                     headers: Default::default(),
                     env: Default::default(),
@@ -3596,6 +3642,26 @@ impl ContainerService for LocalContainerService {
                         env: Default::default(),
                         instructions: Some(
                             "Shared cross-agent project memory. Use `search_memories` to look up `on_demand` rules or subsystem conventions when needed. Only call `propose_memory` when you solved a non-obvious bug or uncovered a durable pitfall/command useful to future agents — never propose transient card status."
+                                .to_string(),
+                        ),
+                    });
+                }
+            }
+            if !captain && !servers.iter().any(|s| s.name == "hivekanban-wakeup") {
+                if let Ok(port) = utils::port_file::read_port_file("hivekanban").await {
+                    servers.push(executors::mcp_registry::InjectedMcpServer {
+                        name: "hivekanban-wakeup".to_string(),
+                        transport: "http".to_string(),
+                        command: None,
+                        args: vec![],
+                        url: Some(format!(
+                            "http://127.0.0.1:{port}/mcp/wakeup/{}",
+                            workspace.id
+                        )),
+                        headers: Default::default(),
+                        env: Default::default(),
+                        instructions: Some(
+                            "Intentional deferred waiting tool. NEVER run shell `sleep` or `until` loops longer than 2 minutes (watchdogs and CLI limits terminate long waits). Instead, call `schedule_wakeup(delay_seconds | wake_at, reason)` and immediately finish your turn so HiveKanban resumes this session cleanly at the target time."
                                 .to_string(),
                         ),
                     });
@@ -3892,10 +3958,7 @@ impl ContainerService for LocalContainerService {
                 })?;
             env.insert(
                 codex::CAPTAIN_MCP_URL_ENV,
-                format!(
-                    "http://127.0.0.1:{port}{}",
-                    services::services::captain::MCP_PATH
-                ),
+                services::services::captain::mcp_url_for_workspace(port, workspace.id),
             );
             env.insert(
                 codex::CAPTAIN_INSTRUCTIONS_ENV,
@@ -3929,7 +3992,7 @@ impl ContainerService for LocalContainerService {
             env.vars.remove(INTERNAL_PROJECT_MEMORY_ENV);
             env.insert(
                 claude::CAPTAIN_MCP_CONFIG_ENV,
-                services::services::captain::mcp_config_json(port),
+                services::services::captain::mcp_config_json_for_workspace(port, workspace.id),
             );
         }
 
@@ -5008,5 +5071,42 @@ mod vibe_attachment_paths_tests {
         );
 
         let _ = std::fs::remove_dir_all(&base_dir);
+    }
+
+    #[test]
+    fn inspect_progress_snapshot_extracts_explicit_timeout_and_ignores_heartbeats() {
+        let history = vec![
+            LogMsg::JsonPatch(executors::logs::utils::ConversationPatch::add_normalized_entry(
+                0,
+                executors::logs::NormalizedEntry {
+                    timestamp: None,
+                    entry_type: NormalizedEntryType::ToolUse {
+                        tool_name: "Bash".to_string(),
+                        action_type: executors::logs::ActionType::CommandRun {
+                            command: "sleep 300".to_string(),
+                            result: None,
+                            category: executors::logs::utils::shell_command_parsing::CommandCategory::Other,
+                        },
+                        status: executors::logs::ToolStatus::Created,
+                    },
+                    content: "sleep 300".to_string(),
+                    metadata: Some(serde_json::json!({ "timeout": 420_000 })),
+                },
+            )),
+            LogMsg::JsonPatch(executors::logs::utils::ConversationPatch::add_normalized_entry(
+                1,
+                executors::logs::NormalizedEntry {
+                    timestamp: None,
+                    entry_type: NormalizedEntryType::Heartbeat { count: 1 },
+                    content: String::new(),
+                    metadata: None,
+                },
+            )),
+        ];
+
+        let (count, has_pending_approval, explicit_timeout) = inspect_progress_snapshot(&history);
+        assert_eq!(count, 1);
+        assert!(!has_pending_approval);
+        assert_eq!(explicit_timeout, Some(Duration::from_millis(420_000)));
     }
 }

@@ -3,10 +3,13 @@ import {
   AUTO_TICK_MARKER,
   LEGACY_AUTO_TICK_MARKER,
   LEGACY_STARTUP_MARKER,
+  SCHEDULED_WAKEUP_MARKER,
   STARTUP_MARKER,
   autoTickBody,
   isAutoTickMessage,
+  isScheduledWakeupMessage,
   isStartupTick,
+  parseScheduledWakeupSummary,
 } from './autoTick';
 
 describe('isAutoTickMessage', () => {
@@ -52,5 +55,19 @@ describe('isStartupTick', () => {
     expect(isStartupTick(`${AUTO_TICK_MARKER}\nRun one tick.`)).toBe(false);
     expect(autoTickBody(startup)).toBe('Read the board.');
     expect(autoTickBody(legacyStartup)).toBe('Read the board.');
+  });
+});
+
+describe('isScheduledWakeupMessage', () => {
+  it('recognises scheduled wakeup marker and parses hop and reason', () => {
+    const msg = `${SCHEDULED_WAKEUP_MARKER}\n[Scheduled Wake-up · 2/12 · 2026-12-08T07:32:00+00:00]\nReason: Measure 07:30 candle cursor`;
+    expect(isScheduledWakeupMessage(msg)).toBe(true);
+    expect(isScheduledWakeupMessage('Normal owner message')).toBe(false);
+
+    const parsed = parseScheduledWakeupSummary(msg);
+    expect(parsed.hopLabel).toBe('2/12');
+    expect(parsed.reason).toBe('Measure 07:30 candle cursor');
+    expect(parsed.targetTime).toBeTruthy();
+    expect(parsed.body).not.toContain(SCHEDULED_WAKEUP_MARKER);
   });
 });

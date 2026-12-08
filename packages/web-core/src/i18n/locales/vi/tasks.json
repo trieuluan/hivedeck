@@ -707,6 +707,7 @@
     "waitingApproval": "Thuyền trưởng đang chờ bạn duyệt.",
     "review": "Xem",
     "moreInReview_one": "+{{count}} card nữa đang chờ review",
-    "moreInReview_other": "+{{count}} card nữa đang chờ review"
+    "moreInReview_other": "+{{count}} card nữa đang chờ review",
+    "sleepingUntil": "Đang ngủ chờ hẹn lúc {{time}}"
   }
 }

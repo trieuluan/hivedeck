@@ -48,6 +48,7 @@ mod projects;
 mod repos;
 mod sessions;
 mod task_attempts;
+mod wakeups;
 mod workspaces;
 
 impl McpServer {
@@ -68,6 +69,7 @@ impl McpServer {
             + Self::session_tools_router()
             + Self::approvals_tools_router()
             + Self::captain_memories_tools_router()
+            + Self::wakeup_tools_router()
             // ADR-016 (reachability amendment): per-tick orchestrator prompt
             // lookup. Every real client — including the sombra_plugins
             // orchestrator, whose `.mcp.json` passes no `--mode` — connects
@@ -86,6 +88,7 @@ impl McpServer {
             // runaway executions) for the headed agents they drive.
             + Self::approvals_tools_router()
             + Self::captain_memories_tools_router()
+            + Self::wakeup_tools_router()
             // ADR-016: per-tick orchestrator prompt lookup. Kept here as well
             // so orchestrator mode stays coherent if a client is ever
             // launched with `--mode orchestrator`; the reachable surface is
@@ -102,6 +105,10 @@ impl McpServer {
 
     pub fn memory_mode_router() -> rmcp::handler::server::tool::ToolRouter<Self> {
         Self::crew_memories_tools_router()
+    }
+
+    pub fn wakeup_mode_router() -> rmcp::handler::server::tool::ToolRouter<Self> {
+        Self::wakeup_tools_router()
     }
 }
 
@@ -498,6 +505,7 @@ mod tests {
     fn orchestrator_mode_exposes_only_scoped_workflow_tools() {
         let actual = tool_names(McpServer::orchestrator_mode_router());
         let expected = BTreeSet::from([
+            "cancel_wakeup".to_string(),
             "create_session".to_string(),
             "delete_memory".to_string(),
             "get_context".to_string(),
@@ -511,10 +519,12 @@ mod tests {
             // Approval-control tools so the orchestrator can read, unblock, and
             // stop the agents it drives (mirrors global mode).
             "list_pending_approvals".to_string(),
+            "list_wakeups".to_string(),
             "respond_to_approval".to_string(),
             "review_memory_proposal".to_string(),
             "run_issue_in_workspace".to_string(),
             "run_session_prompt".to_string(),
+            "schedule_wakeup".to_string(),
             "stop_execution".to_string(),
             "update_session".to_string(),
             "update_workspace".to_string(),
@@ -555,6 +565,7 @@ mod tests {
         let expected = BTreeSet::from([
             "add_issue_tag".to_string(),
             "approve_issue".to_string(),
+            "cancel_wakeup".to_string(),
             "confirm_revision_approval".to_string(),
             "create_issue".to_string(),
             "create_issue_relationship".to_string(),
@@ -586,6 +597,7 @@ mod tests {
             "list_repos".to_string(),
             "list_sessions".to_string(),
             "list_tags".to_string(),
+            "list_wakeups".to_string(),
             "list_workspaces".to_string(),
             "merge_issue".to_string(),
             "propose_revision_approval".to_string(),
@@ -595,6 +607,7 @@ mod tests {
             "review_memory_proposal".to_string(),
             "run_issue_in_workspace".to_string(),
             "run_session_prompt".to_string(),
+            "schedule_wakeup".to_string(),
             "start_workspace".to_string(),
             "stop_execution".to_string(),
             "push_issue".to_string(),
@@ -806,6 +819,17 @@ mod tests {
         let actual = tool_names(McpServer::memory_mode_router());
         let expected =
             BTreeSet::from(["propose_memory".to_string(), "search_memories".to_string()]);
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn wakeup_mode_exposes_only_wakeup_tools() {
+        let actual = tool_names(McpServer::wakeup_mode_router());
+        let expected = BTreeSet::from([
+            "cancel_wakeup".to_string(),
+            "list_wakeups".to_string(),
+            "schedule_wakeup".to_string(),
+        ]);
         assert_eq!(actual, expected);
     }
 }

@@ -6,6 +6,7 @@ use db::models::{
     execution_process::{ExecutionProcess, ExecutionProcessStatus},
     merge::MergeStatus,
     pull_request::PullRequest,
+    session_wakeup::SessionWakeup,
     workspace::Workspace,
 };
 use deployment::Deployment;
@@ -53,6 +54,12 @@ pub struct WorkspaceSummary {
     pub pr_number: Option<i64>,
     /// PR URL for this workspace (if any PR exists)
     pub pr_url: Option<String>,
+    /// Target wake-up timestamp if the latest session has an active scheduled wake-up
+    #[ts(optional)]
+    pub pending_wakeup_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// Reason for the active scheduled wake-up
+    #[ts(optional)]
+    pub pending_wakeup_reason: Option<String>,
 }
 
 /// Response containing summaries for requested workspaces
@@ -111,8 +118,9 @@ pub async fn get_workspace_summaries(
     // 5. Check which workspaces have unseen coding agent turns
     let unseen_workspaces = CodingAgentTurn::find_workspaces_with_unseen(pool, archived).await?;
 
-    // 6. Get PR status for each workspace
+    // 6. Get PR status and active scheduled wake-ups for each workspace
     let pr_statuses = PullRequest::get_latest_for_workspaces(pool, archived).await?;
+    let pending_wakeups = SessionWakeup::find_pending_by_workspaces(pool, archived).await?;
 
     let direct_merged_ids: HashSet<Uuid> = sqlx::query_scalar::<_, Uuid>(
         "SELECT DISTINCT m.workspace_id
@@ -181,6 +189,8 @@ pub async fn get_workspace_summaries(
                     }),
                 pr_number: pr_statuses.get(&id).map(|pr| pr.pr_number),
                 pr_url: pr_statuses.get(&id).map(|pr| pr.pr_url.clone()),
+                pending_wakeup_at: pending_wakeups.get(&id).map(|w| w.wake_at),
+                pending_wakeup_reason: pending_wakeups.get(&id).map(|w| w.reason.clone()),
             }
         })
         .collect();

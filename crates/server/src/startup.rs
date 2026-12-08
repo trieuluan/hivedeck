@@ -58,6 +58,9 @@ impl ServerHandle {
             self.deployment.config().read().await.nine_router.clone(),
         );
 
+        // ADR-050: start the backend session wake-up scheduler.
+        crate::wakeup_scheduler::spawn(self.deployment.clone(), self.shutdown_token.clone());
+
         let main_shutdown = self.shutdown_token.clone();
         let proxy_shutdown = self.shutdown_token.clone();
 

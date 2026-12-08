@@ -6,7 +6,7 @@
  */
 
 import type { DisplayEntry } from '@/shared/hooks/useConversationHistory/types';
-import { isAutoTickMessage } from './autoTick';
+import { isAutoTickMessage, isScheduledWakeupMessage } from './autoTick';
 import { stripPlanModeBlock } from '@/shared/lib/universalPlanPrompt';
 import { stripPipelineBlock } from '@/shared/lib/pipeline/cardPipeline';
 
@@ -265,7 +265,7 @@ export function estimateSizeForRow(
     row.entry.type === 'NORMALIZED_ENTRY'
   ) {
     const rawContent = row.entry.content.content ?? '';
-    if (isAutoTickMessage(rawContent)) {
+    if (isAutoTickMessage(rawContent) || isScheduledWakeupMessage(rawContent)) {
       return AUTO_TICK_ESTIMATE_PX;
     }
     if (containerWidthPx != null && containerWidthPx > 0) {

@@ -51,6 +51,7 @@ pub enum McpMode {
     Orchestrator,
     Preview,
     Memory,
+    Wakeup,
 }
 
 #[derive(Debug, Clone)]
@@ -71,12 +72,20 @@ pub struct McpServer {
 
 impl McpServer {
     pub fn new_global(base_url: &str, headed_local_control: bool) -> Self {
+        Self::new_global_for_workspace(base_url, None, headed_local_control)
+    }
+
+    pub fn new_global_for_workspace(
+        base_url: &str,
+        default_workspace_id: Option<Uuid>,
+        headed_local_control: bool,
+    ) -> Self {
         Self {
             client: reqwest::Client::new(),
             base_url: base_url.to_string(),
             tool_router: Self::global_mode_router(),
             context: None,
-            default_workspace_id: None,
+            default_workspace_id,
             mode: McpMode::Global,
             headed_local_control,
         }
@@ -114,6 +123,18 @@ impl McpServer {
             context: None,
             default_workspace_id,
             mode: McpMode::Memory,
+            headed_local_control: false,
+        }
+    }
+
+    pub fn new_wakeup(base_url: &str, default_workspace_id: Option<Uuid>) -> Self {
+        Self {
+            client: reqwest::Client::new(),
+            base_url: base_url.to_string(),
+            tool_router: Self::wakeup_mode_router(),
+            context: None,
+            default_workspace_id,
+            mode: McpMode::Wakeup,
             headed_local_control: false,
         }
     }

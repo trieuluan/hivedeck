@@ -57,6 +57,7 @@ pub mod speckit;
 pub mod tags;
 pub mod telegram;
 pub mod terminal;
+pub mod wakeups;
 pub mod workspaces;
 
 pub fn router(deployment: DeploymentImpl) -> IntoMakeService<Router> {
@@ -90,6 +91,7 @@ pub fn router(deployment: DeploymentImpl) -> IntoMakeService<Router> {
         .merge(spec_intake::router(&deployment))
         .merge(speckit::router(&deployment))
         .merge(terminal::router())
+        .merge(wakeups::router())
         .nest("/attachments", attachments::routes())
         .layer(ValidateRequestHeaderLayer::custom(
             middleware::validate_origin,

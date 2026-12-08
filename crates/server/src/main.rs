@@ -204,6 +204,9 @@ async fn main() -> Result<(), HiveKanbanError> {
         deployment.config().read().await.nine_router.clone(),
     );
 
+    // ADR-050: start the backend session wake-up scheduler.
+    server::wakeup_scheduler::spawn(deployment.clone(), shutdown_token.clone());
+
     // Production only: open browser, unless suppressed (e.g. when embedded by a
     // native host like the macOS app, which provides its own UI).
     if !cfg!(debug_assertions) && std::env::var("VK_DISABLE_BROWSER_OPEN").is_err() {

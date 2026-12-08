@@ -1049,6 +1049,8 @@ export function KanbanContainer() {
             latestProcessCompletedAt: localWorkspace?.latestProcessCompletedAt,
             latestProcessStartedAt: localWorkspace?.latestProcessStartedAt,
             latestProcessStatus: localWorkspace?.latestProcessStatus,
+            pendingWakeupAt: localWorkspace?.pendingWakeupAt,
+            pendingWakeupReason: localWorkspace?.pendingWakeupReason,
             currentPipelineStage:
               currentPipelineStage == null
                 ? null
@@ -1963,6 +1965,16 @@ export function KanbanContainer() {
                               title={issue.title}
                               statusName={status.name}
                               planWorkflowStatus={cardPlanWorkflowStatus}
+                              pendingWakeupAt={
+                                issueWorkspaces.find(
+                                  (ws) => !ws.isRunning && ws.pendingWakeupAt
+                                )?.pendingWakeupAt ?? null
+                              }
+                              pendingWakeupReason={
+                                issueWorkspaces.find(
+                                  (ws) => !ws.isRunning && ws.pendingWakeupAt
+                                )?.pendingWakeupReason ?? null
+                              }
                               cancelReason={
                                 (
                                   issue.extension_metadata as {

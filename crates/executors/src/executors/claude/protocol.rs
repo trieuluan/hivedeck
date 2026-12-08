@@ -1,4 +1,4 @@
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
@@ -22,6 +22,80 @@ use crate::{
 
 const POST_TURN_BG_STALL_TIMEOUT: Duration = Duration::from_secs(120);
 const POST_TURN_BG_MAX_TIMEOUT: Duration = Duration::from_secs(300);
+const POST_TURN_BG_BASH_DEFAULT_TIMEOUT: Duration = Duration::from_secs(600);
+const POST_TURN_BG_BASH_MIN_TIMEOUT: Duration = Duration::from_secs(120);
+const POST_TURN_BG_BASH_MAX_TIMEOUT: Duration = Duration::from_secs(600);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BgTaskKind {
+    Subagent,
+    Bash,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct BgTaskInfo {
+    kind: BgTaskKind,
+    timeout: Duration,
+}
+
+fn post_turn_bg_bash_default_timeout() -> Duration {
+    let secs = std::env::var("HIVEKANBAN_BG_BASH_TIMEOUT_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(POST_TURN_BG_BASH_DEFAULT_TIMEOUT.as_secs());
+    Duration::from_secs(secs.clamp(
+        POST_TURN_BG_BASH_MIN_TIMEOUT.as_secs(),
+        POST_TURN_BG_BASH_MAX_TIMEOUT.as_secs(),
+    ))
+}
+
+fn resolve_bg_bash_timeout(input: Option<&serde_json::Value>) -> Duration {
+    if let Some(ms) = input
+        .and_then(|v| v.get("timeout"))
+        .and_then(|v| v.as_u64())
+        .filter(|&ms| ms > 0)
+    {
+        let secs = ms.div_ceil(1000);
+        return Duration::from_secs(secs)
+            .clamp(POST_TURN_BG_BASH_MIN_TIMEOUT, POST_TURN_BG_BASH_MAX_TIMEOUT);
+    }
+    post_turn_bg_bash_default_timeout()
+}
+
+fn compute_post_turn_watchdog_deadline(
+    active_bg_tasks: &HashMap<String, BgTaskInfo>,
+    last_step_progress_at: Instant,
+    post_turn_started_at: Instant,
+) -> Option<(Instant, BgTaskKind)> {
+    if active_bg_tasks.is_empty() {
+        return None;
+    }
+
+    let mut earliest: Option<(Instant, BgTaskKind)> = None;
+    for info in active_bg_tasks.values() {
+        let deadline = match info.kind {
+            BgTaskKind::Subagent => {
+                let stall_at = last_step_progress_at + POST_TURN_BG_STALL_TIMEOUT;
+                let max_at = post_turn_started_at + POST_TURN_BG_MAX_TIMEOUT;
+                stall_at.min(max_at)
+            }
+            BgTaskKind::Bash => post_turn_started_at + info.timeout,
+        };
+        if earliest.is_none_or(|(best, _)| deadline < best) {
+            earliest = Some((deadline, info.kind));
+        }
+    }
+    earliest
+}
+
+fn bg_wait_status_line(count: usize) -> String {
+    serde_json::json!({
+        "type": "system",
+        "subtype": "hivekanban_bg_wait",
+        "summary": format!("Waiting for {count} background task(s) to finish")
+    })
+    .to_string()
+}
 
 /// Handles bidirectional control protocol communication
 #[derive(Clone)]
@@ -71,21 +145,24 @@ impl ProtocolPeer {
         let mut reader = BufReader::new(stdout);
         let mut buffer = String::new();
         let mut interrupt_sent = false;
-        let mut active_bg_tasks: HashSet<String> = HashSet::new();
+        let mut active_bg_tasks: HashMap<String, BgTaskInfo> = HashMap::new();
         let mut main_turn_finished = false;
         let mut last_step_progress_at = Instant::now();
         let mut post_turn_started_at: Option<Instant> = None;
 
         loop {
             buffer.clear();
-            let watchdog_deadline = if main_turn_finished && !active_bg_tasks.is_empty() {
-                let stall_at = last_step_progress_at + POST_TURN_BG_STALL_TIMEOUT;
-                let max_at = post_turn_started_at.unwrap_or(last_step_progress_at)
-                    + POST_TURN_BG_MAX_TIMEOUT;
-                Some(stall_at.min(max_at))
+            let watchdog_target = if main_turn_finished && !active_bg_tasks.is_empty() {
+                let post_turn_start = post_turn_started_at.unwrap_or(last_step_progress_at);
+                compute_post_turn_watchdog_deadline(
+                    &active_bg_tasks,
+                    last_step_progress_at,
+                    post_turn_start,
+                )
             } else {
                 None
             };
+            let watchdog_deadline = watchdog_target.map(|(deadline, _)| deadline);
 
             tokio::select! {
                 biased;
@@ -104,14 +181,26 @@ impl ProtocolPeer {
                         std::future::pending::<()>().await;
                     }
                 }, if watchdog_deadline.is_some() => {
+                    let expired_kind = watchdog_target
+                        .map(|(_, kind)| kind)
+                        .unwrap_or(BgTaskKind::Subagent);
+                    let summary = match expired_kind {
+                        BgTaskKind::Subagent => {
+                            "Background subagent stalled after main turn completed (no step progress for 2m); automatically stopping session."
+                        }
+                        BgTaskKind::Bash => {
+                            "Background bash command exceeded post-turn timeout (up to 10m); automatically stopping session. For waits > 2m, prefer calling `schedule_wakeup` and ending the turn."
+                        }
+                    };
                     tracing::warn!(
-                        "Post-turn background subagent(s) stalled ({:?}); interrupting and terminating session",
-                        active_bg_tasks
+                        "Post-turn background task(s) ({:?}) exceeded deadline ({:?}); interrupting and terminating session",
+                        expired_kind,
+                        active_bg_tasks.keys().collect::<Vec<_>>()
                     );
                     let err_line = serde_json::json!({
                         "type": "system",
                         "subtype": "hivekanban_watchdog_error",
-                        "summary": "Background subagent stalled after main turn completed (no step progress for 2m); automatically stopping session."
+                        "summary": summary
                     })
                     .to_string();
                     let _ = client.log_message(&err_line).await;
@@ -145,7 +234,13 @@ impl ProtocolPeer {
                                                 .and_then(|v| v.as_str())
                                                 .filter(|s| !s.is_empty())
                                             {
-                                                active_bg_tasks.insert(id.to_string());
+                                                // Preserve `BgTaskKind::Bash` if already recorded from the assistant tool_use.
+                                                active_bg_tasks.entry(id.to_string()).or_insert(
+                                                    BgTaskInfo {
+                                                        kind: BgTaskKind::Subagent,
+                                                        timeout: POST_TURN_BG_MAX_TIMEOUT,
+                                                    },
+                                                );
                                                 last_step_progress_at = Instant::now();
                                             }
                                         }
@@ -155,8 +250,16 @@ impl ProtocolPeer {
                                             {
                                                 active_bg_tasks.remove(id);
                                                 last_step_progress_at = Instant::now();
-                                                if main_turn_finished && active_bg_tasks.is_empty() {
-                                                    self.close_stdin().await;
+                                                if main_turn_finished {
+                                                    if active_bg_tasks.is_empty() {
+                                                        self.close_stdin().await;
+                                                    } else {
+                                                        let _ = client
+                                                            .log_message(&bg_wait_status_line(
+                                                                active_bg_tasks.len(),
+                                                            ))
+                                                            .await;
+                                                    }
                                                 }
                                             }
                                         }
@@ -177,7 +280,26 @@ impl ProtocolPeer {
                                                     && let Some(id) =
                                                         item.get("id").and_then(|v| v.as_str())
                                                 {
-                                                    active_bg_tasks.insert(id.to_string());
+                                                    let is_bash = item
+                                                        .get("name")
+                                                        .and_then(|v| v.as_str())
+                                                        .is_some_and(|n| {
+                                                            n.eq_ignore_ascii_case("bash")
+                                                        });
+                                                    let info = if is_bash {
+                                                        BgTaskInfo {
+                                                            kind: BgTaskKind::Bash,
+                                                            timeout: resolve_bg_bash_timeout(
+                                                                item.get("input"),
+                                                            ),
+                                                        }
+                                                    } else {
+                                                        BgTaskInfo {
+                                                            kind: BgTaskKind::Subagent,
+                                                            timeout: POST_TURN_BG_MAX_TIMEOUT,
+                                                        }
+                                                    };
+                                                    active_bg_tasks.insert(id.to_string(), info);
                                                 }
                                             }
                                         }
@@ -209,6 +331,12 @@ impl ProtocolPeer {
                                     }
                                     if active_bg_tasks.is_empty() {
                                         self.close_stdin().await;
+                                    } else {
+                                        let _ = client
+                                            .log_message(&bg_wait_status_line(
+                                                active_bg_tasks.len(),
+                                            ))
+                                            .await;
                                     }
                                 }
                                 _ => {}
@@ -349,5 +477,62 @@ impl ProtocolPeer {
             SDKControlRequestType::SetPermissionMode { mode },
         ))
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{collections::HashMap, time::Duration};
+
+    use tokio::time::Instant;
+
+    use super::{
+        BgTaskInfo, BgTaskKind, POST_TURN_BG_BASH_MAX_TIMEOUT, POST_TURN_BG_BASH_MIN_TIMEOUT,
+        POST_TURN_BG_STALL_TIMEOUT, compute_post_turn_watchdog_deadline, resolve_bg_bash_timeout,
+    };
+
+    #[test]
+    fn resolves_bg_bash_timeout_with_clamping() {
+        assert_eq!(
+            resolve_bg_bash_timeout(Some(&serde_json::json!({ "timeout": 240_000 }))),
+            Duration::from_secs(240)
+        );
+        assert_eq!(
+            resolve_bg_bash_timeout(Some(&serde_json::json!({ "timeout": 30_000 }))),
+            POST_TURN_BG_BASH_MIN_TIMEOUT
+        );
+        assert_eq!(
+            resolve_bg_bash_timeout(Some(&serde_json::json!({ "timeout": 1_200_000 }))),
+            POST_TURN_BG_BASH_MAX_TIMEOUT
+        );
+    }
+
+    #[test]
+    fn splits_bash_and_subagent_post_turn_deadlines() {
+        let t0 = Instant::now();
+        let mut tasks = HashMap::new();
+        tasks.insert(
+            "bash_1".to_string(),
+            BgTaskInfo {
+                kind: BgTaskKind::Bash,
+                timeout: Duration::from_secs(600),
+            },
+        );
+
+        let (deadline, kind) = compute_post_turn_watchdog_deadline(&tasks, t0, t0).unwrap();
+        assert_eq!(kind, BgTaskKind::Bash);
+        assert_eq!(deadline, t0 + Duration::from_secs(600));
+
+        // Adding a stalled subagent tightens the earliest deadline to 2m for the subagent.
+        tasks.insert(
+            "task_1".to_string(),
+            BgTaskInfo {
+                kind: BgTaskKind::Subagent,
+                timeout: Duration::from_secs(300),
+            },
+        );
+        let (sub_deadline, sub_kind) = compute_post_turn_watchdog_deadline(&tasks, t0, t0).unwrap();
+        assert_eq!(sub_kind, BgTaskKind::Subagent);
+        assert_eq!(sub_deadline, t0 + POST_TURN_BG_STALL_TIMEOUT);
     }
 }

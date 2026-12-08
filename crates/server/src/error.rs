@@ -6,7 +6,8 @@ use axum::{
 };
 use db::models::{
     execution_process::ExecutionProcessError, project_memory::ProjectMemoryError, repo::RepoError,
-    scratch::ScratchError, session::SessionError, workspace::WorkspaceError,
+    scratch::ScratchError, session::SessionError, session_wakeup::SessionWakeupError,
+    workspace::WorkspaceError,
 };
 use deployment::DeploymentError;
 use executors::{command::CommandBuildError, executors::ExecutorError};
@@ -51,6 +52,8 @@ pub enum ApiError {
     Database(#[from] sqlx::Error),
     #[error(transparent)]
     ProjectMemory(#[from] ProjectMemoryError),
+    #[error(transparent)]
+    SessionWakeup(#[from] SessionWakeupError),
     #[error(transparent)]
     Worktree(WorktreeError),
     #[error(transparent)]
@@ -412,6 +415,29 @@ impl IntoResponse for ApiError {
                 )
             }
             ApiError::ProjectMemory(ProjectMemoryError::Database(_)) => {
+                ErrorInfo::internal("DatabaseError")
+            }
+            ApiError::SessionWakeup(SessionWakeupError::NotFound) => {
+                ErrorInfo::not_found("SessionWakeupNotFound", "Scheduled wake-up not found.")
+            }
+            ApiError::SessionWakeup(SessionWakeupError::Validation(msg)) => {
+                ErrorInfo::bad_request("SessionWakeupValidationError", msg.clone())
+            }
+            ApiError::SessionWakeup(SessionWakeupError::ChainLimitReached(max)) => {
+                ErrorInfo::conflict(
+                    "SessionWakeupChainLimitReached",
+                    format!(
+                        "Maximum consecutive auto-wakeup limit ({max}) reached without owner interaction."
+                    ),
+                )
+            }
+            ApiError::SessionWakeup(SessionWakeupError::InvalidState(state)) => {
+                ErrorInfo::conflict(
+                    "SessionWakeupInvalidState",
+                    format!("Wake-up is not pending (current status: {state})."),
+                )
+            }
+            ApiError::SessionWakeup(SessionWakeupError::Database(_)) => {
                 ErrorInfo::internal("DatabaseError")
             }
             ApiError::Worktree(err) => ErrorInfo::with_status(

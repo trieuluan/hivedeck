@@ -68,6 +68,25 @@ pub fn mcp_config_json(backend_port: u16) -> String {
     .to_string()
 }
 
+/// Workspace-scoped MCP endpoint URL for Captain sessions so tools like
+/// `schedule_wakeup` know the Captain's own workspace ID automatically.
+pub fn mcp_url_for_workspace(backend_port: u16, workspace_id: uuid::Uuid) -> String {
+    format!("http://127.0.0.1:{backend_port}/mcp/captain/{workspace_id}")
+}
+
+/// JSON for Claude Code's `--mcp-config` flag scoped to the Captain workspace.
+pub fn mcp_config_json_for_workspace(backend_port: u16, workspace_id: uuid::Uuid) -> String {
+    json!({
+        "mcpServers": {
+            MCP_SERVER_NAME: {
+                "type": "http",
+                "url": mcp_url_for_workspace(backend_port, workspace_id),
+            }
+        }
+    })
+    .to_string()
+}
+
 /// Whether a Claude agent id refers to the captain.
 pub fn is_captain(agent_id: Option<&str>) -> bool {
     agent_id == Some(AGENT_ID)
@@ -124,6 +143,9 @@ mod tests {
             "upsert_memory",
             "review_memory_proposal",
             "delete_memory",
+            "schedule_wakeup",
+            "list_wakeups",
+            "cancel_wakeup",
         ] {
             assert!(BUNDLED_PROMPT.contains(tool), "{tool} missing");
         }

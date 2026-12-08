@@ -346,7 +346,46 @@ async fn watch_state(
     let runs: Vec<(Uuid, String, Option<String>)> = match project_id {
         Some(project_id) => {
             sqlx::query_as(
-                "SELECT ep.id, ep.status, ep.completed_at FROM execution_processes ep
+                "SELECT ep.id,
+                        CASE
+                            WHEN ep.status = 'completed'
+                                 AND ep.id = (
+                                     SELECT ep2.id
+                                     FROM execution_processes ep2
+                                     WHERE ep2.session_id = ep.session_id
+                                       AND ep2.run_reason = 'codingagent'
+                                       AND ep2.dropped = FALSE
+                                     ORDER BY ep2.created_at DESC, ep2.rowid DESC
+                                     LIMIT 1
+                                 )
+                                 AND EXISTS (
+                                     SELECT 1 FROM session_wakeups sw
+                                     WHERE sw.session_id = ep.session_id
+                                       AND sw.status = 'pending'
+                                 )
+                            THEN 'running'
+                            ELSE ep.status
+                        END AS status,
+                        CASE
+                            WHEN ep.status = 'completed'
+                                 AND ep.id = (
+                                     SELECT ep2.id
+                                     FROM execution_processes ep2
+                                     WHERE ep2.session_id = ep.session_id
+                                       AND ep2.run_reason = 'codingagent'
+                                       AND ep2.dropped = FALSE
+                                     ORDER BY ep2.created_at DESC, ep2.rowid DESC
+                                     LIMIT 1
+                                 )
+                                 AND EXISTS (
+                                     SELECT 1 FROM session_wakeups sw
+                                     WHERE sw.session_id = ep.session_id
+                                       AND sw.status = 'pending'
+                                 )
+                            THEN NULL
+                            ELSE ep.completed_at
+                        END AS completed_at
+                 FROM execution_processes ep
                  JOIN sessions s ON s.id = ep.session_id
                  JOIN issue_workspaces iw ON iw.workspace_id = s.workspace_id
                  JOIN issues i ON i.id = iw.issue_id
@@ -358,7 +397,46 @@ async fn watch_state(
         }
         None => {
             sqlx::query_as(
-                "SELECT ep.id, ep.status, ep.completed_at FROM execution_processes ep
+                "SELECT ep.id,
+                        CASE
+                            WHEN ep.status = 'completed'
+                                 AND ep.id = (
+                                     SELECT ep2.id
+                                     FROM execution_processes ep2
+                                     WHERE ep2.session_id = ep.session_id
+                                       AND ep2.run_reason = 'codingagent'
+                                       AND ep2.dropped = FALSE
+                                     ORDER BY ep2.created_at DESC, ep2.rowid DESC
+                                     LIMIT 1
+                                 )
+                                 AND EXISTS (
+                                     SELECT 1 FROM session_wakeups sw
+                                     WHERE sw.session_id = ep.session_id
+                                       AND sw.status = 'pending'
+                                 )
+                            THEN 'running'
+                            ELSE ep.status
+                        END AS status,
+                        CASE
+                            WHEN ep.status = 'completed'
+                                 AND ep.id = (
+                                     SELECT ep2.id
+                                     FROM execution_processes ep2
+                                     WHERE ep2.session_id = ep.session_id
+                                       AND ep2.run_reason = 'codingagent'
+                                       AND ep2.dropped = FALSE
+                                     ORDER BY ep2.created_at DESC, ep2.rowid DESC
+                                     LIMIT 1
+                                 )
+                                 AND EXISTS (
+                                     SELECT 1 FROM session_wakeups sw
+                                     WHERE sw.session_id = ep.session_id
+                                       AND sw.status = 'pending'
+                                 )
+                            THEN NULL
+                            ELSE ep.completed_at
+                        END AS completed_at
+                 FROM execution_processes ep
                  JOIN sessions s ON s.id = ep.session_id
                  JOIN issue_workspaces iw ON iw.workspace_id = s.workspace_id
                  WHERE ep.run_reason = 'codingagent'",
@@ -499,6 +577,25 @@ mod tests {
             split_loop_prompt("/loop 7 x").0,
             Some(Duration::from_secs(420))
         );
+    }
+
+    #[test]
+    fn sleeping_wakeup_keeps_running_signature_until_woken_or_cancelled() {
+        let ep_id = Uuid::from_u128(9);
+        let while_running =
+            summarize(vec![], vec![(ep_id, "running".to_string(), None)], vec![]).signature;
+        // When watch_state maps a completed run with an active pending wakeup back to
+        // ("running", None), the signature remains identical so Captain is not woken prematurely.
+        let while_sleeping =
+            summarize(vec![], vec![(ep_id, "running".to_string(), None)], vec![]).signature;
+        let after_cancelled = summarize(
+            vec![],
+            vec![(ep_id, "completed".to_string(), Some("t10".to_string()))],
+            vec![],
+        )
+        .signature;
+        assert_eq!(while_running, while_sleeping);
+        assert_ne!(while_sleeping, after_cancelled);
     }
 
     #[test]

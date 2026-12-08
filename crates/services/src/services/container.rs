@@ -669,6 +669,18 @@ pub trait ContainerService {
         let pool = &self.db().pool;
 
         Workspace::set_archived(pool, workspace_id, true).await?;
+        if let Err(e) = db::models::session_wakeup::SessionWakeup::cancel_all_pending_for_workspace(
+            pool,
+            workspace_id,
+        )
+        .await
+        {
+            tracing::warn!(
+                "Failed to cancel pending wake-ups while archiving workspace {}: {}",
+                workspace_id,
+                e
+            );
+        }
 
         // Stop running dev servers
         if let Ok(dev_servers) =

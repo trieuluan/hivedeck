@@ -1,8 +1,8 @@
-"use client";
+'use client';
 
-import type { MouseEvent, ReactNode } from "react";
-import { useMemo } from "react";
-import { useTranslation } from "react-i18next";
+import type { MouseEvent, ReactNode } from 'react';
+import { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   ArrowSquareOutIcon,
   CaretRightIcon,
@@ -11,16 +11,16 @@ import {
   GitBranchIcon,
   KanbanIcon,
   PlusIcon,
-} from "@phosphor-icons/react";
-import { cn } from "../lib/cn";
-import { PriorityIcon, type PriorityLevel } from "./PriorityIcon";
-import { KanbanBadge } from "./KanbanBadge";
-import { RunningDots } from "./RunningDots";
-import { PrBadge, type PrBadgeStatus } from "./PrBadge";
+} from '@phosphor-icons/react';
+import { cn } from '../lib/cn';
+import { PriorityIcon, type PriorityLevel } from './PriorityIcon';
+import { KanbanBadge } from './KanbanBadge';
+import { RunningDots } from './RunningDots';
+import { PrBadge, type PrBadgeStatus } from './PrBadge';
 import {
   RelationshipBadge,
   type RelationshipDisplayType,
-} from "./RelationshipBadge";
+} from './RelationshipBadge';
 
 export interface KanbanTag {
   id: string;
@@ -77,7 +77,7 @@ function formatKanbanDescriptionPreview(
     imageWithNameLabel: (name: string) => string;
     fileLabel: string;
     fileWithNameLabel: (name: string) => string;
-  },
+  }
 ): string {
   return markdown
     .replace(/```[\s\S]*?```/g, options.codeBlockLabel)
@@ -87,7 +87,7 @@ function formatKanbanDescriptionPreview(
         const normalizedAlt = altText.trim();
         const normalizedUrl = url.trim();
         const isImageAttachment =
-          normalizedUrl.startsWith("/api/attachments/") &&
+          normalizedUrl.startsWith('/api/attachments/') &&
           isImageLikeAttachmentName(normalizedAlt);
 
         if (isImageAttachment) {
@@ -99,7 +99,7 @@ function formatKanbanDescriptionPreview(
         return normalizedAlt
           ? options.fileWithNameLabel(normalizedAlt)
           : options.fileLabel;
-      },
+      }
     )
     .replace(
       /(?<!!)\[([^\]]*)\]\((\/api\/attachments\/[^)]+\/file|\.vibe-attachments\/[^)]+)\)/g,
@@ -108,19 +108,19 @@ function formatKanbanDescriptionPreview(
         return normalizedLabel
           ? options.fileWithNameLabel(normalizedLabel)
           : options.fileLabel;
-      },
+      }
     )
-    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, "$1")
-    .replace(/^#{1,6}\s+/gm, "")
-    .replace(/^\s*>\s?/gm, "")
-    .replace(/^\s*([-*+]|\d+\.)\s+/gm, "")
-    .replace(/`([^`]+)`/g, "$1")
-    .replace(/\*\*([^*]+)\*\*/g, "$1")
-    .replace(/__([^_]+)__/g, "$1")
-    .replace(/\*([^*]+)\*/g, "$1")
-    .replace(/_([^_]+)_/g, "$1")
-    .replace(/~~([^~]+)~~/g, "$1")
-    .replace(/\s+/g, " ")
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^\s*>\s?/gm, '')
+    .replace(/^\s*([-*+]|\d+\.)\s+/gm, '')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/\*([^*]+)\*/g, '$1')
+    .replace(/_([^_]+)_/g, '$1')
+    .replace(/~~([^~]+)~~/g, '$1')
+    .replace(/\s+/g, ' ')
     .trim();
 }
 
@@ -130,7 +130,7 @@ export type KanbanCardContentProps<TTag extends KanbanTag = KanbanTag> = {
   statusName?: string;
   cancelReason?: string | null;
   /** Optional single-card Plan-First workflow state badge. */
-  planWorkflowStatus?: "planning" | "awaiting_approval" | "approved" | null;
+  planWorkflowStatus?: 'planning' | 'awaiting_approval' | 'approved' | null;
   description?: string | null;
   priority: PriorityLevel | null;
   tags: KanbanTag[];
@@ -168,6 +168,8 @@ export type KanbanCardContentProps<TTag extends KanbanTag = KanbanTag> = {
     linesRemoved?: number;
     onOpen?: () => void;
   } | null;
+  pendingWakeupAt?: string | null;
+  pendingWakeupReason?: string | null;
 };
 
 export function KanbanCardContent<TTag extends KanbanTag = KanbanTag>({
@@ -197,34 +199,36 @@ export function KanbanCardContent<TTag extends KanbanTag = KanbanTag>({
   retainedWorkspace,
   cancelReason,
   planWorkflowStatus,
+  pendingWakeupAt,
+  pendingWakeupReason,
 }: KanbanCardContentProps<TTag>) {
-  const normalizedStatus = statusName?.trim().toLowerCase() ?? "";
+  const normalizedStatus = statusName?.trim().toLowerCase() ?? '';
   const isCancelledStatus =
-    normalizedStatus === "cancelled" || normalizedStatus === "canceled";
+    normalizedStatus === 'cancelled' || normalizedStatus === 'canceled';
   const statusPillClass =
-    normalizedStatus === "done"
-      ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
-      : normalizedStatus === "in review" || normalizedStatus === "review"
-        ? "bg-amber-500/15 text-amber-300 border border-amber-500/30"
-        : normalizedStatus === "in progress"
-          ? "bg-sky-500/15 text-sky-300 border border-sky-500/30"
+    normalizedStatus === 'done'
+      ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+      : normalizedStatus === 'in review' || normalizedStatus === 'review'
+        ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+        : normalizedStatus === 'in progress'
+          ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30'
           : isCancelledStatus
-            ? "bg-rose-500/15 text-rose-300 border border-rose-500/30"
-            : "bg-secondary text-normal border border-border/60";
-  const { t } = useTranslation("common");
+            ? 'bg-rose-500/15 text-rose-300 border border-rose-500/30'
+            : 'bg-secondary text-normal border border-border/60';
+  const { t } = useTranslation('common');
   const previewDescription = useMemo(() => {
     if (!description) {
       return null;
     }
 
     const formatted = formatKanbanDescriptionPreview(description, {
-      codeBlockLabel: t("kanban.previewCodeBlock"),
-      imageLabel: t("kanban.previewImage"),
+      codeBlockLabel: t('kanban.previewCodeBlock'),
+      imageLabel: t('kanban.previewImage'),
       imageWithNameLabel: (name: string) =>
-        t("kanban.previewImageWithName", { name }),
-      fileLabel: t("kanban.previewFile"),
+        t('kanban.previewImageWithName', { name }),
+      fileLabel: t('kanban.previewFile'),
       fileWithNameLabel: (name: string) =>
-        t("kanban.previewFileWithName", { name }),
+        t('kanban.previewFileWithName', { name }),
     });
     return formatted.length > 0 ? formatted : null;
   }, [description, t]);
@@ -246,8 +250,8 @@ export function KanbanCardContent<TTag extends KanbanTag = KanbanTag>({
     <button
       type="button"
       onClick={(e) => e.stopPropagation()}
-      aria-label={t("kanban.tags")}
-      title={t("kanban.tags")}
+      aria-label={t('kanban.tags')}
+      title={t('kanban.tags')}
       className="relative after:absolute after:left-1/2 after:top-1/2 after:size-8 after:-translate-x-1/2 after:-translate-y-1/2 after:content-[''] flex items-center gap-half cursor-pointer hover:bg-secondary rounded-sm transition-colors"
     >
       {tagsDisplay}
@@ -255,12 +259,12 @@ export function KanbanCardContent<TTag extends KanbanTag = KanbanTag>({
   );
 
   return (
-    <div className={cn("flex flex-col gap-2.5 min-w-0", className)}>
+    <div className={cn('flex flex-col gap-2.5 min-w-0', className)}>
       <div className="flex items-start justify-between gap-2 min-w-0">
         <div className="min-w-0 flex-1">
           {isSubIssue && (
             <span className="text-xs text-low mr-1">
-              {t("kanban.subIssueIndicator")}
+              {t('kanban.subIssueIndicator')}
             </span>
           )}
           <span className="font-ibm-plex-mono text-xs font-medium text-low">
@@ -268,8 +272,8 @@ export function KanbanCardContent<TTag extends KanbanTag = KanbanTag>({
           </span>
           <span
             className={cn(
-              "mt-1 block text-lg font-semibold leading-snug line-clamp-2 break-words",
-              isCancelledStatus ? "line-through text-low" : "text-high",
+              'mt-1 block text-lg font-semibold leading-snug line-clamp-2 break-words',
+              isCancelledStatus ? 'line-through text-low' : 'text-high'
             )}
             title={title}
           >
@@ -277,6 +281,26 @@ export function KanbanCardContent<TTag extends KanbanTag = KanbanTag>({
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
+          {!!pendingWakeupAt &&
+            !Number.isNaN(new Date(pendingWakeupAt).getTime()) && (
+              <span
+                title={
+                  pendingWakeupReason
+                    ? `${new Date(pendingWakeupAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} — ${pendingWakeupReason}`
+                    : new Date(pendingWakeupAt).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })
+                }
+                className="inline-flex items-center gap-0.5 rounded border border-brand/35 bg-brand/10 px-1.5 py-0.5 font-ibm-plex-mono text-[11px] font-medium tabular-nums text-brand shrink-0"
+              >
+                ⏱{' '}
+                {new Date(pendingWakeupAt).toLocaleTimeString([], {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}
+              </span>
+            )}
           {headerMeta}
           {moreActions ??
             (onMoreActionsClick && (
@@ -288,8 +312,8 @@ export function KanbanCardContent<TTag extends KanbanTag = KanbanTag>({
                 }}
                 onMouseDown={(e) => e.stopPropagation()}
                 className="-mr-1 -mt-1 rounded p-1.5 text-low hover:text-high hover:bg-secondary focus-visible:outline focus-visible:outline-1 focus-visible:outline-brand"
-                aria-label={t("common:ui.moreActions")}
-                title={t("common:ui.moreActions")}
+                aria-label={t('common:ui.moreActions')}
+                title={t('common:ui.moreActions')}
               >
                 <DotsThreeIcon className="size-4" weight="bold" />
               </button>
@@ -302,8 +326,8 @@ export function KanbanCardContent<TTag extends KanbanTag = KanbanTag>({
             type="button"
             onClick={onPriorityClick}
             onMouseDown={(e) => e.stopPropagation()}
-            aria-label={t("kanban.priority")}
-            title={t("kanban.priority")}
+            aria-label={t('kanban.priority')}
+            title={t('kanban.priority')}
             className="flex shrink-0 items-center gap-1 rounded bg-secondary px-1.5 py-1 text-xs font-medium text-normal hover:text-high focus-visible:outline focus-visible:outline-1 focus-visible:outline-brand"
           >
             <PriorityIcon priority={priority} />
@@ -316,7 +340,7 @@ export function KanbanCardContent<TTag extends KanbanTag = KanbanTag>({
             <span>
               {priority
                 ? t(`createIssueDialog.priority.${priority}`)
-                : t("kanban.priority")}
+                : t('kanban.priority')}
             </span>
           </button>
         ) : (
@@ -325,15 +349,15 @@ export function KanbanCardContent<TTag extends KanbanTag = KanbanTag>({
         {statusName && (
           <span
             className={cn(
-              "rounded px-2 py-0.5 text-xs font-medium",
-              statusPillClass,
+              'rounded px-2 py-0.5 text-xs font-medium',
+              statusPillClass
             )}
             title={statusName}
           >
             {statusName}
           </span>
         )}
-        {planWorkflowStatus === "awaiting_approval" && (
+        {planWorkflowStatus === 'awaiting_approval' && (
           <span
             className="rounded border border-amber-500/45 bg-amber-500/15 px-2 py-0.5 text-xs font-medium text-amber-300"
             title="Plan đã sẵn sàng trên Right Workbench, chờ bạn duyệt để thực thi"
@@ -341,7 +365,7 @@ export function KanbanCardContent<TTag extends KanbanTag = KanbanTag>({
             🟡 Chờ duyệt Plan
           </span>
         )}
-        {planWorkflowStatus === "planning" && (
+        {planWorkflowStatus === 'planning' && (
           <span
             className="rounded border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-200/90"
             title="Thẻ sẽ lên Plan trước khi Agent sửa code"
@@ -349,7 +373,7 @@ export function KanbanCardContent<TTag extends KanbanTag = KanbanTag>({
             📋 Plan-First
           </span>
         )}
-        {planWorkflowStatus === "approved" && (
+        {planWorkflowStatus === 'approved' && (
           <span
             className="rounded border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-300"
             title="Plan đã được duyệt và đang triển khai"
@@ -398,7 +422,7 @@ export function KanbanCardContent<TTag extends KanbanTag = KanbanTag>({
       {/* Row 3: Description (optional, short; full text in the tooltip) */}
       {isCancelledStatus && cancelReason?.trim() && (
         <div className="rounded border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-xs text-rose-200/90">
-          <span className="font-semibold text-rose-300">Cancelled:</span>{" "}
+          <span className="font-semibold text-rose-300">Cancelled:</span>{' '}
           <span>{cancelReason.trim()}</span>
         </div>
       )}
@@ -455,14 +479,14 @@ export function KanbanCardContent<TTag extends KanbanTag = KanbanTag>({
               <span>
                 {retainedWorkspace.count > 1
                   ? `${retainedWorkspace.count} ws`
-                  : "Workspace"}
+                  : 'Workspace'}
               </span>
               {((retainedWorkspace.linesAdded ?? 0) > 0 ||
                 (retainedWorkspace.linesRemoved ?? 0) > 0) && (
                 <span className="font-ibm-plex-mono text-[10px] tabular-nums">
                   <span className="text-emerald-300">
                     +{retainedWorkspace.linesAdded ?? 0}
-                  </span>{" "}
+                  </span>{' '}
                   <span className="text-rose-400">
                     -{retainedWorkspace.linesRemoved ?? 0}
                   </span>
@@ -494,20 +518,20 @@ export function KanbanCardContent<TTag extends KanbanTag = KanbanTag>({
                 onMouseDown={(e) => e.stopPropagation()}
                 onPointerDown={(e) => e.stopPropagation()}
                 aria-expanded={isSubIssuesExpanded}
-                aria-label={t("kanban.subIssuesCount", {
+                aria-label={t('kanban.subIssuesCount', {
                   count: subIssueCount,
                 })}
                 className="flex min-h-8 items-center gap-1 rounded border border-border bg-secondary/60 px-2 text-normal hover:text-high hover:bg-secondary focus-visible:outline focus-visible:outline-1 focus-visible:outline-brand"
               >
                 <CaretRightIcon
                   className={cn(
-                    "size-3 transition-transform",
-                    isSubIssuesExpanded && "rotate-90",
+                    'size-3 transition-transform',
+                    isSubIssuesExpanded && 'rotate-90'
                   )}
                   weight="bold"
                 />
                 <span className="text-sm font-medium">
-                  {t("kanban.subIssuesCount", { count: subIssueCount })}
+                  {t('kanban.subIssuesCount', { count: subIssueCount })}
                 </span>
               </button>
             )}
@@ -519,8 +543,8 @@ export function KanbanCardContent<TTag extends KanbanTag = KanbanTag>({
                   onOpenSubBoard();
                 }}
                 onMouseDown={(e) => e.stopPropagation()}
-                aria-label={t("kanban.subIssueBoardTitle")}
-                title={t("kanban.subIssueBoardTitle")}
+                aria-label={t('kanban.subIssueBoardTitle')}
+                title={t('kanban.subIssueBoardTitle')}
                 className="relative after:absolute after:left-1/2 after:top-1/2 after:size-8 after:-translate-x-1/2 after:-translate-y-1/2 after:content-[''] -m-half ml-auto flex items-center p-half rounded-sm text-low hover:text-normal hover:bg-secondary transition-colors"
               >
                 <KanbanIcon className="size-icon-xs" weight="bold" />

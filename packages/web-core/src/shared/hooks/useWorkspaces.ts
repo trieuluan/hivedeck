@@ -36,6 +36,8 @@ export interface SidebarWorkspace {
   prStatus?: 'open' | 'merged' | 'closed' | 'unknown';
   prNumber?: number;
   prUrl?: string;
+  pendingWakeupAt?: string;
+  pendingWakeupReason?: string;
 }
 
 // Keep the old export name for backwards compatibility
@@ -86,6 +88,8 @@ function toSidebarWorkspace(
     prNumber:
       summary?.pr_number != null ? Number(summary.pr_number) : undefined,
     prUrl: summary?.pr_url ?? undefined,
+    pendingWakeupAt: summary?.pending_wakeup_at ?? undefined,
+    pendingWakeupReason: summary?.pending_wakeup_reason ?? undefined,
   };
 }
 

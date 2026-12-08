@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
-import { cn } from "../lib/cn";
-import { useTranslation } from "react-i18next";
+import { useEffect, useState } from 'react';
+import { cn } from '../lib/cn';
+import { useTranslation } from 'react-i18next';
 import {
   FolderOpenIcon,
   GitBranchIcon,
@@ -14,23 +14,23 @@ import {
   CircleIcon,
   PaperPlaneTiltIcon,
   ArrowSquareOutIcon,
-} from "@phosphor-icons/react";
-import { UserAvatar, type UserAvatarUser } from "./UserAvatar";
-import { PrBadge } from "./PrBadge";
-import { Tooltip } from "./Tooltip";
-import { RunningDots } from "./RunningDots";
-import { useWorkspaceTime } from "./WorkspaceTime";
+} from '@phosphor-icons/react';
+import { UserAvatar, type UserAvatarUser } from './UserAvatar';
+import { PrBadge } from './PrBadge';
+import { Tooltip } from './Tooltip';
+import { RunningDots } from './RunningDots';
+import { useWorkspaceTime } from './WorkspaceTime';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-} from "./DropdownMenu";
+} from './DropdownMenu';
 
 export interface WorkspacePr {
   number: number;
   url: string;
-  status: "open" | "merged" | "closed";
+  status: 'open' | 'merged' | 'closed';
   targetBranchName?: string | null;
 }
 
@@ -51,7 +51,7 @@ export interface WorkspaceWithStats {
   hasUnseenActivity?: boolean;
   latestProcessCompletedAt?: string;
   latestProcessStartedAt?: string;
-  latestProcessStatus?: "running" | "completed" | "failed" | "killed";
+  latestProcessStatus?: 'running' | 'completed' | 'failed' | 'killed';
   currentPipelineStage?: number | null;
   executor?: string | null;
   contextPercent?: number | null;
@@ -60,9 +60,11 @@ export interface WorkspaceWithStats {
   parentWorkspaceId?: string | null;
   rootBranch?: string | null;
   depth?: number;
-  relationKind?: "root" | "stacked" | "parallel" | "divergent";
+  relationKind?: 'root' | 'stacked' | 'parallel' | 'divergent';
   isLeafTip?: boolean;
   childWorkspaceIds?: string[];
+  pendingWakeupAt?: string;
+  pendingWakeupReason?: string;
 }
 
 export interface IssueWorkspaceCardProps {
@@ -107,13 +109,15 @@ function IssueWorkspaceCardContainer({
   return (
     <div
       className={cn(
-        "flex flex-col gap-half transition-all duration-150",
-        flat ? "px-3 py-2 bg-transparent rounded-none" : "p-base bg-panel rounded-sm",
+        'flex flex-col gap-half transition-all duration-150',
+        flat
+          ? 'px-3 py-2 bg-transparent rounded-none'
+          : 'p-base bg-panel rounded-sm',
         onClick &&
           (flat
-            ? "cursor-pointer hover:bg-secondary/40"
-            : "cursor-pointer hover:bg-secondary/70"),
-        className,
+            ? 'cursor-pointer hover:bg-secondary/40'
+            : 'cursor-pointer hover:bg-secondary/70'),
+        className
       )}
       onClick={
         onClick
@@ -132,12 +136,12 @@ function IssueWorkspaceCardContainer({
             }
           : undefined
       }
-      role={onClick ? "button" : undefined}
+      role={onClick ? 'button' : undefined}
       tabIndex={onClick ? 0 : undefined}
       onKeyDown={
         onClick
           ? (e) => {
-              if (e.key === "Enter" || e.key === " ") {
+              if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
                 e.stopPropagation();
                 onClick();
@@ -153,7 +157,7 @@ function IssueWorkspaceCardContainer({
 
 export function pipelineProgressPercent(
   stage: number | null | undefined,
-  total: number | undefined,
+  total: number | undefined
 ): number | null {
   if (stage == null || !total || total <= 0) return null;
   return Math.max(0, Math.min(100, Math.round((stage / total) * 100)));
@@ -166,26 +170,26 @@ function formatElapsedShort(startedAtIso?: string | null): string | null {
   const sec = Math.max(0, Math.floor((Date.now() - startedMs) / 1000));
   const m = Math.floor(sec / 60);
   const s = sec % 60;
-  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
 function formatExecutorShort(executor?: string | null): string | null {
   if (!executor) return null;
   switch (executor.toUpperCase()) {
-    case "CLAUDE_CODE":
-    case "CLAUDE_CODE_HEADED":
-      return "Claude Code";
-    case "CODEX":
-      return "Codex";
-    case "OPENCODE":
-    case "OPENCODE_HEADED":
-      return "OpenCode";
-    case "GEMINI":
-      return "Gemini";
-    case "CURSOR_AGENT":
-      return "Cursor";
-    case "ANTIGRAVITY":
-      return "Antigravity";
+    case 'CLAUDE_CODE':
+    case 'CLAUDE_CODE_HEADED':
+      return 'Claude Code';
+    case 'CODEX':
+      return 'Codex';
+    case 'OPENCODE':
+    case 'OPENCODE_HEADED':
+      return 'OpenCode';
+    case 'GEMINI':
+      return 'Gemini';
+    case 'CURSOR_AGENT':
+      return 'Cursor';
+    case 'ANTIGRAVITY':
+      return 'Antigravity';
     default:
       return executor;
   }
@@ -208,15 +212,15 @@ export function IssueWorkspaceCard({
   pipelineTotal,
   className,
 }: IssueWorkspaceCardProps) {
-  const { t } = useTranslation("common");
+  const { t } = useTranslation('common');
   const timeAgo = useWorkspaceTime(workspace);
   const isRunning = workspace.isRunning ?? false;
   const hasPendingApproval = workspace.hasPendingApproval ?? false;
   const hasRunningDevServer = workspace.hasRunningDevServer ?? false;
   const hasUnseenActivity = workspace.hasUnseenActivity ?? false;
   const isFailed =
-    workspace.latestProcessStatus === "failed" ||
-    workspace.latestProcessStatus === "killed";
+    workspace.latestProcessStatus === 'failed' ||
+    workspace.latestProcessStatus === 'killed';
   const hasLiveStatusIndicator =
     hasRunningDevServer ||
     isFailed ||
@@ -242,12 +246,12 @@ export function IssueWorkspaceCard({
     const showLiveStrip =
       isRunning &&
       Boolean(
-        executorLabel || elapsedLabel || workspace.contextPercent != null,
+        executorLabel || elapsedLabel || workspace.contextPercent != null
       );
 
     return (
       <div
-        role={onClick ? "button" : undefined}
+        role={onClick ? 'button' : undefined}
         tabIndex={onClick ? 0 : undefined}
         onClick={(e) => {
           if (!onClick) return;
@@ -256,7 +260,7 @@ export function IssueWorkspaceCard({
         }}
         onMouseDown={onClick ? (e) => e.stopPropagation() : undefined}
         onKeyDown={(e) => {
-          if (onClick && (e.key === "Enter" || e.key === " ")) {
+          if (onClick && (e.key === 'Enter' || e.key === ' ')) {
             e.preventDefault();
             e.stopPropagation();
             onClick();
@@ -268,16 +272,16 @@ export function IssueWorkspaceCard({
             : undefined
         }
         className={cn(
-          "group/ws min-w-0 rounded border px-2 py-1.5 text-xs transition-colors",
+          'group/ws min-w-0 rounded border px-2 py-1.5 text-xs transition-colors',
           workspace.archived
-            ? "border-border/60 bg-secondary/35 text-low"
+            ? 'border-border/60 bg-secondary/35 text-low'
             : (workspace.depth ?? 0) > 0
-              ? "border-sky-500/40 bg-sky-500/5"
+              ? 'border-sky-500/40 bg-sky-500/5'
               : workspace.linesAdded > 0 || workspace.linesRemoved > 0
-                ? "border-emerald-500/35 bg-emerald-500/5"
-                : "border-border/70 bg-secondary/45",
-          onClick && "cursor-pointer hover:bg-secondary/80",
-          className,
+                ? 'border-emerald-500/35 bg-emerald-500/5'
+                : 'border-border/70 bg-secondary/45',
+          onClick && 'cursor-pointer hover:bg-secondary/80',
+          className
         )}
       >
         {showLiveStrip && (
@@ -286,13 +290,13 @@ export function IssueWorkspaceCard({
             <span className="truncate">
               {[
                 executorLabel,
-                elapsedLabel ? `running ${elapsedLabel}` : "running",
+                elapsedLabel ? `running ${elapsedLabel}` : 'running',
                 workspace.contextPercent != null
                   ? `Context ${workspace.contextPercent}%`
                   : null,
               ]
                 .filter(Boolean)
-                .join(" · ")}
+                .join(' · ')}
             </span>
           </div>
         )}
@@ -311,7 +315,7 @@ export function IssueWorkspaceCard({
             </div>
             {(workspace.linesAdded > 0 || workspace.linesRemoved > 0) && (
               <span className="font-ibm-plex-mono text-[10px] tabular-nums shrink-0">
-                <span className="text-success">+{workspace.linesAdded}</span>{" "}
+                <span className="text-success">+{workspace.linesAdded}</span>{' '}
                 <span className="text-error">-{workspace.linesRemoved}</span>
               </span>
             )}
@@ -335,19 +339,16 @@ export function IssueWorkspaceCard({
               )
             ) : isFailed ? (
               <TriangleIcon className="size-3.5 text-error" weight="fill" />
-            ) : workspace.branch?.trim() === "__direct__" ||
-              workspace.targetBranch?.trim() === "__direct__" ? (
-              <FolderOpenIcon
-                className="size-3.5 text-sky-400"
-                weight="bold"
-              />
+            ) : workspace.branch?.trim() === '__direct__' ||
+              workspace.targetBranch?.trim() === '__direct__' ? (
+              <FolderOpenIcon className="size-3.5 text-sky-400" weight="bold" />
             ) : (
               <GitBranchIcon
                 className={cn(
-                  "size-3.5",
+                  'size-3.5',
                   !workspace.archived &&
                     (workspace.linesAdded > 0 || workspace.linesRemoved > 0) &&
-                    "text-emerald-400",
+                    'text-emerald-400'
                 )}
                 weight="bold"
               />
@@ -356,28 +357,28 @@ export function IssueWorkspaceCard({
           <span className="h-3 w-px bg-border/80 shrink-0" aria-hidden="true" />
           <Tooltip
             content={[
-              workspace.name ?? "Workspace",
-              workspace.branch?.trim() === "__direct__" ||
-              workspace.targetBranch?.trim() === "__direct__"
-                ? "Chế độ: Folder trực tiếp"
+              workspace.name ?? 'Workspace',
+              workspace.branch?.trim() === '__direct__' ||
+              workspace.targetBranch?.trim() === '__direct__'
+                ? 'Chế độ: Folder trực tiếp'
                 : workspace.branch
                   ? `Branch: ${workspace.branch}`
                   : null,
               timeAgo ? `Cập nhật: ${timeAgo}` : null,
             ]
               .filter(Boolean)
-              .join("\n")}
+              .join('\n')}
             className="max-w-xs whitespace-pre-line border border-border"
           >
             <span className="min-w-0 flex-1 truncate font-medium text-normal">
               {workspace.archived
-                ? "Workspace archived"
-                : (workspace.name ?? "Workspace")}
+                ? 'Workspace archived'
+                : (workspace.name ?? 'Workspace')}
             </span>
           </Tooltip>
           {showBasePill &&
-            (workspace.branch?.trim() === "__direct__" ||
-            workspace.targetBranch?.trim() === "__direct__" ? (
+            (workspace.branch?.trim() === '__direct__' ||
+            workspace.targetBranch?.trim() === '__direct__' ? (
               <Tooltip
                 content="Làm việc trực tiếp trên thư mục gốc (không tạo Git worktree)."
                 className="max-w-xs whitespace-pre-line border border-border"
@@ -391,19 +392,19 @@ export function IssueWorkspaceCard({
                 <Tooltip
                   content={
                     (workspace.depth ?? 0) > 0
-                      ? `Kế thừa từ ${parentLabel ?? "nhánh cha"} (${workspace.targetBranch ?? ""}). Khi Merge chuỗi sẽ gộp vào nhánh cha rồi về ${workspace.rootBranch ?? "main"}.`
+                      ? `Kế thừa từ ${parentLabel ?? 'nhánh cha'} (${workspace.targetBranch ?? ''}). Khi Merge chuỗi sẽ gộp vào nhánh cha rồi về ${workspace.rootBranch ?? 'main'}.`
                       : (workspace.childWorkspaceIds?.length ?? 0) > 0
-                        ? `Tách từ ${workspace.targetBranch ?? "main"} — đang làm nền cho ${workspace.childWorkspaceIds?.length} workspace con.`
-                        : `Nhánh độc lập tách từ ${workspace.targetBranch ?? "main"}.`
+                        ? `Tách từ ${workspace.targetBranch ?? 'main'} — đang làm nền cho ${workspace.childWorkspaceIds?.length} workspace con.`
+                        : `Nhánh độc lập tách từ ${workspace.targetBranch ?? 'main'}.`
                   }
                   className="max-w-xs whitespace-pre-line border border-border"
                 >
                   <span
                     className={cn(
-                      "shrink-0 rounded px-1 py-0.5 font-ibm-plex-mono text-[9px] font-medium border",
+                      'shrink-0 rounded px-1 py-0.5 font-ibm-plex-mono text-[9px] font-medium border',
                       (workspace.depth ?? 0) > 0
-                        ? "border-sky-500/35 bg-sky-500/10 text-sky-300"
-                        : "border-border/70 bg-secondary/60 text-low",
+                        ? 'border-sky-500/35 bg-sky-500/10 text-sky-300'
+                        : 'border-border/70 bg-secondary/60 text-low'
                     )}
                   >
                     ← {parentLabel ?? workspace.targetBranch}
@@ -414,7 +415,7 @@ export function IssueWorkspaceCard({
           {workspace.prs.length === 0 &&
             (workspace.linesAdded > 0 || workspace.linesRemoved > 0) && (
               <span className="font-ibm-plex-mono text-[10px] tabular-nums shrink-0">
-                <span className="text-success">+{workspace.linesAdded}</span>{" "}
+                <span className="text-success">+{workspace.linesAdded}</span>{' '}
                 <span className="text-error">-{workspace.linesRemoved}</span>
               </span>
             )}
@@ -436,8 +437,8 @@ export function IssueWorkspaceCard({
             <div
               className="flex min-w-0 flex-1 items-center gap-0.5"
               role="progressbar"
-              aria-label={t("cardPipeline.stagePosition", {
-                defaultValue: "Stage {{n}} / {{total}}",
+              aria-label={t('cardPipeline.stagePosition', {
+                defaultValue: 'Stage {{n}} / {{total}}',
                 n: pipelineStage,
                 total: pipelineTotal,
               })}
@@ -449,15 +450,15 @@ export function IssueWorkspaceCard({
                 <span
                   key={index}
                   className={cn(
-                    "h-1 min-w-0 flex-1 rounded-full",
-                    index < (pipelineStage ?? 0) ? "bg-brand" : "bg-border",
+                    'h-1 min-w-0 flex-1 rounded-full',
+                    index < (pipelineStage ?? 0) ? 'bg-brand' : 'bg-border'
                   )}
                 />
               ))}
             </div>
             <span className="shrink-0 font-ibm-plex-mono text-[10px] tabular-nums text-low">
-              {t("cardPipeline.stagePosition", {
-                defaultValue: "{{n}} / {{total}}",
+              {t('cardPipeline.stagePosition', {
+                defaultValue: '{{n}} / {{total}}',
                 n: pipelineStage,
                 total: pipelineTotal,
               })}
@@ -480,15 +481,15 @@ export function IssueWorkspaceCard({
           {showStatusBadge && (
             <span
               className={cn(
-                "px-1.5 py-0.5 rounded text-xs font-medium shrink-0",
+                'px-1.5 py-0.5 rounded text-xs font-medium shrink-0',
                 workspace.archived
-                  ? "bg-secondary text-low"
-                  : "bg-success/10 text-success",
+                  ? 'bg-secondary text-low'
+                  : 'bg-success/10 text-success'
               )}
             >
               {workspace.archived
-                ? t("workspaces.archived")
-                : t("workspaces.active")}
+                ? t('workspaces.archived')
+                : t('workspaces.active')}
             </span>
           )}
           {workspace.name && (
@@ -506,7 +507,7 @@ export function IssueWorkspaceCard({
               }}
               className="inline-flex items-center gap-1 rounded border border-border bg-secondary/60 px-2 py-0.5 text-[11px] font-medium text-high transition-colors hover:bg-secondary shrink-0"
             >
-              {t("buttons.open", { defaultValue: "Mở" })}
+              {t('buttons.open', { defaultValue: 'Mở' })}
               <ArrowSquareOutIcon className="size-3" aria-hidden />
             </button>
           )}
@@ -522,7 +523,7 @@ export function IssueWorkspaceCard({
                 <button
                   onClick={(e) => e.stopPropagation()}
                   className="p-0.5 rounded hover:bg-secondary transition-colors"
-                  aria-label={t("workspaces.more")}
+                  aria-label={t('workspaces.more')}
                 >
                   <DotsThreeIcon
                     className="size-icon-xs text-low"
@@ -539,7 +540,7 @@ export function IssueWorkspaceCard({
                     }}
                   >
                     <PaperPlaneTiltIcon className="size-icon-xs" />
-                    {t("workspaces.sendIssueHere")}
+                    {t('workspaces.sendIssueHere')}
                   </DropdownMenuItem>
                 )}
                 {onUnlink && (
@@ -550,7 +551,7 @@ export function IssueWorkspaceCard({
                     }}
                   >
                     <LinkBreakIcon className="size-icon-xs" />
-                    {t("workspaces.unlinkFromIssue")}
+                    {t('workspaces.unlinkFromIssue')}
                   </DropdownMenuItem>
                 )}
                 {onDelete && (
@@ -562,7 +563,7 @@ export function IssueWorkspaceCard({
                     className="text-destructive focus:text-destructive"
                   >
                     <TrashIcon className="size-icon-xs" />
-                    {t("workspaces.deleteWorkspace")}
+                    {t('workspaces.deleteWorkspace')}
                   </DropdownMenuItem>
                 )}
               </DropdownMenuContent>
@@ -605,6 +606,30 @@ export function IssueWorkspaceCard({
                 weight="fill"
               />
             )}
+
+            {!isRunning &&
+              workspace.pendingWakeupAt &&
+              !Number.isNaN(new Date(workspace.pendingWakeupAt).getTime()) && (
+                <Tooltip
+                  content={
+                    workspace.pendingWakeupReason
+                      ? `Hẹn thức dậy lúc ${new Date(workspace.pendingWakeupAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} — ${workspace.pendingWakeupReason}`
+                      : `Hẹn thức dậy lúc ${new Date(workspace.pendingWakeupAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                  }
+                  className="max-w-xs border border-border"
+                >
+                  <span className="inline-flex items-center gap-0.5 rounded border border-brand/35 bg-brand/10 px-1 py-0.5 font-ibm-plex-mono text-[10px] font-medium tabular-nums text-brand shrink-0">
+                    ⏱{' '}
+                    {new Date(workspace.pendingWakeupAt).toLocaleTimeString(
+                      [],
+                      {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      }
+                    )}
+                  </span>
+                </Tooltip>
+              )}
           </div>
 
           {hasLiveStatusIndicator && timeAgo && (
@@ -614,8 +639,8 @@ export function IssueWorkspaceCard({
           {timeAgo && (
             <span
               className={cn(
-                "whitespace-nowrap shrink-0",
-                isFailed && "text-error",
+                'whitespace-nowrap shrink-0',
+                isFailed && 'text-error'
               )}
             >
               {timeAgo}
@@ -625,7 +650,7 @@ export function IssueWorkspaceCard({
             <>
               <span className="text-low/50 shrink-0">·</span>
               <span className="whitespace-nowrap shrink-0">
-                {t("workspaces.filesChanged", {
+                {t('workspaces.filesChanged', {
                   count: workspace.filesChanged,
                 })}
               </span>
@@ -659,12 +684,12 @@ export function IssueWorkspaceCard({
                 rel="noopener noreferrer"
                 onClick={(e) => e.stopPropagation()}
                 className={cn(
-                  "flex items-center gap-half px-1.5 py-0.5 rounded text-xs font-medium transition-colors",
-                  pr.status === "merged"
-                    ? "bg-merged/10 text-merged hover:bg-merged/20"
-                    : pr.status === "closed"
-                      ? "bg-error/10 text-error hover:bg-error/20"
-                      : "bg-success/10 text-success hover:bg-success/20",
+                  'flex items-center gap-half px-1.5 py-0.5 rounded text-xs font-medium transition-colors',
+                  pr.status === 'merged'
+                    ? 'bg-merged/10 text-merged hover:bg-merged/20'
+                    : pr.status === 'closed'
+                      ? 'bg-error/10 text-error hover:bg-error/20'
+                      : 'bg-success/10 text-success hover:bg-success/20'
                 )}
               >
                 <GitPullRequestIcon className="size-icon-2xs" weight="bold" />
@@ -673,7 +698,7 @@ export function IssueWorkspaceCard({
             ))
           ) : showNoPrText ? (
             <span className="text-xs text-low whitespace-nowrap">
-              {t("kanban.noPrCreated")}
+              {t('kanban.noPrCreated')}
             </span>
           ) : null}
         </div>
@@ -687,34 +712,34 @@ export function IssueWorkspaceCreateCard({
   className,
   shouldAnimateCreateButton = false,
 }: IssueWorkspaceCreateCardProps) {
-  const { t } = useTranslation("common");
+  const { t } = useTranslation('common');
 
   return (
     <IssueWorkspaceCardContainer
-      className={cn("border border-dashed border-border", className)}
+      className={cn('border border-dashed border-border', className)}
     >
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-half min-w-0">
           <span className="px-1.5 py-0.5 rounded text-xs font-medium shrink-0 bg-secondary text-low">
-            {t("workspaces.draft")}
+            {t('workspaces.draft')}
           </span>
         </div>
       </div>
 
       <div className="flex items-center justify-between gap-base">
         <span className="text-sm text-low truncate">
-          {t("workspaces.newWorkspace")}
+          {t('workspaces.newWorkspace')}
         </span>
         <button
           type="button"
           onClick={onClick}
           disabled={!onClick}
           className={cn(
-            "shrink-0 rounded-sm px-base py-half text-cta h-cta flex items-center bg-brand-secondary text-on-brand hover:bg-brand-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed",
-            shouldAnimateCreateButton && "create-issue-attention",
+            'shrink-0 rounded-sm px-base py-half text-cta h-cta flex items-center bg-brand-secondary text-on-brand hover:bg-brand-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed',
+            shouldAnimateCreateButton && 'create-issue-attention'
           )}
         >
-          {t("buttons.create")}
+          {t('buttons.create')}
         </button>
       </div>
     </IssueWorkspaceCardContainer>

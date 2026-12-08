@@ -260,9 +260,14 @@ export function ProjectCaptainColumn({
     return issues.filter((issue) => reviewIds.has(issue.status_id)).length;
   }, [issues, statuses]);
 
-  const captainBlocked = activeWorkspaces.some(
-    (ws) => ws.id === status?.workspace_id && ws.hasPendingApproval
+  const captainWorkspace = activeWorkspaces.find(
+    (ws) => ws.id === status?.workspace_id
   );
+  const captainBlocked = Boolean(captainWorkspace?.hasPendingApproval);
+  const captainSleepingAt =
+    captainWorkspace && !captainWorkspace.isRunning
+      ? captainWorkspace.pendingWakeupAt
+      : undefined;
   const needsAttentionCount = inReviewCount + (captainBlocked ? 1 : 0);
 
   const onDockDragStart = (event: PointerEvent<HTMLElement>) => {
@@ -500,6 +505,27 @@ export function ProjectCaptainColumn({
               : status?.workspace_id
                 ? t('captain.stopped')
                 : t('captain.none')}
+            {captainSleepingAt &&
+              !Number.isNaN(new Date(captainSleepingAt).getTime()) && (
+                <span
+                  title={
+                    captainWorkspace?.pendingWakeupReason ??
+                    t('captain.sleepingUntil', {
+                      time: new Date(captainSleepingAt).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      }),
+                    })
+                  }
+                  className="inline-flex items-center gap-0.5 rounded border border-brand/35 bg-brand/10 px-1.5 py-0.5 font-ibm-plex-mono text-[11px] font-medium tabular-nums text-brand"
+                >
+                  ⏱{' '}
+                  {new Date(captainSleepingAt).toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </span>
+              )}
           </p>
         </div>
         <button

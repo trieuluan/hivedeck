@@ -1,6 +1,7 @@
 use db::models::{
     execution_process::{ExecutionProcess, ExecutionProcessStatus},
     session::Session,
+    session_wakeup::SessionWakeup,
 };
 use rmcp::{
     ErrorData, handler::server::wrapper::Parameters, model::CallToolResult, schemars, tool,
@@ -225,6 +226,27 @@ struct PendingApproval {
     timeout_at: String,
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
+struct PendingWakeupInfo {
+    id: String,
+    wake_at: String,
+    delay_seconds: i64,
+    reason: String,
+    chained_hop: i64,
+}
+
+impl From<SessionWakeup> for PendingWakeupInfo {
+    fn from(w: SessionWakeup) -> Self {
+        Self {
+            id: w.id.to_string(),
+            wake_at: w.wake_at.to_rfc3339(),
+            delay_seconds: w.delay_seconds,
+            reason: w.reason,
+            chained_hop: w.chained_hop,
+        }
+    }
+}
+
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 struct GetExecutionResponse {
     execution_id: String,
@@ -260,6 +282,11 @@ struct GetExecutionResponse {
         description = "Approvals currently blocking this execution (empty when none). A headed plan-mode agent blocks here on AskUserQuestion / ExitPlanMode; answer or approve/deny each via the respond_to_approval tool using its approval_id."
     )]
     pending_approvals: Vec<PendingApproval>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "Active scheduled wake-up for this session when the agent intentionally exited to wait until wake_at."
+    )]
+    pending_wakeup: Option<PendingWakeupInfo>,
 }
 
 #[tool_router(router = session_tools_router, vis = "pub")]
@@ -555,6 +582,17 @@ impl McpServer {
                 Err(error_result) => return Ok(Self::tool_error(error_result)),
             };
 
+        let wakeups_url = self.url(&format!(
+            "/api/sessions/{}/wakeups",
+            execution_process.session_id
+        ));
+        let pending_wakeup = self
+            .send_json::<super::wakeups::SessionWakeupsWire>(self.client.get(&wakeups_url))
+            .await
+            .ok()
+            .and_then(|w| w.pending)
+            .map(PendingWakeupInfo::from);
+
         Self::success(&GetExecutionResponse {
             execution_id: execution_process.id.to_string(),
             session_id: execution_process.session_id.to_string(),
@@ -571,6 +609,7 @@ impl McpServer {
                 .flatten(),
             claude_transcript_path: expose_headed.then_some(progress.transcript_path).flatten(),
             pending_approvals,
+            pending_wakeup,
         })
     }
 }
@@ -1034,6 +1073,7 @@ mod tests {
             claude_transcript_path: Some("/tmp/transcript.jsonl".to_string()),
             pending_approvals: vec![pending_approval],
             latest_session_execution_id: None,
+            pending_wakeup: None,
         };
 
         let value = serde_json::to_value(&headed).unwrap();
@@ -1067,6 +1107,7 @@ mod tests {
             claude_transcript_path: None,
             pending_approvals: vec![],
             latest_session_execution_id: None,
+            pending_wakeup: None,
         };
         let value = serde_json::to_value(&unheaded).unwrap();
         let obj = value.as_object().unwrap();

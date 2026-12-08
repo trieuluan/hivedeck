@@ -81,7 +81,9 @@ import {
 import {
   autoTickBody,
   isAutoTickMessage,
+  isScheduledWakeupMessage,
   isStartupTick,
+  parseScheduledWakeupSummary,
 } from '../model/autoTick';
 import { useAppNavigation } from '@/shared/hooks/useAppNavigation';
 import { ChatScriptEntry } from '@vibe/ui/components/ChatScriptEntry';
@@ -176,8 +178,45 @@ function getToolSummary(
       return t('conversation.toolSummary.todoOperation', {
         operation: action_type.operation,
       });
-    case 'tool':
+    case 'tool': {
+      const normalizedTool = (action_type.tool_name || tool_name || '')
+        .split('__')
+        .pop()
+        ?.toLowerCase();
+      const args =
+        action_type.arguments &&
+        typeof action_type.arguments === 'object' &&
+        !Array.isArray(action_type.arguments)
+          ? (action_type.arguments as Record<string, unknown>)
+          : null;
+      if (normalizedTool === 'schedule_wakeup') {
+        const wakeAt =
+          typeof args?.wake_at === 'string' ? args.wake_at.trim() : null;
+        const delaySec =
+          typeof args?.delay_seconds === 'number' ? args.delay_seconds : null;
+        const reason =
+          typeof args?.reason === 'string' ? args.reason.trim() : null;
+        const when = wakeAt
+          ? wakeAt
+          : delaySec != null
+            ? `+${Math.round(delaySec)}s`
+            : '';
+        return [
+          '⏱ schedule_wakeup',
+          when ? `· ${when}` : '',
+          reason ? `— ${reason}` : '',
+        ]
+          .filter(Boolean)
+          .join(' ');
+      }
+      if (normalizedTool === 'cancel_wakeup') {
+        return '⏱ cancel_wakeup';
+      }
+      if (normalizedTool === 'list_wakeups') {
+        return '⏱ list_wakeups';
+      }
       return tool_name || t('conversation.tool');
+    }
     case 'other':
       return action_type.description || tool_name || t('conversation.tool');
     default:
@@ -1514,6 +1553,35 @@ function UserMessageEntry({
   const canEdit = canShowActions && executorCanFork;
   // Only show reset if we have a process ID, not in edit mode, and not pending
   const canReset = canEdit && canResetProcess(executionProcessId);
+
+  // Backend-scheduled session wake-ups: compact system divider, not an owner message.
+  if (isScheduledWakeupMessage(content)) {
+    const parsed = parseScheduledWakeupSummary(content);
+    const time =
+      parsed.targetTime ??
+      (timestamp
+        ? new Date(timestamp).toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          })
+        : null);
+    const label = time
+      ? t('chatWakeup.labelAt', { time, reason: parsed.reason })
+      : t('chatWakeup.labelWithReason', { reason: parsed.reason });
+    const summaryLabel = parsed.hopLabel
+      ? `⚡ ${label} (${parsed.hopLabel})`
+      : `⚡ ${label}`;
+    return (
+      <ChatSystemMessage
+        content={
+          tickExpanded ? `${summaryLabel}\n\n${parsed.body}` : summaryLabel
+        }
+        expanded={tickExpanded}
+        onToggle={toggleTick}
+      />
+    );
+  }
 
   // The captain's automatic ticks: one quiet line, not a message from you.
   if (isAutoTickMessage(content)) {

@@ -843,6 +843,10 @@
     "startup": "Captain started · reading the board",
     "startupAt": "Captain started · reading the board · {{time}}"
   },
+  "chatWakeup": {
+    "labelWithReason": "Scheduled wake-up · {{reason}}",
+    "labelAt": "Scheduled wake-up · {{time}} · {{reason}}"
+  },
   "attentionInbox": {
     "title": "Waiting on you",
     "empty": "Nothing needs you right now.",

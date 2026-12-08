@@ -113,6 +113,8 @@ export function IssueWorkspacesSectionContainer({
         latestProcessCompletedAt: localWorkspace?.latestProcessCompletedAt,
         latestProcessStartedAt: localWorkspace?.latestProcessStartedAt,
         latestProcessStatus: localWorkspace?.latestProcessStatus,
+        pendingWakeupAt: localWorkspace?.pendingWakeupAt,
+        pendingWakeupReason: localWorkspace?.pendingWakeupReason,
       };
     });
   }, [issueId, getWorkspacesForIssue, pullRequests, localWorkspacesById]);

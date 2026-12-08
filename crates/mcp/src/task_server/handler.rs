@@ -30,6 +30,9 @@ impl ServerHandler for McpServer {
             McpMode::Memory => {
                 "A scoped HiveKanban Project Memory MCP server exposing only search_memories and propose_memory for crew agents."
             }
+            McpMode::Wakeup => {
+                "A scoped HiveKanban Scheduled Wake-up MCP server exposing schedule_wakeup, list_wakeups, and cancel_wakeup for this workspace."
+            }
         };
         let mut instruction = format!(
             "{} Use list/read tools first when you need IDs or current state. TOOLS: {}.",

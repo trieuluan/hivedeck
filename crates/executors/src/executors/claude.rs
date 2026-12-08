@@ -1790,7 +1790,15 @@ impl ClaudeLogProcessor {
         let tool_name = tool_data.get_name().to_string();
         let action_type = Self::extract_action_type(tool_data, worktree_path);
         let content = Self::generate_concise_content(tool_data, &action_type, worktree_path);
-        let entry = Self::tool_use_entry(tool_name.clone(), action_type, status, content.clone());
+        let mut entry =
+            Self::tool_use_entry(tool_name.clone(), action_type, status, content.clone());
+        if let ClaudeToolData::Bash {
+            timeout: Some(timeout_ms),
+            ..
+        } = tool_data
+        {
+            entry.metadata = Some(serde_json::json!({ "timeout": timeout_ms }));
+        }
         (entry, tool_name, content)
     }
 
@@ -2335,6 +2343,22 @@ impl ClaudeLogProcessor {
                         };
                         let idx = entry_index_provider.next();
                         patches.push(ConversationPatch::add_normalized_entry(idx, entry));
+                    }
+                    Some("hivekanban_bg_wait") => {
+                        let content =
+                            summary.clone().or(description.clone()).unwrap_or_else(|| {
+                                "Waiting for 1 background task(s) to finish".to_string()
+                            });
+                        let idx = entry_index_provider.next();
+                        patches.push(ConversationPatch::add_normalized_entry(
+                            idx,
+                            NormalizedEntry {
+                                timestamp: None,
+                                entry_type: NormalizedEntryType::SystemMessage,
+                                content,
+                                metadata: None,
+                            },
+                        ));
                     }
                     // Other system events (thinking_tokens, notification, …)
                     // carry nothing the owner can act on; showing them as
@@ -3895,6 +3919,8 @@ pub enum ClaudeToolData {
         description: Option<String>,
         #[serde(default)]
         run_in_background: Option<bool>,
+        #[serde(default)]
+        timeout: Option<u64>,
     },
     #[serde(rename = "Grep", alias = "grep")]
     Grep {
@@ -5195,6 +5221,58 @@ mod tests {
             }
             other => panic!("unexpected entry: {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn test_bg_wait_system_event_emits_background_wait_message() {
+        use workspace_utils::msg_store::MsgStore;
+
+        let executor = ClaudeCode {
+            claude_code_router: Some(false),
+            plan: None,
+            approvals: None,
+            model: None,
+            effort: None,
+            agent: None,
+            append_prompt: AppendPrompt::default(),
+            dangerously_skip_permissions: None,
+            cmd: crate::command::CmdOverrides {
+                base_command_override: None,
+                additional_params: None,
+                env: None,
+            },
+            approvals_service: None,
+            disable_api_key: None,
+        };
+        let msg_store = Arc::new(MsgStore::new());
+        let current_dir = std::path::PathBuf::from("/tmp/test-worktree");
+
+        msg_store.push_stdout(format!(
+            "{}\n",
+            r#"{"type":"system","subtype":"hivekanban_bg_wait","summary":"Waiting for 1 background task(s) to finish"}"#
+        ));
+        msg_store.push_finished();
+
+        for handle in executor.normalize_logs(msg_store.clone(), &current_dir) {
+            handle.await.unwrap();
+        }
+
+        let entries: Vec<NormalizedEntry> = msg_store
+            .get_history()
+            .into_iter()
+            .filter_map(|msg| match msg {
+                workspace_utils::log_msg::LogMsg::JsonPatch(patch) => {
+                    crate::logs::utils::patch::extract_normalized_entry_from_patch(&patch)
+                        .map(|(_, entry)| entry)
+                }
+                _ => None,
+            })
+            .collect();
+
+        assert!(entries.iter().any(|e| {
+            matches!(e.entry_type, NormalizedEntryType::SystemMessage)
+                && e.content == "Waiting for 1 background task(s) to finish"
+        }));
     }
 
     #[test]

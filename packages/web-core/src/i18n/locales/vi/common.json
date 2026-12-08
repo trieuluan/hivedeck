@@ -848,6 +848,10 @@
     "startup": "Thuyền trưởng khởi động · đọc bảng",
     "startupAt": "Thuyền trưởng khởi động · đọc bảng · {{time}}"
   },
+  "chatWakeup": {
+    "labelWithReason": "Tự động thức dậy theo hẹn · {{reason}}",
+    "labelAt": "Tự động thức dậy theo hẹn · {{time}} · {{reason}}"
+  },
   "attentionInbox": {
     "title": "Đang chờ bạn",
     "empty": "Hiện không có gì cần bạn xử lý.",

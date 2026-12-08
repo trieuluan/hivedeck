@@ -83,6 +83,7 @@ import {
   type GitActionApprovalInfo,
   type SessionChatBoxEditorRenderProps,
 } from '@vibe/ui/components/SessionChatBox';
+import { ScheduledWakeupBanner } from '@vibe/ui/components/ScheduledWakeupBanner';
 import { ModelSelectorContainer } from '@/shared/components/ModelSelectorContainer';
 import {
   useWorkspacePanelState,
@@ -104,11 +105,15 @@ import { useActionVisibilityContext } from '@/shared/hooks/useActionVisibilityCo
 import { PrCommentsDialog } from '@/shared/dialogs/tasks/PrCommentsDialog';
 import type { NormalizedComment } from '@vibe/ui/components/pr-comment-node';
 import { useAppNavigation } from '@/shared/hooks/useAppNavigation';
-import { sessionsApi, executionProcessesApi } from '@/shared/lib/api';
+import {
+  sessionsApi,
+  executionProcessesApi,
+  wakeupsApi,
+} from '@/shared/lib/api';
 import { getInteractiveConfig } from '@/shared/lib/interactive';
 import { RenameSessionDialog } from '@vibe/ui/components/RenameSessionDialog';
 import type { TurnNavigationItem } from '@vibe/ui/components/TurnNavigationPopup';
-import { isAutoTickMessage } from '../model/autoTick';
+import { isAutoTickMessage, isScheduledWakeupMessage } from '../model/autoTick';
 import { useWorkspaces } from '@/shared/hooks/useWorkspaces';
 import { useWorkspacesContext } from '@/shared/hooks/useWorkspacesContext';
 
@@ -337,8 +342,9 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
         (entry) =>
           entry.type === 'NORMALIZED_ENTRY' &&
           entry.content.entry_type.type === 'user_message' &&
-          // The captain's automatic ticks are not the owner's messages.
-          !isAutoTickMessage(entry.content.content)
+          // The captain's automatic ticks and scheduled wake-ups are not the owner's messages.
+          !isAutoTickMessage(entry.content.content) &&
+          !isScheduledWakeupMessage(entry.content.content)
       )
       .map((entry) => {
         turnNumber++;
@@ -1818,6 +1824,63 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
         : 'headed-busy'
       : status;
 
+  const { data: sessionWakeups } = useQuery({
+    queryKey: ['session-wakeups', sessionId],
+    queryFn: () => wakeupsApi.listForSession(sessionId!),
+    enabled: Boolean(sessionId),
+    refetchInterval: 15_000,
+  });
+  const pendingWakeup = sessionWakeups?.pending ?? null;
+
+  const prevEffectiveStatusRef = useRef<ExecutionStatus>(effectiveStatus);
+  useEffect(() => {
+    const prev = prevEffectiveStatusRef.current;
+    prevEffectiveStatusRef.current = effectiveStatus;
+    if (sessionId && prev !== 'idle' && effectiveStatus === 'idle') {
+      void queryClient.invalidateQueries({
+        queryKey: ['session-wakeups', sessionId],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: workspaceSummaryKeys.all,
+      });
+    }
+  }, [effectiveStatus, sessionId, queryClient]);
+
+  const [isFiringWakeup, setIsFiringWakeup] = useState(false);
+  const [isCancellingWakeup, setIsCancellingWakeup] = useState(false);
+
+  const handleFireWakeupNow = useCallback(async () => {
+    if (!pendingWakeup || isFiringWakeup) return;
+    setIsFiringWakeup(true);
+    try {
+      await wakeupsApi.fireNow(pendingWakeup.id);
+      await queryClient.invalidateQueries({
+        queryKey: ['session-wakeups', sessionId],
+      });
+      await queryClient.invalidateQueries({
+        queryKey: workspaceSummaryKeys.all,
+      });
+    } finally {
+      setIsFiringWakeup(false);
+    }
+  }, [pendingWakeup, isFiringWakeup, queryClient, sessionId]);
+
+  const handleCancelWakeup = useCallback(async () => {
+    if (!pendingWakeup || isCancellingWakeup) return;
+    setIsCancellingWakeup(true);
+    try {
+      await wakeupsApi.cancel(pendingWakeup.id);
+      await queryClient.invalidateQueries({
+        queryKey: ['session-wakeups', sessionId],
+      });
+      await queryClient.invalidateQueries({
+        queryKey: workspaceSummaryKeys.all,
+      });
+    } finally {
+      setIsCancellingWakeup(false);
+    }
+  }, [pendingWakeup, isCancellingWakeup, queryClient, sessionId]);
+
   // During loading, render with empty editor to preserve container UI
   // In approval mode, don't show queued message - it's for follow-up, not approval response
   const editorValue = useMemo(() => {
@@ -2203,13 +2266,41 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
       </div>
     ) : undefined;
 
+  const scheduledWakeupBanner = pendingWakeup ? (
+    <ScheduledWakeupBanner
+      wakeAt={pendingWakeup.wake_at}
+      scheduledAt={pendingWakeup.scheduled_at}
+      delaySeconds={Number(pendingWakeup.delay_seconds)}
+      reason={pendingWakeup.reason}
+      chainedHop={Number(pendingWakeup.chained_hop)}
+      isSessionIdle={effectiveStatus === 'idle'}
+      isFiring={isFiringWakeup}
+      isCancelling={isCancellingWakeup}
+      onFireNow={() => {
+        void handleFireWakeupNow();
+      }}
+      onCancel={() => {
+        void handleCancelWakeup();
+      }}
+      isVietnamese={isVi}
+    />
+  ) : undefined;
+
+  const combinedTopBanner =
+    scheduledWakeupBanner || learnedMemoryBanner ? (
+      <>
+        {scheduledWakeupBanner}
+        {learnedMemoryBanner}
+      </>
+    ) : undefined;
+
   return (
     <>
       <SessionChatBox<BaseCodingAgent>
         isCaptain={isCaptain}
         composerLocked={isBaseLocked}
         composerLockBanner={baseGuardBanner}
-        topBanner={learnedMemoryBanner}
+        topBanner={combinedTopBanner}
         status={effectiveStatus}
         activity={agentActivity}
         animateRunningOutline={animateRunningOutline}
