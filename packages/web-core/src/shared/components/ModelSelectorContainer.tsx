@@ -11,7 +11,11 @@ import {
   type Icon,
 } from '@phosphor-icons/react';
 import { BaseCodingAgent, PermissionPolicy } from 'shared/types';
-import type { ExecutorConfig, ModelInfo } from 'shared/types';
+import type {
+  ExecutorConfig,
+  ModelInfo,
+  ModelSelectorConfig,
+} from 'shared/types';
 import { toPrettyCase } from '@/shared/lib/string';
 import { cn } from '@/shared/lib/utils';
 import { useUniversalPlanStore } from '@/shared/stores/useUniversalPlanStore';
@@ -49,6 +53,281 @@ import {
   DropdownMenuTriggerButton,
 } from '@vibe/ui/components/Dropdown';
 
+interface ResolveModelSelectorStateParams {
+  agent: BaseCodingAgent | null;
+  presets: string[];
+  selectedPreset: string | null;
+  executorConfig: ExecutorConfig | null;
+  presetOptions: ExecutorConfig | null | undefined;
+  baseConfig: ModelSelectorConfig | null;
+  loadingModels: boolean;
+  recentReasoningByModel: Record<string, string> | null;
+  isStoredPlan: boolean;
+  issuePlanFirstActive?: boolean;
+}
+
+function resolveModelSelectorState({
+  agent,
+  presets,
+  selectedPreset,
+  executorConfig,
+  presetOptions,
+  baseConfig,
+  loadingModels,
+  recentReasoningByModel,
+  isStoredPlan,
+  issuePlanFirstActive = false,
+}: ResolveModelSelectorStateParams) {
+  const resolvedPreset =
+    selectedPreset ??
+    (presets.includes('DEFAULT') ? 'DEFAULT' : (presets[0] ?? null));
+
+  const config = appendPresetModel(baseConfig, presetOptions?.model_id);
+  const availableProviderIds = config?.providers.map((item) => item.id) ?? [];
+  const hasProviders = availableProviderIds.length > 0;
+  const providerIdMap = new Map(
+    availableProviderIds.map((id) => [id.toLowerCase(), id])
+  );
+  const resolveProviderId = (value?: string | null) =>
+    value ? (providerIdMap.get(value.toLowerCase()) ?? null) : null;
+
+  const { providerId: configProviderId, modelId: configModelId } = parseModelId(
+    executorConfig?.model_id,
+    hasProviders
+  );
+  const fallbackProviderId = availableProviderIds[0] ?? null;
+  const resolvedConfigProviderId = resolveProviderId(configProviderId);
+
+  const { providerId: presetProviderId, modelId: presetModelId } = parseModelId(
+    presetOptions?.model_id,
+    hasProviders
+  );
+  const resolvedPresetProviderId = resolveProviderId(presetProviderId);
+
+  const hasDefaultModel = Boolean(config?.default_model);
+  const selectedProviderId =
+    resolvedConfigProviderId ??
+    resolvedPresetProviderId ??
+    (hasDefaultModel ? fallbackProviderId : null);
+
+  const defaultModelId = config
+    ? resolveDefaultModelId(
+        config.models,
+        selectedProviderId,
+        config.default_model,
+        hasProviders
+      )
+    : null;
+
+  const presetModelMatchesProvider =
+    !selectedProviderId ||
+    !resolvedPresetProviderId ||
+    resolvedPresetProviderId === selectedProviderId;
+  const resolvedPresetModelId = presetModelMatchesProvider
+    ? presetModelId
+    : null;
+
+  const selectedModelId = (() => {
+    const candidate = configModelId ?? resolvedPresetModelId ?? defaultModelId;
+    if (!candidate || !config || !selectedProviderId) return candidate;
+    const hasMatch = isModelAvailable(config, selectedProviderId, candidate);
+    return hasMatch
+      ? candidate
+      : resolveDefaultModelId(
+          config.models,
+          selectedProviderId,
+          config.default_model,
+          hasProviders
+        );
+  })();
+
+  const selectedModel = config
+    ? getSelectedModel(config.models, selectedProviderId, selectedModelId)
+    : null;
+
+  let recentReasoningId: string | null = null;
+  if (selectedModel && recentReasoningByModel) {
+    const key = selectedModel.provider_id
+      ? `${selectedModel.provider_id}/${selectedModel.id}`
+      : selectedModel.id;
+    const keyLower = key.toLowerCase();
+    for (const [k, v] of Object.entries(recentReasoningByModel)) {
+      if (
+        k.toLowerCase() === keyLower &&
+        selectedModel.reasoning_options.some((o) => o.id === v)
+      ) {
+        recentReasoningId = v;
+        break;
+      }
+    }
+  }
+
+  const selectedReasoningId =
+    executorConfig?.reasoning_id ??
+    (resolvedPresetModelId && selectedModelId === resolvedPresetModelId
+      ? (presetOptions?.reasoning_id ?? null)
+      : null) ??
+    recentReasoningId ??
+    resolveDefaultReasoningId(selectedModel?.reasoning_options ?? []);
+
+  const defaultAgentId =
+    config?.agents.find((entry) => entry.is_default)?.id ?? null;
+
+  const selectedAgentId =
+    executorConfig?.agent_id !== undefined
+      ? executorConfig.agent_id
+      : (presetOptions?.agent_id ?? defaultAgentId);
+
+  const supportsNativePlan = executorSupportsNativePlanPolicy(agent);
+  const supportsPermissions = (config?.permissions.length ?? 0) > 0;
+  const basePermissionPolicy = supportsPermissions
+    ? (presetOptions?.permission_policy ?? config?.permissions[0] ?? null)
+    : null;
+  const rawPermissionPolicy = supportsPermissions
+    ? (executorConfig?.permission_policy ?? basePermissionPolicy)
+    : !config || loadingModels
+      ? (executorConfig?.permission_policy ??
+        presetOptions?.permission_policy ??
+        null)
+      : null;
+
+  const isPlanActive =
+    rawPermissionPolicy === PermissionPolicy.PLAN ||
+    executorConfig?.permission_policy === PermissionPolicy.PLAN ||
+    presetOptions?.permission_policy === PermissionPolicy.PLAN ||
+    (!supportsNativePlan && selectedPreset === 'PLAN') ||
+    Boolean(issuePlanFirstActive) ||
+    isStoredPlan;
+  const permissionPolicy = isPlanActive
+    ? PermissionPolicy.PLAN
+    : rawPermissionPolicy;
+
+  const displaySelectedModel =
+    config && (loadingModels || config.models.length > 0)
+      ? getSelectedModel(config.models, selectedProviderId, selectedModelId)
+      : null;
+
+  return {
+    resolvedPreset,
+    config,
+    selectedProviderId,
+    selectedModelId,
+    configModelId,
+    resolvedPresetModelId,
+    selectedModel,
+    displaySelectedModel,
+    selectedReasoningId,
+    selectedAgentId,
+    supportsNativePlan,
+    supportsPermissions,
+    rawPermissionPolicy,
+    permissionPolicy,
+  };
+}
+
+export interface ModelSelectorSummaryState {
+  label: string;
+  policy: PermissionPolicy | null;
+  discovery: ReturnType<typeof useModelSelectorConfig>;
+}
+
+interface UseModelSelectorSummaryParams {
+  agent: BaseCodingAgent | null;
+  workspaceId: string | undefined;
+  sessionId?: string;
+  presets: string[];
+  selectedPreset: string | null;
+  executorConfig: ExecutorConfig | null;
+  presetOptions: ExecutorConfig | null | undefined;
+  issuePlanFirstActive?: boolean;
+  enabled?: boolean;
+}
+
+/**
+ * Computes the closed trigger pill summary (CLI + Model + Thinking + Plan/Ask policy)
+ * outside `<PopoverContent>` so it renders immediately on initial page load without
+ * requiring the user to open the popover first, and shares the live discovery stream.
+ */
+export function useModelSelectorSummary({
+  agent,
+  workspaceId,
+  sessionId,
+  presets,
+  selectedPreset,
+  executorConfig,
+  presetOptions,
+  issuePlanFirstActive = false,
+  enabled = true,
+}: UseModelSelectorSummaryParams): ModelSelectorSummaryState {
+  const { t } = useTranslation('common');
+  const { profiles } = useUserSystem();
+  const discovery = useModelSelectorConfig(enabled ? agent : null, {
+    workspaceId: sessionId ? workspaceId : undefined,
+    sessionId,
+  });
+  const isStoredPlan = useUniversalPlanStore((s) =>
+    workspaceId ? Boolean(s.planModeByWorkspace[workspaceId]) : false
+  );
+  const recentReasoningByModel = getRecentReasoningByModel(profiles, agent);
+
+  const resolved = useMemo(
+    () =>
+      resolveModelSelectorState({
+        agent,
+        presets,
+        selectedPreset,
+        executorConfig,
+        presetOptions,
+        baseConfig: discovery.config,
+        loadingModels: discovery.loadingModels,
+        recentReasoningByModel,
+        isStoredPlan,
+        issuePlanFirstActive,
+      }),
+    [
+      agent,
+      presets,
+      selectedPreset,
+      executorConfig,
+      presetOptions,
+      discovery.config,
+      discovery.loadingModels,
+      recentReasoningByModel,
+      isStoredPlan,
+      issuePlanFirstActive,
+    ]
+  );
+
+  const label = useMemo(() => {
+    const cliName = agent ? toPrettyCase(agent) : null;
+    const hasModels = (resolved.config?.models.length ?? 0) > 0;
+    const explicitFallbackModel =
+      resolved.configModelId ?? resolved.resolvedPresetModelId ?? null;
+    const modelLabelBase =
+      discovery.loadingModels && !hasModels
+        ? explicitFallbackModel
+        : (resolved.displaySelectedModel?.name ??
+          resolved.selectedModelId ??
+          t('modelSelector.default'));
+    const reasoningLabel = resolved.displaySelectedModel
+      ? getReasoningLabel(
+          resolved.displaySelectedModel.reasoning_options,
+          resolved.selectedReasoningId
+        )
+      : null;
+
+    return [cliName, modelLabelBase, reasoningLabel]
+      .filter(Boolean)
+      .join(' · ');
+  }, [agent, discovery.loadingModels, resolved, t]);
+
+  return {
+    label,
+    policy: resolved.permissionPolicy,
+    discovery,
+  };
+}
+
 interface ModelSelectorContainerProps {
   agent: BaseCodingAgent | null;
   workspaceId: string | undefined;
@@ -66,10 +345,7 @@ interface ModelSelectorContainerProps {
   showAgentBadge?: boolean;
   issuePlanFirstActive?: boolean;
   onIssuePlanFirstChange?: (enabled: boolean) => void;
-  onSummaryChange?: (summary: {
-    label: string;
-    policy: PermissionPolicy | null;
-  }) => void;
+  externalDiscovery?: ReturnType<typeof useModelSelectorConfig>;
 }
 
 export function ModelSelectorContainer({
@@ -87,7 +363,7 @@ export function ModelSelectorContainer({
   showAgentBadge = false,
   issuePlanFirstActive = false,
   onIssuePlanFirstChange,
-  onSummaryChange,
+  externalDiscovery,
 }: ModelSelectorContainerProps) {
   const { t } = useTranslation('common');
   const { theme } = useTheme();
@@ -144,18 +420,18 @@ export function ModelSelectorContainer({
     },
   };
 
-  const resolvedPreset =
-    selectedPreset ??
-    (presets.includes('DEFAULT') ? 'DEFAULT' : (presets[0] ?? null));
-
+  const fallbackDiscovery = useModelSelectorConfig(
+    externalDiscovery ? null : agent,
+    {
+      workspaceId: sessionId ? workspaceId : undefined,
+      sessionId,
+    }
+  );
   const {
-    config: streamConfig,
+    config: baseConfig,
     loadingModels,
     error: streamError,
-  } = useModelSelectorConfig(agent, {
-    workspaceId: sessionId ? workspaceId : undefined,
-    sessionId,
-  });
+  } = externalDiscovery ?? fallbackDiscovery;
 
   useEffect(() => {
     if (streamError) {
@@ -163,116 +439,7 @@ export function ModelSelectorContainer({
     }
   }, [streamError]);
 
-  const baseConfig = streamConfig;
-  const config = appendPresetModel(baseConfig, presetOptions?.model_id);
-
-  const availableProviderIds = useMemo(
-    () => config?.providers.map((item) => item.id) ?? [],
-    [config?.providers]
-  );
-  const hasProviders = availableProviderIds.length > 0;
-  const providerIdMap = useMemo(
-    () => new Map(availableProviderIds.map((id) => [id.toLowerCase(), id])),
-    [availableProviderIds]
-  );
-  const resolveProviderId = (value?: string | null) =>
-    value ? (providerIdMap.get(value.toLowerCase()) ?? null) : null;
-
-  const { providerId: configProviderId, modelId: configModelId } = useMemo(
-    () => parseModelId(executorConfig?.model_id, hasProviders),
-    [executorConfig?.model_id, hasProviders]
-  );
-
-  const fallbackProviderId = availableProviderIds[0] ?? null;
-  const resolvedConfigProviderId = resolveProviderId(configProviderId);
-
-  const { providerId: presetProviderId } = useMemo(
-    () => parseModelId(presetOptions?.model_id, hasProviders),
-    [presetOptions?.model_id, hasProviders]
-  );
-  const resolvedPresetProviderId = resolveProviderId(presetProviderId);
-
-  const hasDefaultModel = Boolean(config?.default_model);
-  const selectedProviderId =
-    resolvedConfigProviderId ??
-    resolvedPresetProviderId ??
-    (hasDefaultModel ? fallbackProviderId : null);
-
-  const defaultModelId = config
-    ? resolveDefaultModelId(
-        config.models,
-        selectedProviderId,
-        config.default_model,
-        hasProviders
-      )
-    : null;
-
-  const { modelId: presetModelId } = useMemo(
-    () => parseModelId(presetOptions?.model_id, hasProviders),
-    [presetOptions?.model_id, hasProviders]
-  );
-
-  const presetModelMatchesProvider =
-    !selectedProviderId ||
-    !resolvedPresetProviderId ||
-    resolvedPresetProviderId === selectedProviderId;
-  const resolvedPresetModelId = presetModelMatchesProvider
-    ? presetModelId
-    : null;
-
-  const selectedModelId = (() => {
-    const candidate = configModelId ?? resolvedPresetModelId ?? defaultModelId;
-    if (!candidate || !config || !selectedProviderId) return candidate;
-    const hasMatch = isModelAvailable(config, selectedProviderId, candidate);
-    return hasMatch
-      ? candidate
-      : resolveDefaultModelId(
-          config.models,
-          selectedProviderId,
-          config.default_model,
-          hasProviders
-        );
-  })();
-
-  const selectedModel = config
-    ? getSelectedModel(config.models, selectedProviderId, selectedModelId)
-    : null;
-
   const recentReasoningByModel = getRecentReasoningByModel(profiles, agent);
-
-  const presetReasoningId =
-    resolvedPresetModelId && selectedModelId === resolvedPresetModelId
-      ? (presetOptions?.reasoning_id ?? null)
-      : null;
-
-  const recentReasoningId = useMemo(() => {
-    if (!selectedModel || !recentReasoningByModel) return null;
-    const key = selectedModel.provider_id
-      ? `${selectedModel.provider_id}/${selectedModel.id}`
-      : selectedModel.id;
-    const keyLower = key.toLowerCase();
-    for (const [k, v] of Object.entries(recentReasoningByModel)) {
-      if (k.toLowerCase() === keyLower) {
-        if (selectedModel.reasoning_options.some((o) => o.id === v)) return v;
-      }
-    }
-    return null;
-  }, [selectedModel, recentReasoningByModel]);
-
-  const selectedReasoningId =
-    executorConfig?.reasoning_id ??
-    presetReasoningId ??
-    recentReasoningId ??
-    resolveDefaultReasoningId(selectedModel?.reasoning_options ?? []);
-
-  const defaultAgentId =
-    config?.agents.find((entry) => entry.is_default)?.id ?? null;
-
-  const selectedAgentId =
-    executorConfig?.agent_id !== undefined
-      ? executorConfig.agent_id
-      : (presetOptions?.agent_id ?? defaultAgentId);
-
   const isStoredPlan = useUniversalPlanStore((s) =>
     workspaceId ? Boolean(s.planModeByWorkspace[workspaceId]) : false
   );
@@ -280,24 +447,46 @@ export function ModelSelectorContainer({
     workspaceId ? s.previousPolicyByWorkspace[workspaceId] : undefined
   );
   const setPlanMode = useUniversalPlanStore((s) => s.setPlanMode);
-  const supportsNativePlan = executorSupportsNativePlanPolicy(agent);
 
-  const supportsPermissions = (config?.permissions.length ?? 0) > 0;
-
-  const basePermissionPolicy = supportsPermissions
-    ? (presetOptions?.permission_policy ?? config?.permissions[0] ?? null)
-    : null;
-  const rawPermissionPolicy = supportsPermissions
-    ? (executorConfig?.permission_policy ?? basePermissionPolicy)
-    : null;
-  const isPlanActive =
-    rawPermissionPolicy === PermissionPolicy.PLAN ||
-    (!supportsNativePlan && selectedPreset === 'PLAN') ||
-    Boolean(issuePlanFirstActive) ||
-    isStoredPlan;
-  const permissionPolicy = isPlanActive
-    ? PermissionPolicy.PLAN
-    : rawPermissionPolicy;
+  const {
+    resolvedPreset,
+    config,
+    selectedProviderId,
+    selectedModelId,
+    displaySelectedModel,
+    selectedReasoningId,
+    selectedAgentId,
+    supportsNativePlan,
+    supportsPermissions,
+    rawPermissionPolicy,
+    permissionPolicy,
+  } = useMemo(
+    () =>
+      resolveModelSelectorState({
+        agent,
+        presets,
+        selectedPreset,
+        executorConfig,
+        presetOptions,
+        baseConfig,
+        loadingModels,
+        recentReasoningByModel,
+        isStoredPlan,
+        issuePlanFirstActive,
+      }),
+    [
+      agent,
+      presets,
+      selectedPreset,
+      executorConfig,
+      presetOptions,
+      baseConfig,
+      loadingModels,
+      recentReasoningByModel,
+      isStoredPlan,
+      issuePlanFirstActive,
+    ]
+  );
 
   // LRU persistence (on popover close)
 
@@ -489,10 +678,6 @@ export function ModelSelectorContainer({
     ? toPrettyCase(resolvedPreset)
     : defaultLabel;
 
-  const displaySelectedModel =
-    config && (loadingModels || config.models.length > 0)
-      ? getSelectedModel(config.models, selectedProviderId, selectedModelId)
-      : null;
   const computedReasoningLabel = displaySelectedModel
     ? getReasoningLabel(
         displaySelectedModel.reasoning_options,
@@ -502,19 +687,6 @@ export function ModelSelectorContainer({
   const computedModelLabelBase = loadingModels
     ? loadingLabel
     : (displaySelectedModel?.name ?? selectedModelId ?? defaultLabel);
-  const computedSummaryLabel = useMemo(() => {
-    const cliName = agent ? toPrettyCase(agent) : null;
-    return [cliName, computedModelLabelBase, computedReasoningLabel]
-      .filter(Boolean)
-      .join(' · ');
-  }, [agent, computedModelLabelBase, computedReasoningLabel]);
-
-  useEffect(() => {
-    onSummaryChange?.({
-      label: computedSummaryLabel,
-      policy: permissionPolicy,
-    });
-  }, [computedSummaryLabel, onSummaryChange, permissionPolicy]);
 
   if (!config) {
     return (

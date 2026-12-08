@@ -84,7 +84,10 @@ import {
   type SessionChatBoxEditorRenderProps,
 } from '@vibe/ui/components/SessionChatBox';
 import { ScheduledWakeupBanner } from '@vibe/ui/components/ScheduledWakeupBanner';
-import { ModelSelectorContainer } from '@/shared/components/ModelSelectorContainer';
+import {
+  ModelSelectorContainer,
+  useModelSelectorSummary,
+} from '@/shared/components/ModelSelectorContainer';
 import {
   useWorkspacePanelState,
   RIGHT_MAIN_PANEL_MODES,
@@ -1572,11 +1575,6 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     onScrollToBottom,
   ]);
 
-  const [selectorSummary, setSelectorSummary] = useState<{
-    label: string;
-    policy: PermissionPolicy | null;
-  } | null>(null);
-
   // Approve and immediately execute the reviewed plan from Right Workbench / Chat
   useEffect(() => {
     if (!workspaceId || isCaptain) return;
@@ -1984,6 +1982,18 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     [config?.send_message_shortcut, isCaptain, sessionId, workspaceId]
   );
 
+  const selectorSummary = useModelSelectorSummary({
+    agent: mode === 'placeholder' ? null : effectiveExecutor,
+    workspaceId,
+    sessionId,
+    presets: variantOptions,
+    selectedPreset: selectedVariant,
+    executorConfig,
+    presetOptions,
+    issuePlanFirstActive: !isCaptain ? isIssuePlanFirstActive : false,
+    enabled: mode !== 'placeholder',
+  });
+
   const modelSelectorNode = effectiveExecutor ? (
     <ModelSelectorContainer
       agent={effectiveExecutor}
@@ -2002,13 +2012,13 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
       onIssuePlanFirstChange={
         !isCaptain && linkedIssueId ? handleIssuePlanFirstChange : undefined
       }
-      onSummaryChange={setSelectorSummary}
+      externalDiscovery={selectorSummary.discovery}
     />
   ) : undefined;
 
   const chatSettingsSummary = effectiveExecutor
     ? {
-        label: selectorSummary?.label || toPrettyCase(effectiveExecutor),
+        label: selectorSummary.label || toPrettyCase(effectiveExecutor),
         leadingIcon: (
           <AgentIcon
             agent={effectiveExecutor}
@@ -2016,11 +2026,11 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
           />
         ),
         modeBadge:
-          selectorSummary?.policy === PermissionPolicy.PLAN ? (
+          selectorSummary.policy === PermissionPolicy.PLAN ? (
             <span className="shrink-0 rounded-sm border border-amber-500/45 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
               Plan
             </span>
-          ) : selectorSummary?.policy === PermissionPolicy.SUPERVISED ? (
+          ) : selectorSummary.policy === PermissionPolicy.SUPERVISED ? (
             <span className="shrink-0 rounded-sm border border-border bg-primary px-1.5 py-0.5 text-[10px] font-medium text-low">
               {isVi ? 'Hỏi quyền' : 'Ask'}
             </span>

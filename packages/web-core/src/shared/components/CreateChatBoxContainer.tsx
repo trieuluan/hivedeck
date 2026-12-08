@@ -28,7 +28,10 @@ import { ConfirmDialog } from '@vibe/ui/components/ConfirmDialog';
 import { CreateChatBox } from '@vibe/ui/components/CreateChatBox';
 import { SettingsDialog } from '@/shared/dialogs/settings/SettingsDialog';
 import { CreateModeRepoPickerBar } from './CreateModeRepoPickerBar';
-import { ModelSelectorContainer } from '@/shared/components/ModelSelectorContainer';
+import {
+  ModelSelectorContainer,
+  useModelSelectorSummary,
+} from '@/shared/components/ModelSelectorContainer';
 
 function getRepoDisplayName(repo: Repo) {
   return repo.display_name || repo.name;
@@ -325,10 +328,15 @@ export function CreateChatBoxContainer({
             : 'Failed to create workspace'
           : null;
 
-  const [selectorSummary, setSelectorSummary] = useState<{
-    label: string;
-    policy: PermissionPolicy | null;
-  } | null>(null);
+  const selectorSummary = useModelSelectorSummary({
+    agent: effectiveExecutor,
+    workspaceId: undefined,
+    presets: variantOptions,
+    selectedPreset: selectedVariant,
+    executorConfig,
+    presetOptions,
+    enabled: hasInitialValue,
+  });
 
   // Wait for initial value to be applied before rendering
   // This ensures the editor mounts with content ready, so autoFocus works correctly
@@ -400,7 +408,7 @@ export function CreateChatBoxContainer({
                     effectiveExecutor
                       ? {
                           label:
-                            selectorSummary?.label ||
+                            selectorSummary.label ||
                             toPrettyCase(effectiveExecutor),
                           leadingIcon: (
                             <AgentIcon
@@ -409,12 +417,11 @@ export function CreateChatBoxContainer({
                             />
                           ),
                           modeBadge:
-                            selectorSummary?.policy ===
-                            PermissionPolicy.PLAN ? (
+                            selectorSummary.policy === PermissionPolicy.PLAN ? (
                               <span className="shrink-0 rounded-sm border border-amber-500/45 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
                                 Plan
                               </span>
-                            ) : selectorSummary?.policy ===
+                            ) : selectorSummary.policy ===
                               PermissionPolicy.SUPERVISED ? (
                               <span className="shrink-0 rounded-sm border border-border bg-primary px-1.5 py-0.5 text-[10px] font-medium text-low">
                                 {t('modelSelector.permissionAsk')}
@@ -447,7 +454,7 @@ export function CreateChatBoxContainer({
                         onOverrideChange={setExecutorOverrides}
                         executorConfig={executorConfig}
                         presetOptions={presetOptions}
-                        onSummaryChange={setSelectorSummary}
+                        externalDiscovery={selectorSummary.discovery}
                       />
                     ) : undefined
                   }

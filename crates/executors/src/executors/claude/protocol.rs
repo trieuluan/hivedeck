@@ -1,4 +1,8 @@
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
@@ -25,6 +29,7 @@ const POST_TURN_BG_MAX_TIMEOUT: Duration = Duration::from_secs(300);
 const POST_TURN_BG_BASH_DEFAULT_TIMEOUT: Duration = Duration::from_secs(600);
 const POST_TURN_BG_BASH_MIN_TIMEOUT: Duration = Duration::from_secs(120);
 const POST_TURN_BG_BASH_MAX_TIMEOUT: Duration = Duration::from_secs(600);
+const POST_TURN_STDIN_CLOSE_GRACE: Duration = Duration::from_millis(1500);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BgTaskKind {
@@ -32,10 +37,19 @@ enum BgTaskKind {
     Bash,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct BgTaskInfo {
     kind: BgTaskKind,
     timeout: Duration,
+    task_id: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct PostTurnWatchdogOutcome {
+    exit_result: ExecutorExitResult,
+    is_fatal_error: bool,
+    notice_summary: &'static str,
+    stopped_tool_use_ids: Vec<String>,
 }
 
 fn post_turn_bg_bash_default_timeout() -> Duration {
@@ -97,6 +111,185 @@ fn bg_wait_status_line(count: usize) -> String {
     .to_string()
 }
 
+fn bg_notice_status_line(summary: &str) -> String {
+    serde_json::json!({
+        "type": "system",
+        "subtype": "hivekanban_bg_wait",
+        "summary": summary
+    })
+    .to_string()
+}
+
+fn synthetic_task_notification_line(tool_use_id: &str, status: &str, summary: &str) -> String {
+    serde_json::json!({
+        "type": "system",
+        "subtype": "task_notification",
+        "tool_use_id": tool_use_id,
+        "status": status,
+        "summary": summary
+    })
+    .to_string()
+}
+
+fn result_message_succeeded(res: &serde_json::Value) -> bool {
+    let is_error = res
+        .get("is_error")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let subtype = res.get("subtype").and_then(|v| v.as_str());
+    !is_error
+        && !matches!(
+            subtype,
+            Some("error_during_execution") | Some("error_max_turns")
+        )
+}
+
+fn is_terminal_abort_status(status: &str) -> bool {
+    matches!(
+        status,
+        "failed"
+            | "error"
+            | "killed"
+            | "stopped"
+            | "cancelled"
+            | "canceled"
+            | "timed_out"
+            | "timeout"
+    )
+}
+
+/// Remove background tasks whose `task_id` reached a terminal failure/abort status in `task_updated`.
+/// Returns `(tool_use_id, status)` pairs so callers can synthesize `task_notification` entries.
+/// Deliberately ignores `"completed"` because Claude emits `task_notification` right after with the summary.
+fn prune_bg_tasks_on_task_updated(
+    active_bg_tasks: &mut HashMap<String, BgTaskInfo>,
+    val: &serde_json::Value,
+) -> Vec<(String, String)> {
+    let Some(task_id) = val
+        .get("task_id")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+    else {
+        return Vec::new();
+    };
+    let Some(status) = val
+        .pointer("/patch/status")
+        .and_then(|v| v.as_str())
+        .filter(|s| is_terminal_abort_status(s))
+    else {
+        return Vec::new();
+    };
+
+    let matched: Vec<String> = active_bg_tasks
+        .iter()
+        .filter_map(|(tool_use_id, info)| {
+            (info.task_id.as_deref() == Some(task_id)).then(|| tool_use_id.clone())
+        })
+        .collect();
+    for tool_use_id in &matched {
+        active_bg_tasks.remove(tool_use_id);
+    }
+    matched
+        .into_iter()
+        .map(|tool_use_id| (tool_use_id, status.to_string()))
+        .collect()
+}
+
+/// Reconcile `active_bg_tasks` when Claude reports the current active `tasks` list.
+/// Only removes tasks that already have a `task_id` assigned so newly emitted `assistant` `tool_use`
+/// entries waiting for `task_started` are preserved.
+fn prune_bg_tasks_on_list_changed(
+    active_bg_tasks: &mut HashMap<String, BgTaskInfo>,
+    val: &serde_json::Value,
+) -> Vec<String> {
+    let Some(tasks) = val.get("tasks").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+    let live_task_ids: HashSet<&str> = tasks
+        .iter()
+        .filter_map(|t| t.get("task_id").and_then(|v| v.as_str()))
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    let vanished: Vec<String> = active_bg_tasks
+        .iter()
+        .filter_map(|(tool_use_id, info)| {
+            info.task_id
+                .as_deref()
+                .filter(|tid| !live_task_ids.contains(tid))
+                .map(|_| tool_use_id.clone())
+        })
+        .collect();
+    for tool_use_id in &vanished {
+        active_bg_tasks.remove(tool_use_id);
+    }
+    vanished
+}
+
+fn remove_bg_task_by_id_or_task_id(
+    active_bg_tasks: &mut HashMap<String, BgTaskInfo>,
+    tool_use_id: Option<&str>,
+    task_id: Option<&str>,
+) -> bool {
+    if let Some(id) = tool_use_id.filter(|s| !s.is_empty())
+        && active_bg_tasks.remove(id).is_some()
+    {
+        return true;
+    }
+    if let Some(tid) = task_id.filter(|s| !s.is_empty()) {
+        let matched: Vec<String> = active_bg_tasks
+            .iter()
+            .filter_map(|(id, info)| (info.task_id.as_deref() == Some(tid)).then(|| id.clone()))
+            .collect();
+        if !matched.is_empty() {
+            for id in matched {
+                active_bg_tasks.remove(&id);
+            }
+            return true;
+        }
+    }
+    false
+}
+
+fn resolve_post_turn_watchdog_outcome(
+    main_turn_succeeded: bool,
+    expired_kind: BgTaskKind,
+    active_bg_tasks: &HashMap<String, BgTaskInfo>,
+) -> PostTurnWatchdogOutcome {
+    let mut stopped_tool_use_ids: Vec<String> = active_bg_tasks.keys().cloned().collect();
+    stopped_tool_use_ids.sort();
+
+    let has_pending_bash = active_bg_tasks
+        .values()
+        .any(|info| info.kind == BgTaskKind::Bash);
+    let graceful_subagent_cleanup =
+        main_turn_succeeded && expired_kind == BgTaskKind::Subagent && !has_pending_bash;
+
+    if graceful_subagent_cleanup {
+        return PostTurnWatchdogOutcome {
+            exit_result: ExecutorExitResult::Success,
+            is_fatal_error: false,
+            notice_summary: "Background subagent did not finish after main turn completed (no progress for 2m); closing completed session.",
+            stopped_tool_use_ids,
+        };
+    }
+
+    let notice_summary = match expired_kind {
+        BgTaskKind::Subagent => {
+            "Background subagent stalled after main turn completed (no step progress for 2m); automatically stopping session."
+        }
+        BgTaskKind::Bash => {
+            "Background bash command exceeded post-turn timeout (up to 10m); automatically stopping session. For waits > 2m, prefer calling `schedule_wakeup` and ending the turn."
+        }
+    };
+    PostTurnWatchdogOutcome {
+        exit_result: ExecutorExitResult::Failure,
+        is_fatal_error: true,
+        notice_summary,
+        stopped_tool_use_ids,
+    }
+}
+
 /// Handles bidirectional control protocol communication
 #[derive(Clone)]
 pub struct ProtocolPeer {
@@ -147,8 +340,10 @@ impl ProtocolPeer {
         let mut interrupt_sent = false;
         let mut active_bg_tasks: HashMap<String, BgTaskInfo> = HashMap::new();
         let mut main_turn_finished = false;
+        let mut main_turn_succeeded = false;
         let mut last_step_progress_at = Instant::now();
         let mut post_turn_started_at: Option<Instant> = None;
+        let mut pending_stdin_close_at: Option<Instant> = None;
 
         loop {
             buffer.clear();
@@ -175,6 +370,18 @@ impl ProtocolPeer {
                     // Continue the loop to read Claude's response (it should send a result)
                 }
                 _ = async {
+                    if let Some(deadline) = pending_stdin_close_at {
+                        tokio::time::sleep_until(deadline).await;
+                    } else {
+                        std::future::pending::<()>().await;
+                    }
+                }, if pending_stdin_close_at.is_some() => {
+                    pending_stdin_close_at = None;
+                    if main_turn_finished && active_bg_tasks.is_empty() {
+                        self.close_stdin().await;
+                    }
+                }
+                _ = async {
                     if let Some(deadline) = watchdog_deadline {
                         tokio::time::sleep_until(deadline).await;
                     } else {
@@ -184,32 +391,42 @@ impl ProtocolPeer {
                     let expired_kind = watchdog_target
                         .map(|(_, kind)| kind)
                         .unwrap_or(BgTaskKind::Subagent);
-                    let summary = match expired_kind {
-                        BgTaskKind::Subagent => {
-                            "Background subagent stalled after main turn completed (no step progress for 2m); automatically stopping session."
-                        }
-                        BgTaskKind::Bash => {
-                            "Background bash command exceeded post-turn timeout (up to 10m); automatically stopping session. For waits > 2m, prefer calling `schedule_wakeup` and ending the turn."
-                        }
-                    };
-                    tracing::warn!(
-                        "Post-turn background task(s) ({:?}) exceeded deadline ({:?}); interrupting and terminating session",
+                    let outcome = resolve_post_turn_watchdog_outcome(
+                        main_turn_succeeded,
                         expired_kind,
-                        active_bg_tasks.keys().collect::<Vec<_>>()
+                        &active_bg_tasks,
                     );
-                    let err_line = serde_json::json!({
-                        "type": "system",
-                        "subtype": "hivekanban_watchdog_error",
-                        "summary": summary
-                    })
-                    .to_string();
-                    let _ = client.log_message(&err_line).await;
+                    tracing::warn!(
+                        "Post-turn background task(s) ({:?}, fatal={}) exceeded deadline ({:?}); stopping orphaned tasks",
+                        expired_kind,
+                        outcome.is_fatal_error,
+                        outcome.stopped_tool_use_ids
+                    );
+                    for tool_use_id in &outcome.stopped_tool_use_ids {
+                        let synth_line = synthetic_task_notification_line(
+                            tool_use_id,
+                            "stopped",
+                            "Background task stopped automatically after main turn completed.",
+                        );
+                        let _ = client.log_message(&synth_line).await;
+                    }
+                    let notice_line = if outcome.is_fatal_error {
+                        serde_json::json!({
+                            "type": "system",
+                            "subtype": "hivekanban_watchdog_error",
+                            "summary": outcome.notice_summary
+                        })
+                        .to_string()
+                    } else {
+                        bg_notice_status_line(outcome.notice_summary)
+                    };
+                    let _ = client.log_message(&notice_line).await;
                     if !interrupt_sent {
                         let _ = self.interrupt().await;
                     }
                     self.close_stdin().await;
                     if let Some(tx) = exit_signal_tx.take() {
-                        let _ = tx.send(ExecutorExitResult::Failure);
+                        let _ = tx.send(outcome.exit_result);
                     }
                     break;
                 }
@@ -226,40 +443,113 @@ impl ProtocolPeer {
                             if let Ok(val) = serde_json::from_str::<serde_json::Value>(line) {
                                 let msg_type = val.get("type").and_then(|v| v.as_str());
                                 let subtype = val.get("subtype").and_then(|v| v.as_str());
+                                let is_top_level_turn_wakeup = main_turn_finished
+                                    && match (msg_type, subtype) {
+                                        (Some("system"), Some("init")) => true,
+                                        (Some("system"), Some("status")) => {
+                                            val.get("status").and_then(|v| v.as_str())
+                                                == Some("requesting")
+                                        }
+                                        (Some("assistant"), _) => {
+                                            val.get("parent_tool_use_id")
+                                                .is_none_or(|v| v.is_null())
+                                        }
+                                        _ => false,
+                                    };
+                                if is_top_level_turn_wakeup {
+                                    main_turn_finished = false;
+                                    main_turn_succeeded = false;
+                                    post_turn_started_at = None;
+                                    pending_stdin_close_at = None;
+                                }
+
+                                let mut bg_tasks_removed = false;
                                 match msg_type {
                                     Some("system") => match subtype {
                                         Some("task_started") => {
+                                            let task_id = val
+                                                .get("task_id")
+                                                .and_then(|v| v.as_str())
+                                                .filter(|s| !s.is_empty())
+                                                .map(str::to_string);
                                             if let Some(id) = val
                                                 .get("tool_use_id")
                                                 .and_then(|v| v.as_str())
                                                 .filter(|s| !s.is_empty())
                                             {
                                                 // Preserve `BgTaskKind::Bash` if already recorded from the assistant tool_use.
-                                                active_bg_tasks.entry(id.to_string()).or_insert(
-                                                    BgTaskInfo {
-                                                        kind: BgTaskKind::Subagent,
-                                                        timeout: POST_TURN_BG_MAX_TIMEOUT,
-                                                    },
-                                                );
+                                                match active_bg_tasks.get_mut(id) {
+                                                    Some(existing) => {
+                                                        if existing.task_id.is_none() {
+                                                            existing.task_id = task_id;
+                                                        }
+                                                    }
+                                                    None => {
+                                                        active_bg_tasks.insert(
+                                                            id.to_string(),
+                                                            BgTaskInfo {
+                                                                kind: BgTaskKind::Subagent,
+                                                                timeout: POST_TURN_BG_MAX_TIMEOUT,
+                                                                task_id,
+                                                            },
+                                                        );
+                                                    }
+                                                }
                                                 last_step_progress_at = Instant::now();
                                             }
                                         }
+                                        Some("task_progress") => {
+                                            last_step_progress_at = Instant::now();
+                                        }
                                         Some("task_notification") => {
-                                            if let Some(id) =
-                                                val.get("tool_use_id").and_then(|v| v.as_str())
-                                            {
-                                                active_bg_tasks.remove(id);
+                                            let tool_use_id =
+                                                val.get("tool_use_id").and_then(|v| v.as_str());
+                                            let task_id =
+                                                val.get("task_id").and_then(|v| v.as_str());
+                                            if remove_bg_task_by_id_or_task_id(
+                                                &mut active_bg_tasks,
+                                                tool_use_id,
+                                                task_id,
+                                            ) {
                                                 last_step_progress_at = Instant::now();
-                                                if main_turn_finished {
-                                                    if active_bg_tasks.is_empty() {
-                                                        self.close_stdin().await;
-                                                    } else {
-                                                        let _ = client
-                                                            .log_message(&bg_wait_status_line(
-                                                                active_bg_tasks.len(),
-                                                            ))
-                                                            .await;
-                                                    }
+                                                bg_tasks_removed = true;
+                                            }
+                                        }
+                                        Some("task_updated") => {
+                                            let pruned = prune_bg_tasks_on_task_updated(
+                                                &mut active_bg_tasks,
+                                                &val,
+                                            );
+                                            if !pruned.is_empty() {
+                                                last_step_progress_at = Instant::now();
+                                                bg_tasks_removed = true;
+                                                for (tool_use_id, status) in pruned {
+                                                    let synth_line =
+                                                        synthetic_task_notification_line(
+                                                            &tool_use_id,
+                                                            &status,
+                                                            "Background task ended.",
+                                                        );
+                                                    let _ = client.log_message(&synth_line).await;
+                                                }
+                                            }
+                                        }
+                                        Some("background_tasks_changed") => {
+                                            let vanished = prune_bg_tasks_on_list_changed(
+                                                &mut active_bg_tasks,
+                                                &val,
+                                            );
+                                            if !vanished.is_empty() {
+                                                last_step_progress_at = Instant::now();
+                                                bg_tasks_removed = true;
+                                                for tool_use_id in vanished {
+                                                    let synth_line =
+                                                        synthetic_task_notification_line(
+                                                            &tool_use_id,
+                                                            "stopped",
+                                                            "Background task ended without notification.",
+                                                        );
+                                                    let _ = client.log_message(&synth_line).await;
                                                 }
                                             }
                                         }
@@ -292,11 +582,13 @@ impl ProtocolPeer {
                                                             timeout: resolve_bg_bash_timeout(
                                                                 item.get("input"),
                                                             ),
+                                                            task_id: None,
                                                         }
                                                     } else {
                                                         BgTaskInfo {
                                                             kind: BgTaskKind::Subagent,
                                                             timeout: POST_TURN_BG_MAX_TIMEOUT,
+                                                            task_id: None,
                                                         }
                                                     };
                                                     active_bg_tasks.insert(id.to_string(), info);
@@ -313,6 +605,20 @@ impl ProtocolPeer {
                                     // cannot keep the watchdog alive indefinitely.
                                     _ => {}
                                 }
+
+                                if bg_tasks_removed && main_turn_finished {
+                                    if active_bg_tasks.is_empty() {
+                                        pending_stdin_close_at =
+                                            Some(Instant::now() + POST_TURN_STDIN_CLOSE_GRACE);
+                                    } else {
+                                        pending_stdin_close_at = None;
+                                        let _ = client
+                                            .log_message(&bg_wait_status_line(
+                                                active_bg_tasks.len(),
+                                            ))
+                                            .await;
+                                    }
+                                }
                             }
 
                             // Parse and handle control messages
@@ -324,12 +630,14 @@ impl ProtocolPeer {
                                     self.handle_control_request(&client, request_id, request)
                                         .await;
                                 }
-                                Ok(CLIMessage::Result(_)) => {
+                                Ok(CLIMessage::Result(ref res)) => {
                                     main_turn_finished = true;
+                                    main_turn_succeeded = result_message_succeeded(res);
                                     if post_turn_started_at.is_none() {
                                         post_turn_started_at = Some(Instant::now());
                                     }
                                     if active_bg_tasks.is_empty() {
+                                        pending_stdin_close_at = None;
                                         self.close_stdin().await;
                                     } else {
                                         let _ = client
@@ -487,8 +795,11 @@ mod tests {
     use tokio::time::Instant;
 
     use super::{
-        BgTaskInfo, BgTaskKind, POST_TURN_BG_BASH_MAX_TIMEOUT, POST_TURN_BG_BASH_MIN_TIMEOUT,
-        POST_TURN_BG_STALL_TIMEOUT, compute_post_turn_watchdog_deadline, resolve_bg_bash_timeout,
+        BgTaskInfo, BgTaskKind, ExecutorExitResult, POST_TURN_BG_BASH_MAX_TIMEOUT,
+        POST_TURN_BG_BASH_MIN_TIMEOUT, POST_TURN_BG_STALL_TIMEOUT,
+        compute_post_turn_watchdog_deadline, prune_bg_tasks_on_list_changed,
+        prune_bg_tasks_on_task_updated, resolve_bg_bash_timeout,
+        resolve_post_turn_watchdog_outcome, result_message_succeeded,
     };
 
     #[test]
@@ -516,6 +827,7 @@ mod tests {
             BgTaskInfo {
                 kind: BgTaskKind::Bash,
                 timeout: Duration::from_secs(600),
+                task_id: None,
             },
         );
 
@@ -529,10 +841,113 @@ mod tests {
             BgTaskInfo {
                 kind: BgTaskKind::Subagent,
                 timeout: Duration::from_secs(300),
+                task_id: None,
             },
         );
         let (sub_deadline, sub_kind) = compute_post_turn_watchdog_deadline(&tasks, t0, t0).unwrap();
         assert_eq!(sub_kind, BgTaskKind::Subagent);
         assert_eq!(sub_deadline, t0 + POST_TURN_BG_STALL_TIMEOUT);
+    }
+
+    #[test]
+    fn prunes_terminal_task_updated_and_preserves_unstarted_tasks_on_list_change() {
+        let mut tasks = HashMap::new();
+        tasks.insert(
+            "call_unstarted".to_string(),
+            BgTaskInfo {
+                kind: BgTaskKind::Subagent,
+                timeout: Duration::from_secs(300),
+                task_id: None,
+            },
+        );
+        tasks.insert(
+            "call_running".to_string(),
+            BgTaskInfo {
+                kind: BgTaskKind::Subagent,
+                timeout: Duration::from_secs(300),
+                task_id: Some("a262".to_string()),
+            },
+        );
+
+        // Exact C0 race: background_tasks_changed arrives with tasks=[] before call_unstarted gets task_started,
+        // while call_running (already started with task_id "a262") vanished from the active list.
+        let vanished =
+            prune_bg_tasks_on_list_changed(&mut tasks, &serde_json::json!({ "tasks": [] }));
+        assert_eq!(vanished, vec!["call_running".to_string()]);
+        assert!(tasks.contains_key("call_unstarted"));
+
+        // Assign task_id and verify "completed" waits for task_notification, whereas "failed" prunes immediately.
+        tasks.get_mut("call_unstarted").unwrap().task_id = Some("a999".to_string());
+        let completed = prune_bg_tasks_on_task_updated(
+            &mut tasks,
+            &serde_json::json!({ "task_id": "a999", "patch": { "status": "completed" } }),
+        );
+        assert!(completed.is_empty());
+        assert!(tasks.contains_key("call_unstarted"));
+
+        let failed = prune_bg_tasks_on_task_updated(
+            &mut tasks,
+            &serde_json::json!({ "task_id": "a999", "patch": { "status": "failed" } }),
+        );
+        assert_eq!(
+            failed,
+            vec![("call_unstarted".to_string(), "failed".to_string())]
+        );
+        assert!(tasks.is_empty());
+    }
+
+    #[test]
+    fn post_turn_watchdog_succeeds_for_orphan_subagent_after_successful_main_turn() {
+        let mut tasks = HashMap::new();
+        tasks.insert(
+            "call_sub_2".to_string(),
+            BgTaskInfo {
+                kind: BgTaskKind::Subagent,
+                timeout: Duration::from_secs(300),
+                task_id: Some("a2627720608358a2e".to_string()),
+            },
+        );
+
+        let ok_outcome = resolve_post_turn_watchdog_outcome(true, BgTaskKind::Subagent, &tasks);
+        assert!(matches!(
+            ok_outcome.exit_result,
+            ExecutorExitResult::Success
+        ));
+        assert!(!ok_outcome.is_fatal_error);
+        assert_eq!(
+            ok_outcome.stopped_tool_use_ids,
+            vec!["call_sub_2".to_string()]
+        );
+
+        // If main turn errored or a Bash task timed out, still report failure.
+        let err_main_outcome =
+            resolve_post_turn_watchdog_outcome(false, BgTaskKind::Subagent, &tasks);
+        assert!(matches!(
+            err_main_outcome.exit_result,
+            ExecutorExitResult::Failure
+        ));
+        assert!(err_main_outcome.is_fatal_error);
+
+        tasks.insert(
+            "call_bash".to_string(),
+            BgTaskInfo {
+                kind: BgTaskKind::Bash,
+                timeout: Duration::from_secs(600),
+                task_id: None,
+            },
+        );
+        let bash_outcome = resolve_post_turn_watchdog_outcome(true, BgTaskKind::Bash, &tasks);
+        assert!(matches!(
+            bash_outcome.exit_result,
+            ExecutorExitResult::Failure
+        ));
+        assert!(bash_outcome.is_fatal_error);
+
+        assert!(result_message_succeeded(
+            &serde_json::json!({ "type": "result", "subtype": "success", "is_error": false })
+        ));
+        assert!(!result_message_succeeded(
+            &serde_json::json!({ "type": "result", "subtype": "error_during_execution", "is_error": false })
+        ));
     }
 }
