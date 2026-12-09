@@ -540,7 +540,10 @@
     "confirmSelection": "Xác nhận lựa chọn",
     "submitting": "Đang gửi câu trả lời...",
     "answeredCount": "Đã trả lời {{count}} câu hỏi",
-    "answeredCount_other": "Đã trả lời {{count}} câu hỏi"
+    "answeredCount_other": "Đã trả lời {{count}} câu hỏi",
+    "otherOption": "Khác…",
+    "customPlaceholder": "Nhập câu trả lời của bạn…",
+    "submitCustom": "Gửi"
   },
   "cardPipeline": {
     "title": "Pipeline",

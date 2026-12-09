@@ -1,20 +1,9 @@
-import {
-  forwardRef,
-  useCallback,
-  useImperativeHandle,
-  useMemo,
-  useState,
-} from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { AskUserQuestionItem, QuestionAnswer } from 'shared/types';
-import { QuestionIcon } from '@phosphor-icons/react';
+import { PencilSimpleIcon, QuestionIcon } from '@phosphor-icons/react';
 
-export interface AskUserQuestionBannerHandle {
-  /** Submit a custom free-text answer for the current question (triggered by Enter in the editor) */
-  submitCustomAnswer: (text: string) => void;
-}
-
-interface AskUserQuestionBannerProps {
+export interface AskUserQuestionBannerProps {
   questions: AskUserQuestionItem[];
   onSubmitAnswers: (answers: QuestionAnswer[]) => void;
   isSubmitting: boolean;
@@ -22,16 +11,24 @@ interface AskUserQuestionBannerProps {
   error: string | null;
 }
 
-export const AskUserQuestionBanner = forwardRef<
-  AskUserQuestionBannerHandle,
-  AskUserQuestionBannerProps
->(function AskUserQuestionBanner(
-  { questions, onSubmitAnswers, isSubmitting, isTimedOut, error },
-  ref
-) {
-  const { t } = useTranslation('common');
+export function AskUserQuestionBanner({
+  questions,
+  onSubmitAnswers,
+  isSubmitting,
+  isTimedOut,
+  error,
+}: AskUserQuestionBannerProps) {
+  const { t, i18n } = useTranslation('common');
+  const isVietnamese = (
+    i18n.resolvedLanguage ??
+    i18n.language ??
+    ''
+  ).startsWith('vi');
   // Track completed answers: question text -> selected labels array
   const [answers, setAnswers] = useState<Record<string, string[]>>({});
+  // Inline custom-answer composer local to the active question banner
+  const [isCustomOpen, setIsCustomOpen] = useState(false);
+  const [customDraft, setCustomDraft] = useState('');
 
   // Convert internal state to ordered QuestionAnswer[] for submission
   const toQuestionAnswers = useCallback(
@@ -41,6 +38,7 @@ export const AskUserQuestionBanner = forwardRef<
         .map((q) => ({ question: q.question, answer: rec[q.question] })),
     [questions]
   );
+
   // Track which question index we're currently showing
   const currentIndex = useMemo(() => {
     for (let i = 0; i < questions.length; i++) {
@@ -54,18 +52,22 @@ export const AskUserQuestionBanner = forwardRef<
     new Set()
   );
 
+  useEffect(() => {
+    setIsCustomOpen(false);
+    setCustomDraft('');
+  }, [currentIndex]);
+
   const currentQuestion =
     currentIndex < questions.length ? questions[currentIndex] : null;
   const isAllAnswered = currentIndex >= questions.length;
   const disabled = isSubmitting || isTimedOut;
 
-  // Select an option for single-select questions → immediately advance
+  // Select an option for single-select questions -> immediately advance
   const handleSelectOption = useCallback(
     (label: string) => {
       if (disabled || !currentQuestion) return;
 
       if (currentQuestion.multiSelect) {
-        // Toggle label in multi-select set
         setMultiSelectLabels((prev) => {
           const next = new Set(prev);
           if (next.has(label)) {
@@ -76,14 +78,12 @@ export const AskUserQuestionBanner = forwardRef<
           return next;
         });
       } else {
-        // Single select → record answer and advance
         const newAnswers = {
           ...answers,
           [currentQuestion.question]: [label],
         };
         setAnswers(newAnswers);
 
-        // If this was the last question, submit
         if (currentIndex === questions.length - 1) {
           onSubmitAnswers(toQuestionAnswers(newAnswers));
         }
@@ -100,11 +100,15 @@ export const AskUserQuestionBanner = forwardRef<
     ]
   );
 
-  // Confirm multi-select or "Other" text answer
+  // Confirm multi-select options (and optional custom text if entered)
   const handleConfirmMultiSelect = useCallback(() => {
     if (disabled || !currentQuestion) return;
 
     const labels = Array.from(multiSelectLabels);
+    const trimmedCustom = customDraft.trim();
+    if (trimmedCustom) {
+      labels.push(trimmedCustom);
+    }
     if (labels.length === 0) return;
 
     const newAnswers = {
@@ -113,6 +117,8 @@ export const AskUserQuestionBanner = forwardRef<
     };
     setAnswers(newAnswers);
     setMultiSelectLabels(new Set());
+    setIsCustomOpen(false);
+    setCustomDraft('');
 
     if (currentIndex === questions.length - 1) {
       onSubmitAnswers(toQuestionAnswers(newAnswers));
@@ -121,6 +127,7 @@ export const AskUserQuestionBanner = forwardRef<
     disabled,
     currentQuestion,
     multiSelectLabels,
+    customDraft,
     answers,
     currentIndex,
     questions.length,
@@ -128,36 +135,47 @@ export const AskUserQuestionBanner = forwardRef<
     toQuestionAnswers,
   ]);
 
-  useImperativeHandle(
-    ref,
-    () => ({
-      submitCustomAnswer: (text: string) => {
-        if (disabled || !currentQuestion || !text.trim()) return;
-        const newAnswers = {
-          ...answers,
-          [currentQuestion.question]: [text.trim()],
-        };
-        setAnswers(newAnswers);
-        if (currentIndex === questions.length - 1) {
-          onSubmitAnswers(toQuestionAnswers(newAnswers));
-        }
-      },
-    }),
-    [
-      disabled,
-      currentQuestion,
-      answers,
-      currentIndex,
-      questions.length,
-      onSubmitAnswers,
-      toQuestionAnswers,
-    ]
-  );
+  const handleSubmitCustom = useCallback(() => {
+    if (disabled || !currentQuestion) return;
+    const trimmed = customDraft.trim();
+    const combined =
+      currentQuestion.multiSelect && multiSelectLabels.size > 0
+        ? trimmed
+          ? [...Array.from(multiSelectLabels), trimmed]
+          : Array.from(multiSelectLabels)
+        : trimmed
+          ? [trimmed]
+          : [];
+    if (combined.length === 0) return;
+
+    const newAnswers = {
+      ...answers,
+      [currentQuestion.question]: combined,
+    };
+    setAnswers(newAnswers);
+    setMultiSelectLabels(new Set());
+    setIsCustomOpen(false);
+    setCustomDraft('');
+
+    if (currentIndex === questions.length - 1) {
+      onSubmitAnswers(toQuestionAnswers(newAnswers));
+    }
+  }, [
+    disabled,
+    currentQuestion,
+    customDraft,
+    multiSelectLabels,
+    answers,
+    currentIndex,
+    questions.length,
+    onSubmitAnswers,
+    toQuestionAnswers,
+  ]);
 
   if (isAllAnswered && !isSubmitting) return null;
 
   return (
-    <div className="border-b">
+    <div className="border-b border-border/80 bg-brand/[0.04]">
       {/* Header */}
       <div className="flex items-center gap-base px-double py-base">
         <QuestionIcon className="h-4 w-4 text-brand flex-shrink-0" />
@@ -217,18 +235,97 @@ export const AskUserQuestionBanner = forwardRef<
                 </button>
               );
             })}
-          </div>
-          {/* Multi-select confirm button */}
-          {currentQuestion.multiSelect && multiSelectLabels.size > 0 && (
             <button
               type="button"
               disabled={disabled}
-              onClick={handleConfirmMultiSelect}
-              className="mt-2 rounded-md bg-brand px-3 py-1 text-xs font-medium text-white hover:bg-brand/90 transition-colors disabled:opacity-50"
+              onClick={() => setIsCustomOpen((prev) => !prev)}
+              className={`
+                inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs transition-all
+                ${
+                  isCustomOpen
+                    ? 'border-brand bg-brand/10 text-normal'
+                    : 'border-border bg-secondary/70 text-low hover:border-brand/40 hover:text-normal'
+                }
+                ${disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}
+              `}
             >
-              {t('askQuestion.confirmSelection')}
+              <PencilSimpleIcon className="size-3.5" />
+              <span className="font-medium">
+                {t('askQuestion.otherOption', {
+                  defaultValue: isVietnamese ? 'Khác…' : 'Other…',
+                })}
+              </span>
             </button>
+          </div>
+
+          {/* Self-contained inline custom-answer input (never hijacks main chat box) */}
+          {isCustomOpen && (
+            <div className="mt-2 flex items-center gap-1.5">
+              <input
+                type="text"
+                autoFocus
+                disabled={disabled}
+                value={customDraft}
+                onChange={(e) => setCustomDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    handleSubmitCustom();
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setIsCustomOpen(false);
+                  }
+                }}
+                placeholder={t('askQuestion.customPlaceholder', {
+                  defaultValue: isVietnamese
+                    ? 'Nhập câu trả lời của bạn…'
+                    : 'Type your own answer…',
+                })}
+                className="flex-1 min-w-0 rounded border border-border bg-primary px-2.5 py-1 text-xs text-high placeholder:text-low focus:border-brand focus:outline-none disabled:opacity-50"
+              />
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => setIsCustomOpen(false)}
+                className="rounded border border-border bg-secondary px-2 py-1 text-xs text-low hover:text-normal disabled:opacity-50"
+              >
+                {t('buttons.cancel', {
+                  defaultValue: isVietnamese ? 'Huỷ' : 'Cancel',
+                })}
+              </button>
+              <button
+                type="button"
+                disabled={
+                  disabled ||
+                  (customDraft.trim().length === 0 &&
+                    (!currentQuestion.multiSelect ||
+                      multiSelectLabels.size === 0))
+                }
+                onClick={handleSubmitCustom}
+                className="rounded bg-brand px-2.5 py-1 text-xs font-medium text-on-brand hover:bg-brand-hover disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {t('askQuestion.submitCustom', {
+                  defaultValue: isVietnamese ? 'Gửi' : 'Send',
+                })}
+              </button>
+            </div>
           )}
+
+          {/* Multi-select confirm button */}
+          {currentQuestion.multiSelect &&
+            multiSelectLabels.size > 0 &&
+            !isCustomOpen && (
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={handleConfirmMultiSelect}
+                className="mt-2 rounded-md bg-brand px-3 py-1 text-xs font-medium text-white hover:bg-brand/90 transition-colors disabled:opacity-50"
+              >
+                {t('askQuestion.confirmSelection')}
+              </button>
+            )}
         </div>
       )}
 
@@ -243,4 +340,4 @@ export const AskUserQuestionBanner = forwardRef<
       )}
     </div>
   );
-});
+}

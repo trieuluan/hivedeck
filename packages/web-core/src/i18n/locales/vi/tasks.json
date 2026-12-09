@@ -138,6 +138,19 @@
       "runNow": "Chạy ngay",
       "runNowHint": "Chạy ngay tin nhắn này"
     },
+    "approvalTray": {
+      "toolPrompt": "Cho phép chạy",
+      "jumpTimeline": "Timeline",
+      "openWorkbench": "Workbench →",
+      "approvePlan": "Duyệt & Thực thi",
+      "denyToggle": "Từ chối…",
+      "denyAndSteerToggle": "Từ chối / Lái lại…",
+      "denyNow": "Từ chối ngay",
+      "denyAndSteerSubmit": "Từ chối & Lái",
+      "denyReasonPlaceholder": "Lý do từ chối hoặc chỉ dẫn hướng khác cho agent (Enter để gửi)…",
+      "planFeedbackPlaceholder": "Nhập điểm cần chỉnh sửa trong kế hoạch (Enter để gửi)…",
+      "timedOut": "Đã hết thời gian chờ duyệt"
+    },
     "composer": {
       "placeholder": "Nhắn thuyền trưởng…",
       "sendHint": "{{shortcut}} để gửi · Shift+Enter xuống dòng",

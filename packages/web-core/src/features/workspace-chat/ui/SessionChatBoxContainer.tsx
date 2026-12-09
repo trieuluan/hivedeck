@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useDropzone } from 'react-dropzone';
 import {
-  type AskUserQuestionItem,
   BaseAgentCapability,
   type ExecutorConfig,
   type Session,
@@ -18,7 +17,6 @@ import { useWorkspaceRepo } from '@/shared/hooks/useWorkspaceRepo';
 import { useWorkspaceLineage } from '@/shared/hooks/useWorkspaceLineage';
 import { useUserSystem } from '@/shared/hooks/useUserSystem';
 import WYSIWYGEditor from '@/shared/components/WYSIWYGEditor';
-import { useApprovalFeedbackOptional } from '../model/contexts/ApprovalFeedbackContext';
 import { useMessageEditContext } from '../model/contexts/MessageEditContext';
 import { useEntries, useTokenUsage } from '../model/contexts/EntriesContext';
 import { useExecutionProcesses } from '@/shared/hooks/useExecutionProcesses';
@@ -29,7 +27,10 @@ import { getLatestConfigFromProcesses } from '@/shared/lib/executor';
 import { WorkspaceMcpSelector } from './WorkspaceMcpSelector';
 import { UniversalPlanToggle } from './UniversalPlanToggle';
 import { usePlanWorkbenchSync } from '@/pages/workspaces/usePlanWorkbenchSync';
-import { openInWorkbench } from '@/shared/stores/useWorkbenchInspectorStore';
+import {
+  canonicalPlanTabId,
+  openInWorkbench,
+} from '@/shared/stores/useWorkbenchInspectorStore';
 import {
   buildInterruptedPlanContinuationPrompt,
   buildPlanApprovalFollowUpPrompt,
@@ -59,6 +60,7 @@ import { useSessionMessageEditor } from '../model/hooks/useSessionMessageEditor'
 import { useSessionQueueInteraction } from '../model/hooks/useSessionQueueInteraction';
 import { useSessionSend } from '../model/hooks/useSessionSend';
 import { isSteeredUserMessageEntry } from '../model/deriveConversationSemanticTimeline';
+import { extractPendingApprovalContext } from '../model/extractPendingApprovalContext';
 import { useSessionAttachments } from '../model/hooks/useSessionAttachments';
 import { useMessageEditRetry } from '../model/hooks/useMessageEditRetry';
 import { useBranchStatus } from '@/shared/hooks/useBranchStatus';
@@ -82,7 +84,6 @@ import { toPrettyCase } from '@/shared/lib/string';
 import {
   SessionChatBox,
   type ExecutionStatus,
-  type GitActionApprovalInfo,
   type SessionChatBoxEditorRenderProps,
 } from '@vibe/ui/components/SessionChatBox';
 import { ScheduledWakeupBanner } from '@vibe/ui/components/ScheduledWakeupBanner';
@@ -124,7 +125,6 @@ import { useWorkspacesContext } from '@/shared/hooks/useWorkspacesContext';
 
 /** Compute execution status from boolean flags */
 function computeExecutionStatus(params: {
-  isInFeedbackMode: boolean;
   isInEditMode: boolean;
   isStopping: boolean;
   isQueueLoading: boolean;
@@ -132,7 +132,6 @@ function computeExecutionStatus(params: {
   isQueued: boolean;
   isAttemptRunning: boolean;
 }): ExecutionStatus {
-  if (params.isInFeedbackMode) return 'feedback';
   if (params.isInEditMode) return 'edit';
   if (params.isStopping) return 'stopping';
   if (params.isQueueLoading && params.isAttemptRunning) return 'queue-loading';
@@ -497,127 +496,18 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     for (const proc of runningProcesses) {
       const info = getPendingForProcess(proc.id);
       if (info) {
-        let questions: AskUserQuestionItem[] | undefined;
-        for (const entry of entries) {
-          if (entry.type !== 'NORMALIZED_ENTRY') continue;
-          const entryType = entry.content.entry_type;
-          if (
-            entryType.type === 'tool_use' &&
-            entryType.status.status === 'pending_approval' &&
-            entryType.status.approval_id === info.approval_id &&
-            entryType.action_type.action === 'ask_user_question'
-          ) {
-            questions = entryType.action_type.questions;
-            break;
-          }
-        }
-        if (!questions && info.questions && info.questions.length > 0) {
-          questions = info.questions.map((q) => ({
-            question: q.question,
-            header: q.header ?? '',
-            multiSelect: q.multiSelect,
-            options: q.options.map((o) => ({
-              label: o.label,
-              description: o.description ?? '',
-            })),
-          }));
-        }
-        if (!questions && (info.is_question || info.kind === 'question')) {
-          for (let i = entries.length - 1; i >= 0; i--) {
-            const entry = entries[i];
-            if (entry.type !== 'NORMALIZED_ENTRY') continue;
-            const entryType = entry.content.entry_type;
-            if (
-              entryType.type === 'tool_use' &&
-              entryType.action_type.action === 'ask_user_question' &&
-              entryType.action_type.questions.length > 0
-            ) {
-              questions = entryType.action_type.questions;
-              break;
-            }
-          }
-        }
-        let gitAction: GitActionApprovalInfo | undefined;
-        if (
-          (info.tool_name === 'merge_issue' ||
-            info.tool_name === 'push_issue' ||
-            info.tool_name === 'create_release_tag') &&
-          info.plan_content
-        ) {
-          try {
-            const parsed = JSON.parse(info.plan_content) as {
-              action?: string;
-              issue_id?: string;
-              issue_key?: string;
-              project_id?: string;
-              workspace_id?: string;
-              branch?: string;
-              destination?: string;
-              head_sha?: string | null;
-              push_after?: boolean;
-              repo_name?: string;
-              tag_name?: string;
-              latest_tag?: string | null;
-              commits_ahead?: number;
-              warning?: string | null;
-            };
-            if (
-              info.tool_name === 'create_release_tag' &&
-              parsed.tag_name &&
-              parsed.destination
-            ) {
-              gitAction = {
-                action: parsed.action ?? 'release_tag',
-                destination: parsed.destination,
-                headSha: parsed.head_sha ?? null,
-                pushAfter: Boolean(parsed.push_after),
-                repoName: parsed.repo_name,
-                tagName: parsed.tag_name,
-                latestTag: parsed.latest_tag ?? null,
-                commitsAhead: parsed.commits_ahead ?? 0,
-                warning: parsed.warning ?? null,
-              };
-            } else if (parsed.issue_id && parsed.branch && parsed.destination) {
-              gitAction = {
-                action: parsed.action ?? 'merge',
-                issueId: parsed.issue_id,
-                issueKey: parsed.issue_key ?? 'ISSUE',
-                projectId: parsed.project_id ?? '',
-                workspaceId: parsed.workspace_id ?? '',
-                branch: parsed.branch,
-                destination: parsed.destination,
-                headSha: parsed.head_sha ?? null,
-                pushAfter: Boolean(parsed.push_after),
-              };
-            }
-          } catch {
-            // Ignore malformed metadata
-          }
-        }
-        return {
-          approvalId: info.approval_id,
-          toolName: info.tool_name,
-          timeoutAt: info.timeout_at,
-          executionProcessId: info.execution_process_id,
-          questions,
-          isQuestion: Boolean(
-            info.is_question || info.kind === 'question' || questions
-          ),
-          gitAction,
-        };
+        return extractPendingApprovalContext(info, entries);
       }
     }
     return null;
   }, [processes, getPendingForProcess, entries]);
 
-  // Use approval_id as scratch key when pending approval exists to avoid
-  // prefilling approval response with queued follow-up message
-  const scratchId = useMemo(() => {
-    if (pendingApproval?.approvalId) {
-      return pendingApproval.approvalId;
-    }
-    return isNewSessionMode ? workspaceId : sessionId;
-  }, [pendingApproval?.approvalId, isNewSessionMode, workspaceId, sessionId]);
+  // Keep scratchId bound to the session/workspace so pending approvals never
+  // wipe or replace the user's in-progress chat draft.
+  const scratchId = useMemo(
+    () => (isNewSessionMode ? workspaceId : sessionId),
+    [isNewSessionMode, workspaceId, sessionId]
+  );
 
   // Get repos for file search (fallback to project repos for Captain)
   const { repos } = useWorkspaceRepo(workspaceId);
@@ -625,10 +515,6 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     () => (repos.length > 0 ? repos.map((r) => r.id) : (fallbackRepoIds ?? [])),
     [repos, fallbackRepoIds]
   );
-
-  // Approval feedback context
-  const feedbackContext = useApprovalFeedbackOptional();
-  const isInFeedbackMode = !!feedbackContext?.activeApproval;
 
   // Message edit context
   const editContext = useMessageEditContext();
@@ -826,7 +712,16 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     };
   }, [uploadFiles, workspaceId]);
 
-  // Allow Logs/Flutter companion cards to insert markdown error snippets into Chat
+  const [externalApprovalDraft, setExternalApprovalDraft] = useState<{
+    nonce: number;
+    text: string;
+  } | null>(null);
+  const pendingApprovalRef = useRef(pendingApproval);
+  pendingApprovalRef.current = pendingApproval;
+
+  // Allow Logs/Flutter/Workbench companion cards to insert markdown snippets:
+  // route plan revision comments into the decoupled approval tray when a plan
+  // approval is active, otherwise append into the main chat draft.
   useEffect(() => {
     const onInsertChatMarkdown = (ev: Event) => {
       const detail = (
@@ -834,6 +729,13 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
       ).detail;
       if (!detail?.markdown) return;
       if (detail.workspaceId && detail.workspaceId !== workspaceId) return;
+      if (pendingApprovalRef.current?.isPlanApproval) {
+        setExternalApprovalDraft((prev) => ({
+          nonce: (prev?.nonce ?? 0) + 1,
+          text: detail.markdown!,
+        }));
+        return;
+      }
       handleInsertMarkdown(detail.markdown);
     };
     window.addEventListener(
@@ -1362,30 +1264,6 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     ]
   );
 
-  // Handle feedback submission
-  const handleSubmitFeedback = useCallback(async () => {
-    if (!feedbackContext || !localMessage.trim()) return;
-    try {
-      await feedbackContext.submitFeedback(localMessage);
-      cancelDebouncedSave();
-      setLocalMessage('');
-      await clearDraft();
-    } catch {
-      // Error is handled in context
-    }
-  }, [
-    feedbackContext,
-    localMessage,
-    cancelDebouncedSave,
-    setLocalMessage,
-    clearDraft,
-  ]);
-
-  // Handle cancel feedback mode
-  const handleCancelFeedback = useCallback(() => {
-    feedbackContext?.exitFeedbackMode();
-  }, [feedbackContext]);
-
   const handleSteerQueuedItem = useCallback(
     async (itemId: string) => {
       try {
@@ -1461,11 +1339,7 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     Boolean(headedLive) ||
     isSending ||
     isStopping ||
-    !!feedbackContext?.isSubmitting ||
-    editRetryMutation.isPending ||
-    isApproving ||
-    isDenying ||
-    isAnswering;
+    editRetryMutation.isPending;
 
   const onDrop = useCallback(
     (acceptedFiles: File[]) => {
@@ -1601,9 +1475,6 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
   const handleApprove = useCallback(async () => {
     if (!pendingApproval) return;
 
-    // Exit feedback mode if active
-    feedbackContext?.exitFeedbackMode();
-
     try {
       await approveAsync({
         approvalId: pendingApproval.approvalId,
@@ -1617,18 +1488,10 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     } catch {
       // Error is handled by mutation
     }
-  }, [
-    pendingApproval,
-    feedbackContext,
-    approveAsync,
-    queryClient,
-    onScrollToBottom,
-  ]);
+  }, [pendingApproval, approveAsync, queryClient, onScrollToBottom]);
 
   const handleApproveSession = useCallback(async () => {
     if (!pendingApproval) return;
-
-    feedbackContext?.exitFeedbackMode();
 
     try {
       await approveAsync({
@@ -1643,13 +1506,26 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     } catch {
       // Error is handled by mutation
     }
-  }, [
-    pendingApproval,
-    feedbackContext,
-    approveAsync,
-    queryClient,
-    onScrollToBottom,
-  ]);
+  }, [pendingApproval, approveAsync, queryClient, onScrollToBottom]);
+
+  const handleApproveFromTray = useCallback(() => {
+    if (!pendingApproval) return;
+    if (pendingApproval.isPlanApproval && workspaceId && !isCaptain) {
+      window.dispatchEvent(
+        new CustomEvent('hivekanban:approve-and-execute-plan', {
+          detail: {
+            workspaceId,
+            planPath: 'plan.md',
+            isInlinePlan: true,
+            approvalId: pendingApproval.approvalId,
+            executionProcessId: pendingApproval.executionProcessId,
+          },
+        })
+      );
+      return;
+    }
+    void handleApprove();
+  }, [pendingApproval, workspaceId, isCaptain, handleApprove]);
 
   // Approve and immediately execute the reviewed plan from Right Workbench / Chat
   useEffect(() => {
@@ -1823,66 +1699,28 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     workspaceId,
   ]);
 
-  // Handle request changes (deny with feedback)
-  const handleRequestChanges = useCallback(async () => {
-    if (!pendingApproval || !localMessage.trim()) return;
+  // Handle deny / request changes from the decoupled PendingApprovalTray
+  // (never reads or clears the user's main chat draft)
+  const handleDenyApproval = useCallback(
+    async (reason?: string) => {
+      if (!pendingApproval) return;
 
-    try {
-      await denyAsync({
-        approvalId: pendingApproval.approvalId,
-        executionProcessId: pendingApproval.executionProcessId,
-        reason: localMessage.trim(),
-      });
-      cancelDebouncedSave();
-      setLocalMessage('');
-      await clearDraft();
+      try {
+        await denyAsync({
+          approvalId: pendingApproval.approvalId,
+          executionProcessId: pendingApproval.executionProcessId,
+          reason: reason?.trim() || undefined,
+        });
 
-      // Invalidate workspace summary cache to update sidebar & release preflight
-      queryClient.invalidateQueries({ queryKey: workspaceSummaryKeys.all });
-      queryClient.invalidateQueries({ queryKey: ['repo-release-preflight'] });
-      onScrollToBottom();
-    } catch {
-      // Error is handled by mutation
-    }
-  }, [
-    pendingApproval,
-    localMessage,
-    denyAsync,
-    cancelDebouncedSave,
-    setLocalMessage,
-    clearDraft,
-    queryClient,
-    onScrollToBottom,
-  ]);
-
-  const handleDenyGitAction = useCallback(async () => {
-    if (!pendingApproval) return;
-    try {
-      await denyAsync({
-        approvalId: pendingApproval.approvalId,
-        executionProcessId: pendingApproval.executionProcessId,
-        reason: localMessage.trim() || 'Từ chối xác nhận trong chat',
-      });
-      if (localMessage.trim()) {
-        cancelDebouncedSave();
-        setLocalMessage('');
-        await clearDraft();
+        queryClient.invalidateQueries({ queryKey: workspaceSummaryKeys.all });
+        queryClient.invalidateQueries({ queryKey: ['repo-release-preflight'] });
+        onScrollToBottom();
+      } catch {
+        // Error is handled by mutation
       }
-      queryClient.invalidateQueries({ queryKey: workspaceSummaryKeys.all });
-      onScrollToBottom();
-    } catch {
-      // Error is handled by mutation
-    }
-  }, [
-    pendingApproval,
-    localMessage,
-    denyAsync,
-    cancelDebouncedSave,
-    setLocalMessage,
-    clearDraft,
-    queryClient,
-    onScrollToBottom,
-  ]);
+    },
+    [pendingApproval, denyAsync, queryClient, onScrollToBottom]
+  );
 
   // Handle AskUserQuestion answer submission
   const handleAnswerQuestion = useCallback(
@@ -1912,7 +1750,6 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     : false;
 
   const status = computeExecutionStatus({
-    isInFeedbackMode,
     isInEditMode,
     isStopping,
     isQueueLoading,
@@ -2593,36 +2430,49 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
               }
             : undefined
         }
-        feedbackMode={
-          feedbackContext
+        pendingApprovalTray={
+          pendingApproval && !pendingApproval.isQuestion
             ? {
-                isActive: isInFeedbackMode,
-                onSubmitFeedback: handleSubmitFeedback,
-                onCancel: handleCancelFeedback,
-                isSubmitting: feedbackContext.isSubmitting,
-                error: feedbackContext.error,
-                isTimedOut: feedbackContext.isTimedOut,
-              }
-            : undefined
-        }
-        approvalMode={
-          pendingApproval &&
-          !pendingApproval.questions &&
-          !pendingApproval.isQuestion
-            ? {
-                isActive: true,
-                onApprove: handleApprove,
+                approvalId: pendingApproval.approvalId,
+                kind: pendingApproval.gitAction
+                  ? 'git'
+                  : pendingApproval.isPlanApproval
+                    ? 'plan'
+                    : 'tool',
+                toolTitle: pendingApproval.toolTitle,
+                toolSubject: pendingApproval.toolSubject,
+                gitAction: pendingApproval.gitAction,
+                isSubmitting: isApproving || isDenying,
+                isTimedOut: isApprovalTimedOut,
+                error: denyError?.message ?? null,
+                externalFeedbackDraft: pendingApproval.isPlanApproval
+                  ? externalApprovalDraft
+                  : null,
+                onApprove: handleApproveFromTray,
                 onApproveSession:
-                  !pendingApproval.gitAction &&
-                  pendingApproval.toolName !== 'ExitPlanMode' &&
-                  pendingApproval.toolName !== 'codex.plan' &&
-                  pendingApproval.toolName !== 'plan'
+                  !pendingApproval.gitAction && !pendingApproval.isPlanApproval
                     ? handleApproveSession
                     : undefined,
-                onRequestChanges: handleRequestChanges,
-                onDenyGitAction: pendingApproval.gitAction
-                  ? handleDenyGitAction
+                onDeny: (reason) => {
+                  void handleDenyApproval(reason);
+                },
+                onJumpToTimeline: pendingApproval.entryPatchKey
+                  ? () => onScrollToUserMessage(pendingApproval.entryPatchKey!)
                   : undefined,
+                onOpenWorkbench:
+                  pendingApproval.isPlanApproval && workspaceId
+                    ? () =>
+                        openInWorkbench(workspaceId, {
+                          type: 'plan',
+                          id: canonicalPlanTabId(workspaceId),
+                          title: 'plan.md',
+                          path: 'plan.md',
+                          sessionId,
+                          inlineContent: pendingApproval.planContent ?? '',
+                          planApprovalId: pendingApproval.approvalId,
+                          planStatus: 'pending_approval',
+                        })
+                    : undefined,
                 onViewGitDiff:
                   pendingApproval.gitAction?.workspaceId &&
                   pendingApproval.gitAction?.issueId
@@ -2639,17 +2489,14 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
                         });
                       }
                     : undefined,
-                gitAction: pendingApproval.gitAction,
-                isSubmitting: isApproving || isDenying,
-                isTimedOut: isApprovalTimedOut,
-                error: denyError?.message ?? null,
               }
             : undefined
         }
-        askQuestionMode={
-          pendingApproval?.questions && pendingApproval.questions.length > 0
+        askQuestionBanner={
+          pendingApproval?.isQuestion &&
+          pendingApproval.questions &&
+          pendingApproval.questions.length > 0
             ? {
-                isActive: true,
                 questions: pendingApproval.questions,
                 onSubmitAnswers: handleAnswerQuestion,
                 isSubmitting: isAnswering,

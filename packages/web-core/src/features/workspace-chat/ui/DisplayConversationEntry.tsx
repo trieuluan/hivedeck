@@ -504,7 +504,7 @@ function renderToolUseEntry(
 
   // Generic tool pending approval - use plan-style card
   if (status.status === 'pending_approval') {
-    // Question approvals are rendered via askQuestionMode in SessionChatBoxContainer.
+    // Question approvals are rendered via askQuestionBanner in SessionChatBoxContainer.
     // Avoid showing a duplicate inline approval card in the conversation timeline.
     if (action_type.action === 'ask_user_question') {
       return null;

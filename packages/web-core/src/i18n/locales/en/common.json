@@ -535,7 +535,10 @@
     "confirmSelection": "Confirm selection",
     "submitting": "Submitting answers...",
     "answeredCount": "Answered {{count}} question",
-    "answeredCount_other": "Answered {{count}} questions"
+    "answeredCount_other": "Answered {{count}} questions",
+    "otherOption": "Other…",
+    "customPlaceholder": "Type your own answer…",
+    "submitCustom": "Send"
   },
   "cardPipeline": {
     "title": "Pipeline",

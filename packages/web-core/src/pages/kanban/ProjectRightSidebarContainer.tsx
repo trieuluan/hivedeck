@@ -24,7 +24,6 @@ import { useProjectContext } from '@/shared/hooks/useProjectContext';
 import { useWorkspacesContext } from '@/shared/hooks/useWorkspacesContext';
 import { useWorkspaceContext } from '@/shared/hooks/useWorkspaceContext';
 import { ExecutionProcessesProvider } from '@/shared/providers/ExecutionProcessesProvider';
-import { ApprovalFeedbackProvider } from '@/features/workspace-chat/model/contexts/ApprovalFeedbackContext';
 import { EntriesProvider } from '@/features/workspace-chat/model/contexts/EntriesContext';
 import { MessageEditProvider } from '@/features/workspace-chat/model/contexts/MessageEditContext';
 import { CreateModeProvider } from '@/features/create-mode/model/CreateModeProvider';
@@ -411,191 +410,189 @@ export function WorkspaceSessionPanel({
       key={`${workspaceId}-${selectedSessionId ?? 'new'}`}
       sessionId={selectedSessionId}
     >
-      <ApprovalFeedbackProvider>
-        <EntriesProvider key={`${workspaceId}-${selectedSessionId ?? 'new'}`}>
-          <MessageEditProvider>
-            <div className="ship-chat relative flex h-full flex-1 flex-col bg-primary">
-              <div
-                className={`flex items-center justify-between px-base py-half border-b shrink-0${hideHeader ? ' hidden' : ''}`}
-              >
-                <div className="flex items-center gap-half min-w-0 font-ibm-plex-mono">
-                  <button
-                    type="button"
-                    onClick={handleOpenIssuePanel}
-                    className={`${breadcrumbButtonClass} shrink-0`}
-                    aria-label={t('common:ui.openLinkedIssue')}
-                  >
-                    {issueSimpleId ?? 'Issue'}
-                  </button>
-                  <span className="text-low text-sm shrink-0">/</span>
-                  <button
-                    type="button"
-                    onClick={handleOpenWorkspaceView}
-                    className={breadcrumbButtonClass}
-                    aria-label={t('common:ui.openWorkspace')}
-                  >
-                    {isDirectFolderBranch(workspaceBranch)
-                      ? workspace?.name ||
-                        workspaceSummary?.name ||
-                        'Folder trực tiếp'
-                      : (workspaceBranch ?? 'Workspace')}
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-half">
-                  <button
-                    type="button"
-                    onClick={handleOpenWorkspaceView}
-                    className="p-half rounded-sm text-low hover:text-normal hover:bg-panel transition-colors"
-                    aria-label={t('common:ui.openInWorkspaceView')}
-                  >
-                    <ArrowsOutIcon className="size-icon-sm" weight="bold" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onClose}
-                    className="p-half rounded-sm text-low hover:text-normal hover:bg-panel transition-colors"
-                    aria-label={t('common:ui.closeConversationView')}
-                  >
-                    <XIcon className="size-icon-sm" weight="bold" />
-                  </button>
-                </div>
+      <EntriesProvider key={`${workspaceId}-${selectedSessionId ?? 'new'}`}>
+        <MessageEditProvider>
+          <div className="ship-chat relative flex h-full flex-1 flex-col bg-primary">
+            <div
+              className={`flex items-center justify-between px-base py-half border-b shrink-0${hideHeader ? ' hidden' : ''}`}
+            >
+              <div className="flex items-center gap-half min-w-0 font-ibm-plex-mono">
+                <button
+                  type="button"
+                  onClick={handleOpenIssuePanel}
+                  className={`${breadcrumbButtonClass} shrink-0`}
+                  aria-label={t('common:ui.openLinkedIssue')}
+                >
+                  {issueSimpleId ?? 'Issue'}
+                </button>
+                <span className="text-low text-sm shrink-0">/</span>
+                <button
+                  type="button"
+                  onClick={handleOpenWorkspaceView}
+                  className={breadcrumbButtonClass}
+                  aria-label={t('common:ui.openWorkspace')}
+                >
+                  {isDirectFolderBranch(workspaceBranch)
+                    ? workspace?.name ||
+                      workspaceSummary?.name ||
+                      'Folder trực tiếp'
+                    : (workspaceBranch ?? 'Workspace')}
+                </button>
               </div>
 
-              <HeadedSessionIds workspace={workspaceWithSession} />
-
-              {agentBrowserNotice && (
-                <div className="mx-3 mt-2 flex items-center justify-between gap-2 rounded-md border border-brand/40 bg-secondary/80 px-2.5 py-1.5 text-xs shadow-xs shrink-0 animate-in fade-in-0 slide-in-from-top-1 duration-150">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span
-                      className={`size-2 rounded-full shrink-0 ${
-                        agentBrowserNotice.active
-                          ? 'bg-emerald-400 animate-pulse'
-                          : 'bg-brand'
-                      }`}
-                    />
-                    <GlobeIcon className="size-3.5 text-brand shrink-0" />
-                    <span className="truncate font-medium text-high">
-                      {agentBrowserNotice.active
-                        ? 'Agent đang chạy Browser'
-                        : 'Agent vừa mở Browser'}
-                      <span className="ml-1.5 font-ibm-plex-mono text-low">
-                        {agentBrowserNotice.label}
-                      </span>
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        useUiPreferencesStore
-                          .getState()
-                          .openAuxiliaryTab(
-                            RIGHT_MAIN_PANEL_MODES.PREVIEW,
-                            workspaceId
-                          );
-                        appNavigation.goToWorkspace(workspaceId);
-                      }}
-                      className="rounded-sm bg-brand px-2 py-0.5 text-[11px] font-medium text-white hover:opacity-90 transition-opacity"
-                    >
-                      Xem trực tiếp ↗
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setAgentBrowserNotice(null)}
-                      aria-label="Đóng thông báo Browser"
-                      className="p-0.5 rounded-sm text-low hover:text-normal hover:bg-panel transition-colors"
-                    >
-                      <XIcon className="size-3" />
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {workspaceWithSession ? (
-                <div className="flex flex-1 min-h-0 overflow-hidden justify-center">
-                  <div className="w-chat max-w-full h-full">
-                    <RetryUiProvider workspaceId={workspaceWithSession.id}>
-                      <ConversationList
-                        key={`${workspaceId}-${selectedSessionId ?? 'new'}`}
-                        ref={conversationListRef}
-                        attempt={workspaceWithSession}
-                        onAtBottomChange={handleAtBottomChange}
-                        onNewMessages={handleNewMessages}
-                        sessionScopeId={selectedSessionId}
-                      />
-                    </RetryUiProvider>
-                  </div>
-                </div>
-              ) : (
-                <div className="flex-1" />
-              )}
-
-              {workspaceWithSession && !isAtBottom && (
-                <div className="flex justify-center pointer-events-none">
-                  <div className="w-chat max-w-full relative">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setHasNewMessages(false);
-                        handleScrollToBottom('auto');
-                      }}
-                      className="absolute bottom-2 right-4 z-10 pointer-events-auto flex min-h-10 max-w-full items-center justify-center gap-half rounded-full border border-brand/40 bg-panel px-base py-half text-base font-medium text-normal shadow-lg transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
-                      aria-label={t('common:ui.scrollToBottom')}
-                    >
-                      <ArrowDownIcon className="size-icon-base" weight="bold" />
-                      {hasNewMessages ? (
-                        <span className="flex items-center gap-half">
-                          <span className="size-1.5 animate-pulse rounded-full bg-brand motion-reduce:animate-none" />
-                          <span>{t('common:ui.newMessages')}</span>
-                        </span>
-                      ) : (
-                        <span>{t('common:ui.scrollToBottom')}</span>
-                      )}
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              <div className="flex justify-center @container pl-px">
-                <SessionChatBoxContainer
-                  {...(isSessionsLoading || isWorkspaceLoading
-                    ? {
-                        mode: 'placeholder' as const,
-                      }
-                    : isNewSessionMode
-                      ? {
-                          mode: 'new-session' as const,
-                          workspaceId,
-                          onSelectSession: selectSession,
-                        }
-                      : selectedSession
-                        ? {
-                            mode: 'existing-session' as const,
-                            session: selectedSession,
-                            onSelectSession: selectSession,
-                            onStartNewSession: startNewSession,
-                          }
-                        : {
-                            mode: 'placeholder' as const,
-                          })}
-                  sessions={sessions}
-                  filesChanged={workspaceSummary?.filesChanged ?? 0}
-                  linesAdded={workspaceSummary?.linesAdded ?? 0}
-                  linesRemoved={workspaceSummary?.linesRemoved ?? 0}
-                  fallbackRepoIds={fallbackRepoIds}
-                  disableViewCode
-                  showOpenWorkspaceButton
-                  onScrollToPreviousMessage={handleScrollToPreviousMessage}
-                  onScrollToBottom={handleScrollToBottom}
-                  onScrollToUserMessage={handleScrollToUserMessage}
-                  getActiveTurnPatchKey={handleGetActiveTurnPatchKey}
-                />
+              <div className="flex items-center gap-half">
+                <button
+                  type="button"
+                  onClick={handleOpenWorkspaceView}
+                  className="p-half rounded-sm text-low hover:text-normal hover:bg-panel transition-colors"
+                  aria-label={t('common:ui.openInWorkspaceView')}
+                >
+                  <ArrowsOutIcon className="size-icon-sm" weight="bold" />
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="p-half rounded-sm text-low hover:text-normal hover:bg-panel transition-colors"
+                  aria-label={t('common:ui.closeConversationView')}
+                >
+                  <XIcon className="size-icon-sm" weight="bold" />
+                </button>
               </div>
             </div>
-          </MessageEditProvider>
-        </EntriesProvider>
-      </ApprovalFeedbackProvider>
+
+            <HeadedSessionIds workspace={workspaceWithSession} />
+
+            {agentBrowserNotice && (
+              <div className="mx-3 mt-2 flex items-center justify-between gap-2 rounded-md border border-brand/40 bg-secondary/80 px-2.5 py-1.5 text-xs shadow-xs shrink-0 animate-in fade-in-0 slide-in-from-top-1 duration-150">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    className={`size-2 rounded-full shrink-0 ${
+                      agentBrowserNotice.active
+                        ? 'bg-emerald-400 animate-pulse'
+                        : 'bg-brand'
+                    }`}
+                  />
+                  <GlobeIcon className="size-3.5 text-brand shrink-0" />
+                  <span className="truncate font-medium text-high">
+                    {agentBrowserNotice.active
+                      ? 'Agent đang chạy Browser'
+                      : 'Agent vừa mở Browser'}
+                    <span className="ml-1.5 font-ibm-plex-mono text-low">
+                      {agentBrowserNotice.label}
+                    </span>
+                  </span>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      useUiPreferencesStore
+                        .getState()
+                        .openAuxiliaryTab(
+                          RIGHT_MAIN_PANEL_MODES.PREVIEW,
+                          workspaceId
+                        );
+                      appNavigation.goToWorkspace(workspaceId);
+                    }}
+                    className="rounded-sm bg-brand px-2 py-0.5 text-[11px] font-medium text-white hover:opacity-90 transition-opacity"
+                  >
+                    Xem trực tiếp ↗
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAgentBrowserNotice(null)}
+                    aria-label="Đóng thông báo Browser"
+                    className="p-0.5 rounded-sm text-low hover:text-normal hover:bg-panel transition-colors"
+                  >
+                    <XIcon className="size-3" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {workspaceWithSession ? (
+              <div className="flex flex-1 min-h-0 overflow-hidden justify-center">
+                <div className="w-chat max-w-full h-full">
+                  <RetryUiProvider workspaceId={workspaceWithSession.id}>
+                    <ConversationList
+                      key={`${workspaceId}-${selectedSessionId ?? 'new'}`}
+                      ref={conversationListRef}
+                      attempt={workspaceWithSession}
+                      onAtBottomChange={handleAtBottomChange}
+                      onNewMessages={handleNewMessages}
+                      sessionScopeId={selectedSessionId}
+                    />
+                  </RetryUiProvider>
+                </div>
+              </div>
+            ) : (
+              <div className="flex-1" />
+            )}
+
+            {workspaceWithSession && !isAtBottom && (
+              <div className="flex justify-center pointer-events-none">
+                <div className="w-chat max-w-full relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHasNewMessages(false);
+                      handleScrollToBottom('auto');
+                    }}
+                    className="absolute bottom-2 right-4 z-10 pointer-events-auto flex min-h-10 max-w-full items-center justify-center gap-half rounded-full border border-brand/40 bg-panel px-base py-half text-base font-medium text-normal shadow-lg transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                    aria-label={t('common:ui.scrollToBottom')}
+                  >
+                    <ArrowDownIcon className="size-icon-base" weight="bold" />
+                    {hasNewMessages ? (
+                      <span className="flex items-center gap-half">
+                        <span className="size-1.5 animate-pulse rounded-full bg-brand motion-reduce:animate-none" />
+                        <span>{t('common:ui.newMessages')}</span>
+                      </span>
+                    ) : (
+                      <span>{t('common:ui.scrollToBottom')}</span>
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="flex justify-center @container pl-px">
+              <SessionChatBoxContainer
+                {...(isSessionsLoading || isWorkspaceLoading
+                  ? {
+                      mode: 'placeholder' as const,
+                    }
+                  : isNewSessionMode
+                    ? {
+                        mode: 'new-session' as const,
+                        workspaceId,
+                        onSelectSession: selectSession,
+                      }
+                    : selectedSession
+                      ? {
+                          mode: 'existing-session' as const,
+                          session: selectedSession,
+                          onSelectSession: selectSession,
+                          onStartNewSession: startNewSession,
+                        }
+                      : {
+                          mode: 'placeholder' as const,
+                        })}
+                sessions={sessions}
+                filesChanged={workspaceSummary?.filesChanged ?? 0}
+                linesAdded={workspaceSummary?.linesAdded ?? 0}
+                linesRemoved={workspaceSummary?.linesRemoved ?? 0}
+                fallbackRepoIds={fallbackRepoIds}
+                disableViewCode
+                showOpenWorkspaceButton
+                onScrollToPreviousMessage={handleScrollToPreviousMessage}
+                onScrollToBottom={handleScrollToBottom}
+                onScrollToUserMessage={handleScrollToUserMessage}
+                getActiveTurnPatchKey={handleGetActiveTurnPatchKey}
+              />
+            </div>
+          </div>
+        </MessageEditProvider>
+      </EntriesProvider>
     </ExecutionProcessesProvider>
   );
 }

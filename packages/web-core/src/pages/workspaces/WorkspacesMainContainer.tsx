@@ -25,7 +25,6 @@ import { SessionChatBoxContainer } from '@/features/workspace-chat/ui/SessionCha
 import { EntriesProvider } from '@/features/workspace-chat/model/contexts/EntriesContext';
 import { MessageEditProvider } from '@/features/workspace-chat/model/contexts/MessageEditContext';
 import { RetryUiProvider } from '@/features/workspace-chat/model/contexts/RetryUiContext';
-import { ApprovalFeedbackProvider } from '@/features/workspace-chat/model/contexts/ApprovalFeedbackContext';
 import { forwardWheelToScroller } from '@/features/workspace-chat/ui/forwardWheelToScroller';
 import { useDiffStats } from '@/shared/stores/useWorkspaceDiffStore';
 import { isDirectWorkspaceRepos } from '@/shared/lib/directFolder';
@@ -320,24 +319,22 @@ export const WorkspacesMainContainer = forwardRef<
   );
 
   return (
-    <ApprovalFeedbackProvider>
-      <EntriesProvider key={entriesProviderKey}>
-        <MessageEditProvider>
-          <WorkspacesMain
-            workspaceWithSession={
-              workspaceWithSession ? { id: workspaceWithSession.id } : undefined
-            }
-            isLoading={isLoading}
-            containerRef={containerRef}
-            conversationContent={conversationContent}
-            chatBoxContent={chatBoxContent}
-            contextBarContent={contextBarContent}
-            isAtBottom={isAtBottom}
-            onAtBottomChange={handleAtBottomChange}
-            onScrollToBottom={handleScrollToBottom}
-          />
-        </MessageEditProvider>
-      </EntriesProvider>
-    </ApprovalFeedbackProvider>
+    <EntriesProvider key={entriesProviderKey}>
+      <MessageEditProvider>
+        <WorkspacesMain
+          workspaceWithSession={
+            workspaceWithSession ? { id: workspaceWithSession.id } : undefined
+          }
+          isLoading={isLoading}
+          containerRef={containerRef}
+          conversationContent={conversationContent}
+          chatBoxContent={chatBoxContent}
+          contextBarContent={contextBarContent}
+          isAtBottom={isAtBottom}
+          onAtBottomChange={handleAtBottomChange}
+          onScrollToBottom={handleScrollToBottom}
+        />
+      </MessageEditProvider>
+    </EntriesProvider>
   );
 });

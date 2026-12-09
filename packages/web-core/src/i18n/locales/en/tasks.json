@@ -138,6 +138,19 @@
       "runNow": "Run now",
       "runNowHint": "Run this queued message now"
     },
+    "approvalTray": {
+      "toolPrompt": "Allow tool",
+      "jumpTimeline": "Timeline",
+      "openWorkbench": "Workbench →",
+      "approvePlan": "Approve & Execute",
+      "denyToggle": "Deny…",
+      "denyAndSteerToggle": "Deny / Steer…",
+      "denyNow": "Deny now",
+      "denyAndSteerSubmit": "Deny & Steer",
+      "denyReasonPlaceholder": "Optional reason or new direction for the agent (Enter to send)…",
+      "planFeedbackPlaceholder": "Describe what to revise in the plan (Enter to send)…",
+      "timedOut": "Approval timed out"
+    },
     "composer": {
       "placeholder": "Message the captain…",
       "sendHint": "{{shortcut}} to send · Shift+Enter for a new line",

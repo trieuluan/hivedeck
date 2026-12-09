@@ -47,10 +47,12 @@ import { ToolbarDropdown, ToolbarIconButton } from './Toolbar';
 import { ContextUsageGauge, type ContextUsageInfo } from './ContextUsageGauge';
 import { MiniHexBeacon } from './ChatTodoList';
 import { TodoProgressPopup, type TodoProgressItem } from './TodoProgressPopup';
+import { AskUserQuestionBanner } from './AskUserQuestionBanner';
 import {
-  AskUserQuestionBanner,
-  type AskUserQuestionBannerHandle,
-} from './AskUserQuestionBanner';
+  PendingApprovalTray,
+  type PendingApprovalTrayProps,
+} from './PendingApprovalTray';
+export type { GitActionApprovalInfo } from './PendingApprovalTray';
 import {
   TurnNavigationPopup,
   type TurnNavigationItem,
@@ -66,9 +68,8 @@ export type ExecutionStatus =
   | 'queued'
   | 'stopping'
   | 'queue-loading'
-  | 'feedback'
   | 'edit'
-  // Headed mid-turn: compose is disabled; Stop uses the existing execution stop.
+  // Headed mid-turn: compose is unlocked to queue; Stop uses the existing execution stop.
   // Headed-idle reuses 'idle' with onSend routed to live send-input.
   | 'headed-busy';
 
@@ -132,15 +133,6 @@ interface StatsProps {
   onResolveConflicts?: () => void;
 }
 
-interface FeedbackModeProps {
-  isActive: boolean;
-  onSubmitFeedback: () => void;
-  onCancel: () => void;
-  isSubmitting: boolean;
-  error?: string | null;
-  isTimedOut: boolean;
-}
-
 interface EditModeProps {
   isActive: boolean;
   onSubmitEdit: () => void;
@@ -148,38 +140,7 @@ interface EditModeProps {
   isSubmitting: boolean;
 }
 
-export interface GitActionApprovalInfo {
-  action: string;
-  issueId?: string;
-  issueKey?: string;
-  projectId?: string;
-  workspaceId?: string;
-  branch?: string;
-  destination: string;
-  headSha?: string | null;
-  pushAfter?: boolean;
-  repoName?: string;
-  tagName?: string;
-  latestTag?: string | null;
-  commitsAhead?: number;
-  warning?: string | null;
-}
-
-interface ApprovalModeProps {
-  isActive: boolean;
-  onApprove: () => void;
-  onApproveSession?: () => void;
-  onRequestChanges: () => void;
-  onDenyGitAction?: () => void;
-  onViewGitDiff?: () => void;
-  gitAction?: GitActionApprovalInfo;
-  isSubmitting: boolean;
-  isTimedOut: boolean;
-  error?: string | null;
-}
-
-interface AskQuestionModeProps {
-  isActive: boolean;
+interface AskQuestionBannerProps {
   questions: AskUserQuestionItem[];
   onSubmitAnswers: (answers: QuestionAnswer[]) => void;
   isSubmitting: boolean;
@@ -220,10 +181,9 @@ interface SessionChatBoxProps<TExecutor extends string = string> {
   actions: ActionsProps;
   session: SessionProps<TExecutor>;
   stats?: StatsProps;
-  feedbackMode?: FeedbackModeProps;
   editMode?: EditModeProps;
-  approvalMode?: ApprovalModeProps;
-  askQuestionMode?: AskQuestionModeProps;
+  pendingApprovalTray?: PendingApprovalTrayProps;
+  askQuestionBanner?: AskQuestionBannerProps;
   reviewComments?: ReviewCommentsProps;
   toolbarActions?: ToolbarActionsProps;
   modelSelector?: ReactNode;
@@ -320,10 +280,9 @@ export function SessionChatBox<TExecutor extends string = string>({
   actions,
   session,
   stats,
-  feedbackMode,
   editMode,
-  approvalMode,
-  askQuestionMode,
+  pendingApprovalTray,
+  askQuestionBanner,
   reviewComments,
   toolbarActions,
   modelSelector,
@@ -379,7 +338,6 @@ export function SessionChatBox<TExecutor extends string = string>({
       : '{{shortcut}} to send · Shift+Enter for a new line',
   })}`;
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const askQuestionBannerRef = useRef<AskUserQuestionBannerHandle>(null);
   const [todoPopupOpen, setTodoPopupOpen] = useState(false);
 
   const wasCompactingRef = useRef(false);
@@ -420,31 +378,16 @@ export function SessionChatBox<TExecutor extends string = string>({
     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   };
 
-  // Determine if in feedback mode, edit mode, or approval mode
-  const isInFeedbackMode = feedbackMode?.isActive ?? false;
+  // Only edit mode swaps composer focusKey / action buttons; approvals and
+  // AskUserQuestion stay self-contained in their own trays above the composer.
   const isInEditMode = editMode?.isActive ?? false;
-  const isInApprovalMode = approvalMode?.isActive ?? false;
-  const isInAskQuestionMode = askQuestionMode?.isActive ?? false;
-
-  // Key to force editor remount when entering feedback/edit/approval/question mode (triggers auto-focus)
-  const focusKey = isInFeedbackMode
-    ? 'feedback'
-    : isInEditMode
-      ? 'edit'
-      : isInApprovalMode
-        ? 'approval'
-        : isInAskQuestionMode
-          ? 'question'
-          : 'normal';
+  const focusKey = isInEditMode ? 'edit' : 'normal';
 
   const isDisabled = Boolean(
     composerLocked ||
       status === 'sending' ||
       status === 'stopping' ||
-      feedbackMode?.isSubmitting ||
-      editMode?.isSubmitting ||
-      approvalMode?.isSubmitting ||
-      askQuestionMode?.isSubmitting
+      editMode?.isSubmitting
   );
   const isQueued = status === 'queued';
   const isRunning =
@@ -459,11 +402,6 @@ export function SessionChatBox<TExecutor extends string = string>({
     editor.value.trim().length > 0 || (reviewComments?.count ?? 0) > 0;
   const canSend = hasContent && !isDisabled && status !== 'queue-loading';
   const areContentInsertActionsDisabled = isDisabled || disableContentInsert;
-  // The pulsating dot (subtle, always on) shows for every actively-working
-  // state including headed-live mid-turn turns. The animated border is the
-  // eye-catching variant, gated behind the settings toggle, and only for the
-  // classic headless statuses (not headed-live, where the tmux timeline
-  // already signals activity).
   const isActivelyWorking =
     status === 'running' ||
     status === 'queued' ||
@@ -471,69 +409,40 @@ export function SessionChatBox<TExecutor extends string = string>({
     status === 'sending';
   const showRunningAnimation =
     (isActivelyWorking || status === 'headed-busy') &&
-    !isInApprovalMode &&
-    !isInAskQuestionMode &&
     editor.value.trim().length === 0;
   const showRunningOutline =
     isActivelyWorking &&
-    !isInApprovalMode &&
-    !isInAskQuestionMode &&
     editor.value.trim().length === 0 &&
     animateRunningOutline;
 
-  const placeholder = isInFeedbackMode
-    ? 'Provide feedback for the plan...'
-    : isInEditMode
-      ? 'Edit your message...'
-      : isInApprovalMode
-        ? 'Provide feedback to request changes...'
-        : isInAskQuestionMode
-          ? 'Type a different answer...'
-          : isRunning
-            ? isCaptain
-              ? t('conversation.composer.runningCaptainPlaceholder', {
-                  defaultValue: isVietnamese
-                    ? 'Nhắn để xếp hàng cho thuyền trưởng… (bấm ⚡ ở hàng đợi để lái ngay)'
-                    : 'Message to queue for the captain… (click ⚡ in queue to steer now)',
-                })
-              : t('conversation.composer.runningAgentPlaceholder', {
-                  defaultValue: isVietnamese
-                    ? 'Nhắn để xếp hàng… (bấm ⚡ ở hàng đợi để lái ngay)'
-                    : 'Message to queue… (click ⚡ in queue to steer now)',
-                })
-            : isCaptain
-              ? t('conversation.composer.placeholder', {
-                  defaultValue: isVietnamese
-                    ? 'Nhắn thuyền trưởng…'
-                    : 'Message the captain…',
-                })
-              : t('conversation.composer.agentPlaceholder', {
-                  defaultValue: isVietnamese
-                    ? 'Nhắn agent…'
-                    : 'Message the agent…',
-                });
+  const placeholder = isInEditMode
+    ? 'Edit your message...'
+    : isRunning
+      ? isCaptain
+        ? t('conversation.composer.runningCaptainPlaceholder', {
+            defaultValue: isVietnamese
+              ? 'Nhắn để xếp hàng cho thuyền trưởng… (bấm ⚡ ở hàng đợi để lái ngay)'
+              : 'Message to queue for the captain… (click ⚡ in queue to steer now)',
+          })
+        : t('conversation.composer.runningAgentPlaceholder', {
+            defaultValue: isVietnamese
+              ? 'Nhắn để xếp hàng… (bấm ⚡ ở hàng đợi để lái ngay)'
+              : 'Message to queue… (click ⚡ in queue to steer now)',
+          })
+      : isCaptain
+        ? t('conversation.composer.placeholder', {
+            defaultValue: isVietnamese
+              ? 'Nhắn thuyền trưởng…'
+              : 'Message the captain…',
+          })
+        : t('conversation.composer.agentPlaceholder', {
+            defaultValue: isVietnamese ? 'Nhắn agent…' : 'Message the agent…',
+          });
 
-  // Cmd+Enter / Enter handler
+  // Cmd+Enter / Enter handler (never hijacked by pending approvals/questions)
   const handleCmdEnter = () => {
     if (isComposerDisabled) return;
-    // AskUserQuestion mode: Enter submits custom text as answer
-    if (isInAskQuestionMode && hasContent && !askQuestionMode?.isTimedOut) {
-      askQuestionBannerRef.current?.submitCustomAnswer(editor.value);
-      editor.onChange('');
-      return;
-    }
-    // Approval mode: Cmd+Enter triggers approve or request changes based on input
-    if (isInApprovalMode && !approvalMode?.isTimedOut) {
-      if (canSend) {
-        approvalMode?.onRequestChanges();
-      } else {
-        approvalMode?.onApprove();
-      }
-      return;
-    }
-    if (isInFeedbackMode && canSend && !feedbackMode?.isTimedOut) {
-      feedbackMode?.onSubmitFeedback();
-    } else if (isInEditMode && canSend) {
+    if (isInEditMode && canSend) {
       editMode?.onSubmitEdit();
     } else if (isRunning && canSend) {
       actions.onQueue();
@@ -606,34 +515,6 @@ export function SessionChatBox<TExecutor extends string = string>({
   );
 
   const renderActionButtons = () => {
-    // Feedback mode takes precedence.
-    if (isInFeedbackMode) {
-      if (feedbackMode?.isTimedOut) {
-        return (
-          <PrimaryButton
-            variant="secondary"
-            onClick={feedbackMode.onCancel}
-            value={t('conversation.actions.cancel')}
-          />
-        );
-      }
-      return (
-        <>
-          <PrimaryButton
-            variant="secondary"
-            onClick={feedbackMode?.onCancel}
-            value={t('conversation.actions.cancel')}
-          />
-          <PrimaryButton
-            onClick={feedbackMode?.onSubmitFeedback}
-            disabled={!canSend || feedbackMode?.isSubmitting}
-            actionIcon={feedbackMode?.isSubmitting ? 'spinner' : undefined}
-            value={t('conversation.actions.submitFeedback')}
-          />
-        </>
-      );
-    }
-
     // Edit mode
     if (isInEditMode) {
       return (
@@ -649,75 +530,6 @@ export function SessionChatBox<TExecutor extends string = string>({
             actionIcon={editMode?.isSubmitting ? 'spinner' : undefined}
             value={t('conversation.retry')}
           />
-        </>
-      );
-    }
-
-    // Approval mode
-    if (isInApprovalMode) {
-      if (approvalMode?.isTimedOut || approvalMode?.gitAction) {
-        return stopButton;
-      }
-
-      const hasMessage = editor.value.trim().length > 0;
-
-      return (
-        <>
-          {stopButton}
-          {hasMessage ? (
-            <PrimaryButton
-              onClick={approvalMode?.onRequestChanges}
-              disabled={approvalMode?.isSubmitting}
-              actionIcon={approvalMode?.isSubmitting ? 'spinner' : undefined}
-              value={t('conversation.actions.requestChanges')}
-            />
-          ) : (
-            <div className="flex items-center gap-1.5">
-              {approvalMode?.onApproveSession && (
-                <button
-                  type="button"
-                  onClick={approvalMode.onApproveSession}
-                  disabled={approvalMode?.isSubmitting}
-                  title={t('conversation.actions.approveSession')}
-                  className="h-cta rounded-sm border border-border bg-secondary px-2.5 text-xs font-medium text-normal hover:text-high disabled:cursor-not-allowed disabled:opacity-50 transition-colors"
-                >
-                  {t('conversation.actions.approveSession')}
-                </button>
-              )}
-              <PrimaryButton
-                onClick={approvalMode?.onApprove}
-                disabled={approvalMode?.isSubmitting}
-                actionIcon={approvalMode?.isSubmitting ? 'spinner' : undefined}
-                value={t('conversation.actions.approve')}
-              />
-            </div>
-          )}
-        </>
-      );
-    }
-
-    // AskUserQuestion mode
-    if (isInAskQuestionMode) {
-      if (askQuestionMode?.isTimedOut) {
-        return stopButton;
-      }
-
-      const hasMessage = editor.value.trim().length > 0;
-
-      return (
-        <>
-          {stopButton}
-          {hasMessage && (
-            <PrimaryButton
-              onClick={() => {
-                askQuestionBannerRef.current?.submitCustomAnswer(editor.value);
-                editor.onChange('');
-              }}
-              disabled={askQuestionMode?.isSubmitting}
-              actionIcon={askQuestionMode?.isSubmitting ? 'spinner' : undefined}
-              value={t('conversation.actions.send')}
-            />
-          )}
         </>
       );
     }
@@ -772,7 +584,6 @@ export function SessionChatBox<TExecutor extends string = string>({
 
       case 'stopping':
         return stopButton;
-      case 'feedback':
       case 'edit':
         return null;
     }
@@ -813,171 +624,6 @@ export function SessionChatBox<TExecutor extends string = string>({
             <TrashIcon className="h-4 w-4" />
           </button>
         </div>
-      );
-    }
-
-    // Git merge / push / release_tag inline confirmation banner
-    if (isInApprovalMode && approvalMode?.gitAction) {
-      const ga = approvalMode.gitAction;
-      const isReleaseTag = ga.action === 'release_tag';
-      const isMerge = ga.action === 'merge';
-      const isTargetBranchPush =
-        !isMerge &&
-        !isReleaseTag &&
-        Boolean(ga.destination) &&
-        ga.destination !== ga.branch;
-      const isChainMerge = isMerge && Boolean(ga.branch?.includes('→'));
-      const isMultiMerge = isMerge && Boolean(ga.branch?.includes('nhánh'));
-      const isChainOrMultiMerge = isChainMerge || isMultiMerge;
-      const shortSha = ga.headSha ? ga.headSha.slice(0, 8) : null;
-      const pushMainCount = ga.commitsAhead ?? 0;
-      banners.push(
-        <div
-          key="git-action-approval"
-          className="bg-brand/10 border-b border-brand/30 px-double py-2.5 flex flex-col gap-2"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <WarningIcon
-                className="size-icon-sm text-brand shrink-0"
-                weight="bold"
-              />
-              <span className="text-xs font-semibold text-high truncate">
-                {isReleaseTag
-                  ? `Xác nhận đóng & push release tag ${ga.tagName ?? ''}?`
-                  : isChainMerge
-                    ? `Xác nhận merge chuỗi vào ${ga.destination}?`
-                    : isMultiMerge
-                      ? `Xác nhận merge ${ga.branch ?? ''} vào ${ga.destination}?`
-                      : isMerge
-                        ? 'Xác nhận merge code vào base branch?'
-                        : isTargetBranchPush
-                          ? `Xác nhận push ${ga.destination} lên remote?`
-                          : 'Xác nhận push nhánh lên remote?'}
-              </span>
-              <span className="rounded border border-brand/35 bg-brand/15 px-1.5 py-0.5 font-mono text-[10px] text-brand shrink-0">
-                {isReleaseTag
-                  ? 'create_release_tag'
-                  : isMerge
-                    ? 'merge_issue'
-                    : 'push_issue'}
-              </span>
-            </div>
-            {approvalMode.onViewGitDiff && !isReleaseTag && (
-              <button
-                type="button"
-                onClick={approvalMode.onViewGitDiff}
-                className="rounded border border-border bg-secondary px-2 py-0.5 text-[11px] font-medium text-normal hover:bg-panel hover:text-high shrink-0 transition-colors"
-              >
-                Xem diff
-              </button>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5 pl-6 text-[11px]">
-            <span className="rounded border border-border bg-secondary px-1.5 py-0.5 font-mono text-high">
-              {isReleaseTag
-                ? (ga.repoName ?? 'repository')
-                : (ga.issueKey ?? 'ISSUE')}
-            </span>
-            <span
-              className={cn(
-                'rounded border px-1.5 py-0.5 font-mono',
-                isChainOrMultiMerge
-                  ? 'border-sky-500/35 bg-sky-500/10 text-sky-300'
-                  : isTargetBranchPush || isReleaseTag
-                    ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
-                    : 'border-border bg-secondary text-normal'
-              )}
-            >
-              {isReleaseTag
-                ? `${ga.destination} → origin (${ga.latestTag ? `${ga.latestTag} → ${ga.tagName ?? ''}` : (ga.tagName ?? '')})`
-                : isMerge
-                  ? `${ga.branch ?? ''} → ${ga.destination}`
-                  : isTargetBranchPush
-                    ? `target: ${ga.destination} → origin/${ga.destination}`
-                    : (ga.branch ?? '')}
-            </span>
-            {shortSha && (
-              <span className="rounded border border-border bg-secondary px-1.5 py-0.5 font-mono text-high">
-                SHA {shortSha}
-              </span>
-            )}
-            {isMerge && ga.pushAfter && (
-              <span className="rounded border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-emerald-300">
-                + Push {ga.destination}
-              </span>
-            )}
-            {isReleaseTag && ga.pushAfter && pushMainCount > 0 && (
-              <span className="rounded border border-sky-500/35 bg-sky-500/10 px-1.5 py-0.5 font-mono text-sky-300">
-                + Push {ga.destination} ({pushMainCount} commit)
-              </span>
-            )}
-          </div>
-
-          {isReleaseTag && ga.warning && (
-            <div className="ml-6 rounded border border-warning/40 bg-warning/10 px-2.5 py-1.5 text-[11px] text-warning">
-              {ga.warning}
-            </div>
-          )}
-
-          <div className="flex flex-wrap items-center justify-between gap-2 pl-6">
-            <span className="text-[11px] text-low">
-              {isReleaseTag
-                ? `Bấm xác nhận sẽ ${ga.pushAfter && pushMainCount > 0 ? `đẩy ${ga.destination} và ` : ''}push tag ${ga.tagName ?? ''} lên remote.`
-                : shortSha
-                  ? `Bấm xác nhận sẽ duyệt revision ${shortSha} và ${isMerge ? 'merge' : 'push'} ngay.`
-                  : `Bấm xác nhận sẽ duyệt và ${isMerge ? 'merge' : 'push'} ngay.`}
-            </span>
-            {!approvalMode.isTimedOut && (
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={approvalMode.isSubmitting}
-                  onClick={
-                    approvalMode.onDenyGitAction ??
-                    approvalMode.onRequestChanges
-                  }
-                  className="rounded-md border border-error/35 bg-error/10 px-2.5 py-1 text-xs font-medium text-error hover:bg-error/20 disabled:opacity-50 transition-colors"
-                >
-                  Từ chối
-                </button>
-                <button
-                  type="button"
-                  disabled={approvalMode.isSubmitting}
-                  onClick={approvalMode.onApprove}
-                  className="inline-flex items-center gap-1 rounded-md bg-success px-3 py-1 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50 transition-opacity"
-                >
-                  {approvalMode.isSubmitting ? (
-                    <SpinnerIcon className="size-3.5 animate-spin" />
-                  ) : (
-                    <CheckIcon className="size-3.5" weight="bold" />
-                  )}
-                  {isReleaseTag
-                    ? 'Xác nhận & Push Tag'
-                    : isMerge
-                      ? 'Xác nhận & Merge'
-                      : 'Xác nhận & Push'}
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      );
-    }
-
-    // AskUserQuestion banner (renders above input)
-    if (isInAskQuestionMode && askQuestionMode) {
-      banners.push(
-        <AskUserQuestionBanner
-          key="ask-question"
-          ref={askQuestionBannerRef}
-          questions={askQuestionMode.questions}
-          onSubmitAnswers={askQuestionMode.onSubmitAnswers}
-          isSubmitting={askQuestionMode.isSubmitting}
-          isTimedOut={askQuestionMode.isTimedOut}
-          error={askQuestionMode.error ?? null}
-        />
       );
     }
 
@@ -1177,21 +823,39 @@ export function SessionChatBox<TExecutor extends string = string>({
       );
     }
 
+    // Decoupled pending tool / plan / git approval tray
+    if (pendingApprovalTray) {
+      banners.push(
+        <PendingApprovalTray
+          key="pending-approval-tray"
+          {...pendingApprovalTray}
+        />
+      );
+    }
+
+    // Self-contained AskUserQuestion banner
+    if (askQuestionBanner) {
+      banners.push(
+        <AskUserQuestionBanner
+          key="ask-question"
+          questions={askQuestionBanner.questions}
+          onSubmitAnswers={askQuestionBanner.onSubmitAnswers}
+          isSubmitting={askQuestionBanner.isSubmitting}
+          isTimedOut={askQuestionBanner.isTimedOut}
+          error={askQuestionBanner.error ?? null}
+        />
+      );
+    }
+
     return banners.length > 0 ? <>{banners}</> : null;
   };
 
   // Combine errors
-  const displayError =
-    feedbackMode?.error ??
-    approvalMode?.error ??
-    askQuestionMode?.error ??
-    error;
+  const displayError = error;
 
   // Determine visual variant
   const getVisualVariant = () => {
-    if (isInFeedbackMode) return VisualVariant.FEEDBACK;
     if (isInEditMode) return VisualVariant.EDIT;
-    if (isInApprovalMode || isInAskQuestionMode) return VisualVariant.PLAN;
     return VisualVariant.NORMAL;
   };
 
@@ -1360,7 +1024,7 @@ export function SessionChatBox<TExecutor extends string = string>({
           {workspaceMcpControl}
           <ToolbarDropdown
             label={sessionLabel}
-            disabled={isInFeedbackMode || isInEditMode || isInApprovalMode}
+            disabled={isInEditMode}
             className="min-w-0 max-w-[120px]"
           >
             {/* New Session option */}
