@@ -37,7 +37,11 @@ describe('PendingApprovalTray', () => {
     );
 
     expect(screen.getByText('Bash')).toBeTruthy();
-    expect(screen.getByText('cargo test -p server')).toBeTruthy();
+    const subjectEl = screen.getByTestId('pending-approval-subject');
+    expect(subjectEl.textContent).toBe('cargo test -p server');
+    expect(subjectEl.className).toContain('block');
+    expect(subjectEl.className).toContain('w-full');
+    expect(subjectEl.className).toContain('truncate');
 
     fireEvent.click(screen.getByText('Timeline'));
     expect(onJumpToTimeline).toHaveBeenCalledTimes(1);

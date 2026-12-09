@@ -340,13 +340,13 @@ export function PendingApprovalTray({
         data-testid="pending-approval-tray"
         className="border-b border-amber-500/35 bg-amber-500/10 px-double py-2 text-xs"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-1 items-center gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
             <ClipboardTextIcon
               className="size-4 shrink-0 text-amber-400"
               weight="fill"
             />
-            <span className="truncate font-semibold text-high">
+            <span className="min-w-0 truncate font-semibold text-high">
               {toolTitle}
             </span>
             {toolSubject && (
@@ -354,32 +354,38 @@ export function PendingApprovalTray({
                 {toolSubject}
               </span>
             )}
-            {onJumpToTimeline && (
-              <button
-                type="button"
-                onClick={onJumpToTimeline}
-                className="inline-flex shrink-0 items-center gap-0.5 rounded border border-border bg-primary px-1.5 py-0.5 text-[11px] text-low transition-colors hover:text-high"
-              >
-                <ArrowUpRightIcon className="size-3" />
-                <span>
-                  {t('conversation.approvalTray.jumpTimeline', {
-                    defaultValue: 'Timeline',
-                  })}
-                </span>
-              </button>
-            )}
-            {onOpenWorkbench && (
-              <button
-                type="button"
-                onClick={onOpenWorkbench}
-                className="shrink-0 rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-200 transition-colors hover:bg-amber-500/25"
-              >
-                {t('conversation.approvalTray.openWorkbench', {
-                  defaultValue: 'Workbench →',
-                })}
-              </button>
-            )}
           </div>
+          {(onJumpToTimeline || onOpenWorkbench) && (
+            <div className="flex shrink-0 items-center gap-1.5">
+              {onJumpToTimeline && (
+                <button
+                  type="button"
+                  onClick={onJumpToTimeline}
+                  className="inline-flex shrink-0 items-center gap-0.5 rounded border border-border bg-primary px-1.5 py-0.5 text-[11px] text-low transition-colors hover:text-high"
+                >
+                  <ArrowUpRightIcon className="size-3" />
+                  <span>
+                    {t('conversation.approvalTray.jumpTimeline', {
+                      defaultValue: 'Timeline',
+                    })}
+                  </span>
+                </button>
+              )}
+              {onOpenWorkbench && (
+                <button
+                  type="button"
+                  onClick={onOpenWorkbench}
+                  className="shrink-0 rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-200 transition-colors hover:bg-amber-500/25"
+                >
+                  {t('conversation.approvalTray.openWorkbench', {
+                    defaultValue: 'Workbench →',
+                  })}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+        <div className="mt-2 flex flex-wrap items-center justify-end gap-1.5">
           {isTimedOut ? (
             <span className="text-[11px] text-error">
               {t('conversation.approvalTray.timedOut', {
@@ -389,7 +395,7 @@ export function PendingApprovalTray({
               })}
             </span>
           ) : (
-            <div className="flex shrink-0 items-center gap-1.5">
+            <>
               <button
                 type="button"
                 disabled={isSubmitting}
@@ -418,7 +424,7 @@ export function PendingApprovalTray({
                   })}
                 </span>
               </button>
-            </div>
+            </>
           )}
         </div>
         {renderInlineFeedbackForm()}
@@ -432,8 +438,8 @@ export function PendingApprovalTray({
       data-testid="pending-approval-tray"
       className="border-b border-amber-500/35 bg-amber-500/10 px-double py-2 text-xs"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
           <ShieldWarningIcon
             className="size-4 shrink-0 text-warning"
             weight="fill"
@@ -443,32 +449,35 @@ export function PendingApprovalTray({
               defaultValue: isVietnamese ? 'Cho phép chạy' : 'Allow tool',
             })}
           </span>
-          <code className="shrink-0 rounded border border-border bg-secondary px-1.5 py-0.5 font-mono text-[11px] font-semibold text-high">
+          <code className="truncate rounded border border-border bg-secondary px-1.5 py-0.5 font-mono text-[11px] font-semibold text-high">
             {toolTitle}
           </code>
-          {toolSubject && (
-            <code
-              title={toolSubject}
-              className="min-w-0 truncate rounded bg-primary/70 px-1.5 py-0.5 font-mono text-[11px] text-normal"
-            >
-              {toolSubject}
-            </code>
-          )}
-          {onJumpToTimeline && (
-            <button
-              type="button"
-              onClick={onJumpToTimeline}
-              className="inline-flex shrink-0 items-center gap-0.5 rounded border border-border bg-primary px-1.5 py-0.5 text-[11px] text-low transition-colors hover:text-high"
-            >
-              <ArrowUpRightIcon className="size-3" />
-              <span>
-                {t('conversation.approvalTray.jumpTimeline', {
-                  defaultValue: 'Timeline',
-                })}
-              </span>
-            </button>
-          )}
         </div>
+        {onJumpToTimeline && (
+          <button
+            type="button"
+            onClick={onJumpToTimeline}
+            className="inline-flex shrink-0 items-center gap-0.5 rounded border border-border bg-primary px-1.5 py-0.5 text-[11px] text-low transition-colors hover:text-high"
+          >
+            <ArrowUpRightIcon className="size-3" />
+            <span>
+              {t('conversation.approvalTray.jumpTimeline', {
+                defaultValue: 'Timeline',
+              })}
+            </span>
+          </button>
+        )}
+      </div>
+      {toolSubject && (
+        <code
+          title={toolSubject}
+          data-testid="pending-approval-subject"
+          className="mt-1.5 block w-full truncate rounded border border-border/70 bg-primary/80 px-2 py-1 font-mono text-[11px] text-normal"
+        >
+          {toolSubject}
+        </code>
+      )}
+      <div className="mt-2 flex flex-wrap items-center justify-end gap-1.5">
         {isTimedOut ? (
           <span className="text-[11px] text-error">
             {t('conversation.approvalTray.timedOut', {
@@ -478,7 +487,7 @@ export function PendingApprovalTray({
             })}
           </span>
         ) : (
-          <div className="flex shrink-0 items-center gap-1.5">
+          <>
             <button
               type="button"
               disabled={isSubmitting}
@@ -518,7 +527,7 @@ export function PendingApprovalTray({
               )}
               <span>{t('conversation.actions.approve')}</span>
             </button>
-          </div>
+          </>
         )}
       </div>
       {renderInlineFeedbackForm()}

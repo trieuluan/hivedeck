@@ -288,4 +288,88 @@ describe('planLifecycle', () => {
       })
     ).toBe('completed');
   });
+
+  it('keeps unapproved ExitPlanMode + Bash writing $HIVEKANBAN_ARTIFACTS_DIR/plan.md in awaiting_approval', () => {
+    const entries: PatchTypeWithKey[] = [
+      makeToolEntry(
+        'exit-1',
+        'ExitPlanMode',
+        {
+          action: 'plan_presentation',
+          plan: '# FX5 plan',
+        },
+        'pending_approval'
+      ),
+      makeToolEntry('bash-write-plan', 'Bash', {
+        action: 'command_run',
+        command:
+          'cat <<\'EOF\' > "$HIVEKANBAN_ARTIFACTS_DIR/plan.md"\n# FX5 plan\nEOF',
+        result: null,
+      }),
+    ];
+
+    const summary = computeWorkspacePlanExecutionSummary({
+      entries,
+      processes: [{ run_reason: 'codingagent', status: 'completed' }],
+    });
+
+    expect(summary.hasExecutionWorkAfterPlan).toBe(false);
+    expect(summary.hasSourceFileEditAfterPlan).toBe(false);
+
+    expect(
+      resolvePlanLifecycleStage({
+        isAttemptRunning: false,
+        isInternalHandoff: false,
+        isPendingToolApproval: false,
+        isPlanApproved: false,
+        planWorkflowStatus: null,
+        isWorkspacePlanModeActive: true,
+        tabPlanStatus: 'pending_approval',
+        diffFilesChanged: 0,
+        executionSummary: summary,
+      })
+    ).toBe('awaiting_approval');
+
+    expect(
+      resolvePlanLifecycleStage({
+        isAttemptRunning: false,
+        isInternalHandoff: false,
+        isPendingToolApproval: false,
+        isPlanApproved: false,
+        planWorkflowStatus: null,
+        isWorkspacePlanModeActive: false,
+        tabPlanStatus: 'pending_approval',
+        diffFilesChanged: 0,
+        executionSummary: summary,
+      })
+    ).toBe('awaiting_approval');
+
+    expect(
+      resolvePlanLifecycleStage({
+        isAttemptRunning: false,
+        isInternalHandoff: false,
+        isPendingToolApproval: false,
+        isPlanApproved: false,
+        planWorkflowStatus: null,
+        isWorkspacePlanModeActive: false,
+        tabPlanStatus: null,
+        diffFilesChanged: 0,
+        executionSummary: summary,
+      })
+    ).toBe('awaiting_approval');
+
+    expect(
+      resolvePlanLifecycleStage({
+        isAttemptRunning: false,
+        isInternalHandoff: false,
+        isPendingToolApproval: false,
+        isPlanApproved: true,
+        planWorkflowStatus: 'approved',
+        isWorkspacePlanModeActive: false,
+        tabPlanStatus: 'approved',
+        diffFilesChanged: 2,
+        executionSummary: summary,
+      })
+    ).toBe('completed');
+  });
 });

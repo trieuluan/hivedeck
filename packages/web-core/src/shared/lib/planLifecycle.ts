@@ -1,8 +1,10 @@
 import type { PatchTypeWithKey } from '@/shared/hooks/useConversationHistory/types';
 import { extractTodoSnapshots } from '@/features/workspace-chat/model/hooks/useTodos';
 import {
+  isHivekanbanArtifactCommand,
   isHivekanbanArtifactFilePath,
   isPlanArtifactPath,
+  isPlanArtifactWriteCommand,
 } from '@/shared/lib/planWorkflow';
 import type { TodoInspectorPayload } from '@/shared/stores/useWorkbenchInspectorStore';
 
@@ -17,6 +19,7 @@ export interface WorkspacePlanExecutionSummary {
   completedSteps: number;
   activeStepTitle: string | null;
   hasExecutionWorkAfterPlan: boolean;
+  hasSourceFileEditAfterPlan: boolean;
   latestAgentProcessStatus:
     | 'running'
     | 'completed'
@@ -64,6 +67,11 @@ export function computeWorkspacePlanExecutionSummary(opts: {
       isPlanArtifactPath(et.action_type.path)
     ) {
       lastDiskPlanEditIndex = i;
+    } else if (
+      et.action_type.action === 'command_run' &&
+      isPlanArtifactWriteCommand(et.action_type.command)
+    ) {
+      lastDiskPlanEditIndex = i;
     }
   }
 
@@ -76,6 +84,7 @@ export function computeWorkspacePlanExecutionSummary(opts: {
   );
 
   let hasExecutionWorkAfterPlan = false;
+  let hasSourceFileEditAfterPlan = false;
   if (anchorIndex >= 0) {
     for (let i = anchorIndex + 1; i < entries.length; i += 1) {
       const entry = entries[i];
@@ -84,17 +93,33 @@ export function computeWorkspacePlanExecutionSummary(opts: {
       if (et.type !== 'tool_use') continue;
       const action = et.action_type;
       if (
-        (action.action === 'file_edit' &&
-          !isHivekanbanArtifactFilePath(action.path)) ||
-        action.action === 'command_run' ||
+        action.action === 'file_edit' &&
+        !isHivekanbanArtifactFilePath(action.path)
+      ) {
+        hasSourceFileEditAfterPlan = true;
+        hasExecutionWorkAfterPlan = true;
+      } else if (
+        (action.action === 'command_run' &&
+          !isHivekanbanArtifactCommand(action.command)) ||
         action.action === 'task_create'
       ) {
         hasExecutionWorkAfterPlan = true;
-        break;
       }
     }
   } else {
     hasExecutionWorkAfterPlan = codingProcs.length >= 2;
+    for (const entry of entries) {
+      if (!entry || entry.type !== 'NORMALIZED_ENTRY') continue;
+      const et = entry.content.entry_type;
+      if (et.type !== 'tool_use') continue;
+      if (
+        et.action_type.action === 'file_edit' &&
+        !isHivekanbanArtifactFilePath(et.action_type.path)
+      ) {
+        hasSourceFileEditAfterPlan = true;
+        break;
+      }
+    }
   }
 
   const snapshots = extractTodoSnapshots(entries);
@@ -123,6 +148,7 @@ export function computeWorkspacePlanExecutionSummary(opts: {
     completedSteps,
     activeStepTitle,
     hasExecutionWorkAfterPlan,
+    hasSourceFileEditAfterPlan,
     latestAgentProcessStatus,
     hasCompletedAgentProcess,
     todosPayload,
@@ -136,6 +162,8 @@ export function resolvePlanLifecycleStage(opts: {
   isPendingToolApproval: boolean;
   isPlanApproved: boolean;
   planWorkflowStatus?: string | null;
+  isWorkspacePlanModeActive?: boolean;
+  tabPlanStatus?: 'pending_approval' | 'approved' | 'handed_off' | null;
   diffFilesChanged: number;
   executionSummary: WorkspacePlanExecutionSummary | null;
 }): PlanLifecycleStage {
@@ -143,10 +171,15 @@ export function resolvePlanLifecycleStage(opts: {
     return 'awaiting_approval';
   }
 
+  const isExplicitPlanFirstUnapproved =
+    opts.planWorkflowStatus === 'planning' ||
+    opts.planWorkflowStatus === 'awaiting_approval';
   const isUnapprovedPlanFirst =
     !opts.isPlanApproved &&
-    (opts.planWorkflowStatus === 'planning' ||
-      opts.planWorkflowStatus === 'awaiting_approval');
+    (isExplicitPlanFirstUnapproved ||
+      (!opts.isInternalHandoff &&
+        (Boolean(opts.isWorkspacePlanModeActive) ||
+          opts.tabPlanStatus === 'pending_approval')));
 
   if (opts.isStartingExecution || opts.isAttemptRunning) {
     if (!opts.isStartingExecution && isUnapprovedPlanFirst) {
@@ -162,7 +195,7 @@ export function resolvePlanLifecycleStage(opts: {
   const hasImplementationOccurred =
     opts.isInternalHandoff ||
     opts.isPlanApproved ||
-    Boolean(opts.executionSummary?.hasExecutionWorkAfterPlan) ||
+    Boolean(opts.executionSummary?.hasSourceFileEditAfterPlan) ||
     (opts.diffFilesChanged > 0 &&
       opts.planWorkflowStatus !== 'awaiting_approval' &&
       opts.planWorkflowStatus !== 'planning');

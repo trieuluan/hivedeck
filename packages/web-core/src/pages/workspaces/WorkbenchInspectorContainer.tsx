@@ -33,7 +33,7 @@ import {
   DiffViewBody,
   useDiffData,
 } from '@vibe/ui/components/PierreConversationDiff';
-import type { Diff } from 'shared/types';
+import { PermissionPolicy, type Diff } from 'shared/types';
 import {
   fileUrl,
   formatJsonContent,
@@ -81,6 +81,7 @@ import {
   isPlanArtifactPath,
 } from '@/shared/lib/planWorkflow';
 import { resolvePlanLifecycleStage } from '@/shared/lib/planLifecycle';
+import { getLatestConfigFromProcesses } from '@/shared/lib/executor';
 import { useWorkspaceExecution } from '@/shared/hooks/useWorkspaceExecution';
 import { kanbanApi } from '@/shared/lib/api';
 import { useOpenInEditor } from '@/shared/hooks/useOpenInEditor';
@@ -458,7 +459,7 @@ function InlineArtifactDocViewer({
   const updateTab = useWorkbenchInspectorStore((s) => s.updateInspectorTab);
   const { workspaces: remoteWorkspaces } = useWorkspacesContext();
   const workspaceFileLookup = useWorkspaceFileIndex(workspaceId);
-  const { isAttemptRunning } = useWorkspaceExecution(workspaceId);
+  const { isAttemptRunning, processes } = useWorkspaceExecution(workspaceId);
   const diffStats = useDiffStats();
   const { openAuxiliaryTab } = useWorkspacePanelState(workspaceId);
   const executionSummary = useWorkbenchInspectorStore(
@@ -582,6 +583,17 @@ function InlineArtifactDocViewer({
   const isPlanApprovedLocally = useUniversalPlanStore((s) =>
     s.isPlanApproved(workspaceId, planKey)
   );
+  const isStoredWorkspacePlanMode = useUniversalPlanStore((s) =>
+    Boolean(s.planModeByWorkspace[workspaceId])
+  );
+  const latestProcessConfig = useMemo(
+    () => getLatestConfigFromProcesses(processes),
+    [processes]
+  );
+  const isWorkspacePlanModeActive =
+    isStoredWorkspacePlanMode ||
+    latestProcessConfig?.permission_policy === PermissionPolicy.PLAN ||
+    latestProcessConfig?.variant === 'PLAN';
   const planWorkflow = getPlanWorkflowMeta(linkedIssue?.extension_metadata);
   const effectiveSemanticKind = activeMilestone?.semanticKind;
   const isInternalHandoff =
@@ -603,6 +615,8 @@ function InlineArtifactDocViewer({
     isPendingToolApproval,
     isPlanApproved,
     planWorkflowStatus: planWorkflow?.status ?? null,
+    isWorkspacePlanModeActive,
+    tabPlanStatus: tab.planStatus ?? null,
     diffFilesChanged: diffStats.files_changed,
     executionSummary,
   });

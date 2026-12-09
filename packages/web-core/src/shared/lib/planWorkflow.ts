@@ -61,3 +61,38 @@ export function isHivekanbanArtifactFilePath(path: string): boolean {
     /(^|\/)mockup(?:-[^/]*)?\.(?:html?|png|jpe?g|webp|svg)$/i.test(clean)
   );
 }
+
+const ARTIFACT_DIR_CMD_RE =
+  /(?:\$(?:\{?(?:HIVEKANBAN|HIVEDECK)_ARTIFACTS_DIR\}?)|(?:^|[/\\'"`\s])\.(?:hivekanban|hivedeck)[^/\\'"`\s]*[/\\]artifacts[/\\])/i;
+const PLAN_FILENAME_CMD_RE =
+  /(?:^|[/\\'"`\s])(?:plan|[^/\\'"`\s]+-plan)\.md(?=$|[\s'"`>;|&)])/i;
+const WRITE_VERB_CMD_RE =
+  /(?:>|>>|\btee\b|\bcp\b|\bmv\b|\binstall\b|cat\s*<<)/i;
+const MOCKUP_FILENAME_CMD_RE =
+  /(?:^|[/\\'"`\s])mockup(?:-[^/\\'"`\s]*)?\.(?:html?|png|jpe?g|webp|svg)(?=$|[\s'"`>;|&)])/i;
+
+/**
+ * Returns true when a shell command writes a `plan.md` / `*-plan.md` artifact
+ * (e.g. `cat <<'EOF' > $HIVEKANBAN_ARTIFACTS_DIR/plan.md`).
+ */
+export function isPlanArtifactWriteCommand(command: string): boolean {
+  if (!command.trim()) return false;
+  return (
+    PLAN_FILENAME_CMD_RE.test(command) &&
+    (ARTIFACT_DIR_CMD_RE.test(command) || WRITE_VERB_CMD_RE.test(command))
+  );
+}
+
+/**
+ * Returns true when a shell command operates solely on HiveKanban artifacts
+ * (`$HIVEKANBAN_ARTIFACTS_DIR`, `.hivekanban/artifacts/`, `plan.md`, `mockup.html`)
+ * rather than modifying project source files.
+ */
+export function isHivekanbanArtifactCommand(command: string): boolean {
+  if (!command.trim()) return false;
+  return (
+    isPlanArtifactWriteCommand(command) ||
+    ARTIFACT_DIR_CMD_RE.test(command) ||
+    MOCKUP_FILENAME_CMD_RE.test(command)
+  );
+}

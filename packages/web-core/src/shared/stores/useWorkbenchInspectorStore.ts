@@ -433,6 +433,8 @@ export const useWorkbenchInspectorStore = create<WorkbenchInspectorState>(
         prev.completedSteps === summary.completedSteps &&
         prev.activeStepTitle === summary.activeStepTitle &&
         prev.hasExecutionWorkAfterPlan === summary.hasExecutionWorkAfterPlan &&
+        prev.hasSourceFileEditAfterPlan ===
+          summary.hasSourceFileEditAfterPlan &&
         prev.latestAgentProcessStatus === summary.latestAgentProcessStatus &&
         prev.hasCompletedAgentProcess === summary.hasCompletedAgentProcess &&
         prev.todosPayload?.expansionKey === summary.todosPayload?.expansionKey
