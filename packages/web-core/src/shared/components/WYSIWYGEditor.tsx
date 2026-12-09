@@ -789,7 +789,7 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
       () => (
         <div
           className={cn(
-            'absolute top-0 left-0 text-base text-secondary-foreground text-low pointer-events-none truncate',
+            'absolute top-0 left-0 right-0 text-base text-secondary-foreground text-low pointer-events-none truncate',
             className
           )}
         >

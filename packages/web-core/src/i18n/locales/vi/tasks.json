@@ -155,8 +155,8 @@
       "placeholder": "Nhắn thuyền trưởng…",
       "sendHint": "{{shortcut}} để gửi · Shift+Enter xuống dòng",
       "agentPlaceholder": "Nhắn agent…",
-      "runningCaptainPlaceholder": "Nhắn để xếp hàng cho thuyền trưởng… (bấm ⚡ ở hàng đợi để lái ngay)",
-      "runningAgentPlaceholder": "Nhắn để xếp hàng… (bấm ⚡ ở hàng đợi để lái ngay)"
+      "runningCaptainPlaceholder": "Nhắn thuyền trưởng (xếp hàng)…",
+      "runningAgentPlaceholder": "Nhắn agent (xếp hàng)…"
     },
     "actions": {
       "cancel": "Huỷ",

@@ -421,13 +421,13 @@ export function SessionChatBox<TExecutor extends string = string>({
       ? isCaptain
         ? t('conversation.composer.runningCaptainPlaceholder', {
             defaultValue: isVietnamese
-              ? 'Nhắn để xếp hàng cho thuyền trưởng… (bấm ⚡ ở hàng đợi để lái ngay)'
-              : 'Message to queue for the captain… (click ⚡ in queue to steer now)',
+              ? 'Nhắn thuyền trưởng (xếp hàng)…'
+              : 'Queue a message for the captain…',
           })
         : t('conversation.composer.runningAgentPlaceholder', {
             defaultValue: isVietnamese
-              ? 'Nhắn để xếp hàng… (bấm ⚡ ở hàng đợi để lái ngay)'
-              : 'Message to queue… (click ⚡ in queue to steer now)',
+              ? 'Nhắn agent (xếp hàng)…'
+              : 'Queue a message…',
           })
       : isCaptain
         ? t('conversation.composer.placeholder', {
