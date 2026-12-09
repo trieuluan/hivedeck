@@ -252,6 +252,15 @@ async fn step(
     else {
         return Ok(Step::Wait);
     };
+    if deployment
+        .queued_message_service()
+        .is_interrupt_steering(latest.session_id)
+        || deployment
+            .queued_message_service()
+            .has_queued(latest.session_id)
+    {
+        return Ok(Step::Wait);
+    }
     match latest.status {
         ExecutionProcessStatus::Running => return Ok(Step::Wait),
         ExecutionProcessStatus::Killed => return Ok(Step::Stop("stopped by the owner")),

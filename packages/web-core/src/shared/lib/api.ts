@@ -52,6 +52,7 @@ import {
   UpdateScratch,
   PushError,
   QueueStatus,
+  SteerQueueResponse,
   PrCommentsResponse,
   MergeWorkspaceRequest,
   ShipWorkspaceRequest,
@@ -1901,13 +1902,46 @@ export const queueApi = {
   },
 
   /**
-   * Cancel a queued follow-up message
+   * Cancel/clear all queued follow-up messages for a session
    */
   cancel: async (sessionId: string): Promise<QueueStatus> => {
     const response = await makeRequest(`/api/sessions/${sessionId}/queue`, {
       method: 'DELETE',
     });
     return handleApiResponse<QueueStatus>(response);
+  },
+
+  /**
+   * Remove a single queued follow-up message by id
+   */
+  removeItem: async (
+    sessionId: string,
+    itemId: string
+  ): Promise<QueueStatus> => {
+    const response = await makeRequest(
+      `/api/sessions/${sessionId}/queue/${itemId}`,
+      {
+        method: 'DELETE',
+      }
+    );
+    return handleApiResponse<QueueStatus>(response);
+  },
+
+  /**
+   * Promote a queued item into an immediate live mid-turn steer
+   * (or run immediately if the session is already idle)
+   */
+  steerItem: async (
+    sessionId: string,
+    itemId: string
+  ): Promise<SteerQueueResponse> => {
+    const response = await makeRequest(
+      `/api/sessions/${sessionId}/queue/${itemId}/steer`,
+      {
+        method: 'POST',
+      }
+    );
+    return handleApiResponse<SteerQueueResponse>(response);
   },
 
   /**

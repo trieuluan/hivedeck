@@ -6,7 +6,7 @@ import {
   BaseAgentCapability,
   type ExecutorConfig,
   type Session,
-  type BaseCodingAgent,
+  BaseCodingAgent,
   ExecutionProcessStatus,
   PermissionPolicy,
 } from 'shared/types';
@@ -35,6 +35,7 @@ import {
   buildPlanApprovalFollowUpPrompt,
   buildPlanModeInstructionBlock,
   executorSupportsNativePlanPolicy,
+  stripPlanModeBlock,
 } from '@/shared/lib/universalPlanPrompt';
 import { getPlanWorkflowMeta } from '@/shared/lib/planWorkflow';
 import { useUniversalPlanStore } from '@/shared/stores/useUniversalPlanStore';
@@ -57,6 +58,7 @@ import { useExecutorConfig } from '@/shared/hooks/useExecutorConfig';
 import { useSessionMessageEditor } from '../model/hooks/useSessionMessageEditor';
 import { useSessionQueueInteraction } from '../model/hooks/useSessionQueueInteraction';
 import { useSessionSend } from '../model/hooks/useSessionSend';
+import { isSteeredUserMessageEntry } from '../model/deriveConversationSemanticTimeline';
 import { useSessionAttachments } from '../model/hooks/useSessionAttachments';
 import { useMessageEditRetry } from '../model/hooks/useMessageEditRetry';
 import { useBranchStatus } from '@/shared/hooks/useBranchStatus';
@@ -133,10 +135,9 @@ function computeExecutionStatus(params: {
   if (params.isInFeedbackMode) return 'feedback';
   if (params.isInEditMode) return 'edit';
   if (params.isStopping) return 'stopping';
-  if (params.isQueueLoading) return 'queue-loading';
+  if (params.isQueueLoading && params.isAttemptRunning) return 'queue-loading';
   if (params.isSendingFollowUp) return 'sending';
-  if (params.isQueued) return 'queued';
-  if (params.isAttemptRunning) return 'running';
+  if (params.isAttemptRunning) return params.isQueued ? 'queued' : 'running';
   return 'idle';
 }
 
@@ -351,10 +352,12 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
       )
       .map((entry) => {
         turnNumber++;
+        const rawContent =
+          entry.type === 'NORMALIZED_ENTRY' ? entry.content.content : '';
+        const isSteered = isSteeredUserMessageEntry(entry);
         return {
           patchKey: entry.patchKey,
-          content:
-            entry.type === 'NORMALIZED_ENTRY' ? entry.content.content : '',
+          content: isSteered ? `⚡ ${rawContent}` : rawContent,
           turnNumber,
         };
       });
@@ -895,13 +898,18 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
   // Queue interaction
   const {
     isQueued,
-    queuedMessage,
-    queuedConfig,
+    queuedMessages,
     isQueueLoading,
+    steeringItemId,
     queueMessage,
+    removeQueuedItem,
+    steerQueuedItem,
     cancelQueue,
     refreshQueueStatus,
-  } = useSessionQueueInteraction({ sessionId });
+  } = useSessionQueueInteraction({
+    sessionId,
+    isRunning: isAttemptRunning,
+  });
 
   // Send actions
   const {
@@ -1139,6 +1147,7 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
 
     const success = await send(prompt);
     if (success) {
+      void refreshQueueStatus();
       cancelDebouncedSave();
       setLocalMessage('');
       clearUploadedAttachments();
@@ -1165,6 +1174,7 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     executorConfig?.variant,
     onScrollToBottom,
     send,
+    refreshQueueStatus,
     localMessage,
     reviewMarkdown,
     cancelDebouncedSave,
@@ -1279,35 +1289,63 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
 
   // Queue message handler
   const handleQueueMessage = useCallback(async () => {
+    if (await tryHandleUniversalLearn(localMessage)) {
+      return;
+    }
     // Allow queueing if there's a message OR review comments, and we have a config
     if ((!localMessage.trim() && !reviewMarkdown) || !executorConfig) return;
 
-    const { prompt } = buildAgentPrompt(localMessage, [reviewMarkdown]);
+    const isUniversalPlanOn =
+      !isCaptain &&
+      Boolean(workspaceId) &&
+      (useUniversalPlanStore.getState().planModeByWorkspace[workspaceId!] ||
+        isIssuePlanFirstActive ||
+        (executorSupportsNativePlanPolicy(effectiveExecutor) &&
+          executorConfig?.permission_policy === PermissionPolicy.PLAN) ||
+        (!executorSupportsNativePlanPolicy(effectiveExecutor) &&
+          executorConfig?.variant === 'PLAN'));
+    const planContextBlock =
+      isUniversalPlanOn && !executorSupportsNativePlanPolicy(effectiveExecutor)
+        ? buildPlanModeInstructionBlock()
+        : null;
 
-    cancelDebouncedSave();
-    await saveToScratch(localMessage, executorConfig);
+    const { prompt, isSlashCommand } = buildAgentPrompt(localMessage, [
+      planContextBlock,
+      reviewMarkdown,
+    ]);
+
     await queueMessage(prompt, executorConfig);
 
-    // Clear local state after queueing (same as handleSend)
+    cancelDebouncedSave();
     setLocalMessage('');
     clearUploadedAttachments();
-    reviewContext?.clearComments();
+    if (scratchData) {
+      void clearDraft().catch(() => {});
+    }
+    if (!isSlashCommand) {
+      reviewContext?.clearComments();
+    }
   }, [
+    tryHandleUniversalLearn,
     localMessage,
     reviewMarkdown,
     executorConfig,
+    isCaptain,
+    workspaceId,
+    isIssuePlanFirstActive,
+    effectiveExecutor,
     queueMessage,
     cancelDebouncedSave,
-    saveToScratch,
     setLocalMessage,
     clearUploadedAttachments,
+    scratchData,
+    clearDraft,
     reviewContext,
   ]);
 
-  // Editor change handler
+  // Editor change handler (unlocked while running; typing never discards queued items)
   const handleEditorChange = useCallback(
     (value: string) => {
-      if (isQueued) cancelQueue();
       if (executorConfig) {
         handleMessageChange(value, executorConfig);
       } else {
@@ -1316,8 +1354,6 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
       if (sendError) clearError();
     },
     [
-      isQueued,
-      cancelQueue,
       handleMessageChange,
       executorConfig,
       sendError,
@@ -1350,22 +1386,67 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     feedbackContext?.exitFeedbackMode();
   }, [feedbackContext]);
 
-  // Handle cancel queue - restore message to editor
+  const handleSteerQueuedItem = useCallback(
+    async (itemId: string) => {
+      try {
+        await steerQueuedItem(itemId);
+        void queryClient.invalidateQueries({
+          queryKey: workspaceSummaryKeys.all,
+        });
+        void queryClient.invalidateQueries({
+          queryKey: workspaceSessionKeys.byWorkspace(workspaceId, hostId),
+        });
+        onScrollToBottom('smooth');
+      } catch (err) {
+        setLiveSendError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [steerQueuedItem, queryClient, workspaceId, hostId, onScrollToBottom]
+  );
+
+  const handleEditQueuedItem = useCallback(
+    async (itemId: string) => {
+      const target = queuedMessages.find((item) => item.id === itemId);
+      if (!target) return;
+      await removeQueuedItem(itemId);
+      const cleaned = stripPlanModeBlock(target.data.message);
+      const nextText = localMessage.trim()
+        ? `${localMessage}\n${cleaned}`
+        : cleaned;
+      if (executorConfig) {
+        handleMessageChange(nextText, executorConfig);
+      } else {
+        setLocalMessage(nextText);
+      }
+    },
+    [
+      queuedMessages,
+      removeQueuedItem,
+      localMessage,
+      executorConfig,
+      handleMessageChange,
+      setLocalMessage,
+    ]
+  );
+
+  const handleRemoveQueuedItem = useCallback(
+    async (itemId: string) => {
+      await removeQueuedItem(itemId);
+    },
+    [removeQueuedItem]
+  );
+
+  // Handle cancel queue - clear all items
   const handleCancelQueue = useCallback(async () => {
-    if (queuedMessage) {
-      setLocalMessage(queuedMessage);
-    }
-    if (queuedConfig) {
-      setExecutorOverrides(queuedConfig);
-    }
     await cancelQueue();
-  }, [
-    queuedMessage,
-    queuedConfig,
-    setLocalMessage,
-    setExecutorOverrides,
-    cancelQueue,
-  ]);
+  }, [cancelQueue]);
+
+  // Auto-drain FIFO queue when a headed-live tmux session finishes a turn and becomes idle
+  useEffect(() => {
+    if (headedLive?.idle && queuedMessages.length > 0 && !steeringItemId) {
+      void handleSteerQueuedItem(queuedMessages[0].id);
+    }
+  }, [headedLive?.idle, queuedMessages, steeringItemId, handleSteerQueuedItem]);
 
   // Message edit retry mutation
   const editRetryMutation = useMessageEditRetry(sessionId ?? '', () => {
@@ -1377,12 +1458,7 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
 
   const areAttachmentInputsDisabled =
     mode === 'placeholder' ||
-    isQueued ||
-    (isAttemptRunning &&
-      !headedLive?.idle &&
-      !isInFeedbackMode &&
-      !isInEditMode &&
-      !pendingApproval) ||
+    Boolean(headedLive) ||
     isSending ||
     isStopping ||
     !!feedbackContext?.isSubmitting ||
@@ -1911,19 +1987,12 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     }
   }, [pendingWakeup, isCancellingWakeup, queryClient, sessionId]);
 
-  // During loading, render with empty editor to preserve container UI
-  // In approval mode, don't show queued message - it's for follow-up, not approval response
+  // During loading, render with empty editor to preserve container UI.
+  // Keep editor decoupled from queuedMessages so users can keep typing freely.
   const editorValue = useMemo(() => {
     if (isScratchLoading || !hasInitialValue) return '';
-    if (pendingApproval) return localMessage;
-    return queuedMessage ?? localMessage;
-  }, [
-    isScratchLoading,
-    hasInitialValue,
-    pendingApproval,
-    queuedMessage,
-    localMessage,
-  ]);
+    return localMessage;
+  }, [isScratchLoading, hasInitialValue, localMessage]);
 
   const renderEditor = useCallback(
     ({
@@ -2037,6 +2106,23 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
           ) : undefined,
       }
     : undefined;
+
+  const steerMode: 'native_mid_turn' | 'soft_interrupt_resume' =
+    effectiveExecutor === BaseCodingAgent.CLAUDE_CODE ||
+    effectiveExecutor === BaseCodingAgent.CLAUDE_CODE_HEADED ||
+    effectiveExecutor === BaseCodingAgent.CODEX ||
+    effectiveExecutor === BaseCodingAgent.OPENCODE_HEADED
+      ? 'native_mid_turn'
+      : 'soft_interrupt_resume';
+
+  const queueTrayItems = useMemo(
+    () =>
+      queuedMessages.map((item) => ({
+        id: item.id,
+        message: stripPlanModeBlock(item.data.message) || item.data.message,
+      })),
+    [queuedMessages]
+  );
 
   // In placeholder mode, render a disabled version to maintain visual structure
   if (mode === 'placeholder') {
@@ -2373,6 +2459,27 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
         composerLocked={isBaseLocked}
         composerLockBanner={baseGuardBanner}
         topBanner={combinedTopBanner}
+        queueTray={
+          queueTrayItems.length > 0
+            ? {
+                items: queueTrayItems,
+                steerMode,
+                steeringItemId,
+                onSteerItem: (itemId) => {
+                  void handleSteerQueuedItem(itemId);
+                },
+                onEditItem: (itemId) => {
+                  void handleEditQueuedItem(itemId);
+                },
+                onRemoveItem: (itemId) => {
+                  void handleRemoveQueuedItem(itemId);
+                },
+                onClearAll: () => {
+                  void handleCancelQueue();
+                },
+              }
+            : undefined
+        }
         status={effectiveStatus}
         activity={agentActivity}
         animateRunningOutline={animateRunningOutline}

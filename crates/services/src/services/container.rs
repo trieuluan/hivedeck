@@ -51,6 +51,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::Error as SqlxError;
 use thiserror::Error;
 use tokio::{sync::RwLock, task::JoinHandle};
+use ts_rs::TS;
 use utils::{
     log_msg::LogMsg,
     msg_store::MsgStore,
@@ -63,6 +64,15 @@ use worktree_manager::WorktreeError;
 
 use crate::services::{execution_process, notification::NotificationService, speckit};
 pub type ContainerRef = String;
+
+/// Result of attempting to steer a currently running execution process in-place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum LiveSteerAttempt {
+    DeliveredInPlace,
+    NeedsSoftInterrupt,
+    NotRunningOrFinishing,
+}
 
 #[derive(Debug, Error)]
 pub enum ContainerError {
@@ -1002,6 +1012,16 @@ pub trait ContainerService {
     /// than spawning a new execution. Default: false (no interactive session).
     async fn is_interactive_session_live(&self, _execution_process: &ExecutionProcess) -> bool {
         false
+    }
+
+    /// Attempt to deliver a mid-turn steering prompt into an already-running
+    /// execution process without starting a separate execution.
+    async fn try_steer_running_process(
+        &self,
+        _execution_process: &ExecutionProcess,
+        _prompt: &str,
+    ) -> Result<LiveSteerAttempt, ContainerError> {
+        Ok(LiveSteerAttempt::NotRunningOrFinishing)
     }
 
     async fn try_commit_changes(&self, ctx: &ExecutionContext) -> Result<bool, ContainerError>;

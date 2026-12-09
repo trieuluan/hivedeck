@@ -200,6 +200,22 @@ impl ApiClient {
         unwrap_api_ok(resp).await
     }
 
+    /// `POST /api/sessions/{id}/steer` — steer an active turn mid-flight (or fall back
+    /// cleanly to follow-up / queue when supported by the backend).
+    pub async fn steer_message(
+        &self,
+        session_id: Uuid,
+        req: &QueueRequest,
+    ) -> Result<(), ApiError> {
+        let resp = self
+            .http
+            .post(format!("{}/sessions/{session_id}/steer", self.base))
+            .json(req)
+            .send()
+            .await?;
+        unwrap_api_ok(resp).await
+    }
+
     /// WS URL for the global pending-approvals stream.
     pub fn approvals_ws(&self) -> String {
         format!("{}/approvals/stream/ws", self.ws_base)

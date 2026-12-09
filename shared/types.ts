@@ -1236,19 +1236,29 @@ export type GitBranch = { name: string, is_current: boolean, is_remote: boolean,
 
 export type QueuedMessage = { 
 /**
- * The session this message is queued for
+ * Unique identifier for this queued item.
+ */
+id: string, 
+/**
+ * The session this message is queued for.
  */
 session_id: string, 
 /**
- * The follow-up data (message + variant)
+ * The follow-up data (message + executor config).
  */
 data: DraftFollowUpData, 
 /**
- * Timestamp when the message was queued
+ * Timestamp when the message was queued.
  */
 queued_at: string, };
 
-export type QueueStatus = { "status": "empty" } | { "status": "queued", message: QueuedMessage, };
+export type QueueStatus = { "status": "empty" } | { "status": "queued", messages: Array<QueuedMessage>, };
+
+export type SteerMode = "native_mid_turn" | "soft_interrupt_resume";
+
+export type SteerDeliveryKind = "live_mid_turn" | "soft_interrupt_resumed" | "started_follow_up";
+
+export type SteerQueueResponse = { delivery: SteerDeliveryKind, queue: QueueStatus, };
 
 export type ConflictOp = "rebase" | "merge" | "cherry_pick" | "revert";
 

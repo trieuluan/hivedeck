@@ -1,28 +1,39 @@
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { queueApi } from '@/shared/lib/api';
-import type { ExecutorConfig, QueueStatus } from 'shared/types';
+import type {
+  ExecutorConfig,
+  QueuedMessage,
+  QueueStatus,
+  SteerQueueResponse,
+} from 'shared/types';
 
 interface UseSessionQueueInteractionOptions {
   /** Session ID for queue operations */
   sessionId: string | undefined;
+  /** Poll queue status while a run is active so server FIFO drains reflect promptly */
+  isRunning?: boolean;
 }
 
 interface UseSessionQueueInteractionResult {
-  /** Whether a message is currently queued */
+  /** Whether at least one message is currently queued */
   isQueued: boolean;
-  /** The queued message content, if any */
-  queuedMessage: string | null;
-  /** The executor config from the queued message, if any */
-  queuedConfig: ExecutorConfig | null;
-  /** Whether a queue operation is in progress */
+  /** FIFO ordered queued messages for this session */
+  queuedMessages: QueuedMessage[];
+  /** Whether a queue mutation is in progress */
   isQueueLoading: boolean;
-  /** Queue a message for later execution */
+  /** Item id currently being steered/promoted */
+  steeringItemId: string | null;
+  /** Enqueue a message at the back of the FIFO queue */
   queueMessage: (
     message: string,
     executorConfig: ExecutorConfig
   ) => Promise<void>;
-  /** Cancel the queued message */
+  /** Remove a specific queued message by id */
+  removeQueuedItem: (itemId: string) => Promise<void>;
+  /** Promote a queued message into an immediate live steer (or run now if idle) */
+  steerQueuedItem: (itemId: string) => Promise<SteerQueueResponse | undefined>;
+  /** Clear all queued messages */
   cancelQueue: () => Promise<void>;
   /** Refresh queue status from server */
   refreshQueueStatus: () => Promise<void>;
@@ -31,31 +42,28 @@ interface UseSessionQueueInteractionResult {
 const QUEUE_STATUS_KEY = 'queue-status';
 
 /**
- * Hook to manage queue interaction for session messages.
+ * Hook to manage FIFO queue & click-to-steer interaction for session messages.
  * Uses TanStack Query for caching and mutation handling.
  */
 export function useSessionQueueInteraction({
   sessionId,
+  isRunning = false,
 }: UseSessionQueueInteractionOptions): UseSessionQueueInteractionResult {
   const queryClient = useQueryClient();
+  const [steeringItemId, setSteeringItemId] = useState<string | null>(null);
 
-  // Query for queue status
   const { data: queueStatus = { status: 'empty' as const }, refetch } =
     useQuery<QueueStatus>({
       queryKey: [QUEUE_STATUS_KEY, sessionId],
       queryFn: () => queueApi.getStatus(sessionId!),
       enabled: !!sessionId,
+      refetchInterval: isRunning ? 3000 : false,
     });
 
-  const isQueued = queueStatus.status === 'queued';
-  const queuedMessageData = isQueued
-    ? (queueStatus as Extract<QueueStatus, { status: 'queued' }>).message
-    : null;
-  const queuedMessage = queuedMessageData?.data.message ?? null;
-  const queuedConfig: ExecutorConfig | null =
-    queuedMessageData?.data.executor_config ?? null;
+  const queuedMessages: QueuedMessage[] =
+    queueStatus.status === 'queued' ? queueStatus.messages : [];
+  const isQueued = queuedMessages.length > 0;
 
-  // Mutation for queueing a message
   const queueMutation = useMutation({
     mutationFn: ({
       message,
@@ -73,7 +81,13 @@ export function useSessionQueueInteraction({
     },
   });
 
-  // Mutation for cancelling the queue
+  const removeItemMutation = useMutation({
+    mutationFn: (itemId: string) => queueApi.removeItem(sessionId!, itemId),
+    onSuccess: (status) => {
+      queryClient.setQueryData([QUEUE_STATUS_KEY, sessionId], status);
+    },
+  });
+
   const cancelMutation = useMutation({
     mutationFn: () => queueApi.cancel(sessionId!),
     onSuccess: (status) => {
@@ -92,6 +106,29 @@ export function useSessionQueueInteraction({
     [sessionId, queueMutation]
   );
 
+  const removeQueuedItem = useCallback(
+    async (itemId: string) => {
+      if (!sessionId) return;
+      await removeItemMutation.mutateAsync(itemId);
+    },
+    [sessionId, removeItemMutation]
+  );
+
+  const steerQueuedItem = useCallback(
+    async (itemId: string): Promise<SteerQueueResponse | undefined> => {
+      if (!sessionId) return undefined;
+      setSteeringItemId(itemId);
+      try {
+        const res = await queueApi.steerItem(sessionId, itemId);
+        queryClient.setQueryData([QUEUE_STATUS_KEY, sessionId], res.queue);
+        return res;
+      } finally {
+        setSteeringItemId((prev) => (prev === itemId ? null : prev));
+      }
+    },
+    [sessionId, queryClient]
+  );
+
   const cancelQueue = useCallback(async () => {
     if (!sessionId) return;
     await cancelMutation.mutateAsync();
@@ -104,10 +141,15 @@ export function useSessionQueueInteraction({
 
   return {
     isQueued,
-    queuedMessage,
-    queuedConfig,
-    isQueueLoading: queueMutation.isPending || cancelMutation.isPending,
+    queuedMessages,
+    isQueueLoading:
+      queueMutation.isPending ||
+      removeItemMutation.isPending ||
+      cancelMutation.isPending,
+    steeringItemId,
     queueMessage,
+    removeQueuedItem,
+    steerQueuedItem,
     cancelQueue,
     refreshQueueStatus,
   };

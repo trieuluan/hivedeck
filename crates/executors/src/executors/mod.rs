@@ -302,6 +302,16 @@ impl BaseCodingAgent {
         }
     }
 
+    /// How this agent supports live mid-turn steering when a turn is already running.
+    pub fn steer_mode(&self) -> SteerMode {
+        match self {
+            Self::ClaudeCode | Self::ClaudeCodeHeaded | Self::Codex | Self::OpencodeHeaded => {
+                SteerMode::NativeMidTurn
+            }
+            _ => SteerMode::SoftInterruptResume,
+        }
+    }
+
     /// Ephemeral local directories and files created at runtime by this CLI executor
     /// that must never be committed or indexed by code search tools.
     pub fn runtime_ephemeral_globs(&self) -> &'static [&'static str] {
@@ -449,6 +459,60 @@ pub type ExecutorExitSignal = tokio::sync::oneshot::Receiver<ExecutorExitResult>
 /// When cancelled, the executor should attempt to cancel gracefully before being killed.
 pub type CancellationToken = tokio_util::sync::CancellationToken;
 
+/// How a coding agent supports mid-turn steering from the Queue Tray.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum SteerMode {
+    NativeMidTurn,
+    SoftInterruptResume,
+}
+
+#[derive(Debug, Clone, thiserror::Error)]
+pub enum SteerError {
+    #[error("Active turn is already finishing")]
+    TurnAlreadyFinishing,
+    #[error("Steer channel closed")]
+    ChannelClosed,
+    #[error("Failed to steer execution: {0}")]
+    Protocol(String),
+}
+
+#[derive(Debug)]
+pub struct SteerCommand {
+    pub prompt: String,
+    pub reply_tx: tokio::sync::oneshot::Sender<Result<(), SteerError>>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ExecutorSteerHandle {
+    tx: tokio::sync::mpsc::Sender<SteerCommand>,
+}
+
+impl ExecutorSteerHandle {
+    pub fn channel() -> (Self, tokio::sync::mpsc::Receiver<SteerCommand>) {
+        let (tx, rx) = tokio::sync::mpsc::channel(16);
+        (Self { tx }, rx)
+    }
+
+    pub async fn steer(&self, prompt: String) -> Result<(), SteerError> {
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        self.tx
+            .send(SteerCommand { prompt, reply_tx })
+            .await
+            .map_err(|_| SteerError::ChannelClosed)?;
+        reply_rx.await.map_err(|_| SteerError::ChannelClosed)?
+    }
+}
+
+pub fn synthetic_user_steer_log_line(content: &str) -> String {
+    serde_json::json!({
+        "type": "hivekanban_user_steer",
+        "content": content,
+        "timestamp": chrono::Utc::now().to_rfc3339(),
+    })
+    .to_string()
+}
+
 #[derive(Debug)]
 pub struct SpawnedChild {
     pub child: AsyncGroupChild,
@@ -456,6 +520,8 @@ pub struct SpawnedChild {
     pub exit_signal: Option<ExecutorExitSignal>,
     /// Container → Executor: signals when container wants to cancel the execution
     pub cancel: Option<CancellationToken>,
+    /// Container → Executor: delivers live mid-turn user steering prompts
+    pub steer: Option<ExecutorSteerHandle>,
 }
 
 impl From<AsyncGroupChild> for SpawnedChild {
@@ -464,6 +530,7 @@ impl From<AsyncGroupChild> for SpawnedChild {
             child,
             exit_signal: None,
             cancel: None,
+            steer: None,
         }
     }
 }

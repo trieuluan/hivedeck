@@ -358,6 +358,32 @@ impl GitOp {
     }
 }
 
+/// Delivery mode for a TUI follow-up modal submission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FollowUpMode {
+    SendNow,
+    Queue,
+    Steer,
+}
+
+impl FollowUpMode {
+    pub fn next(self) -> Self {
+        match self {
+            FollowUpMode::SendNow => FollowUpMode::Queue,
+            FollowUpMode::Queue => FollowUpMode::Steer,
+            FollowUpMode::Steer => FollowUpMode::SendNow,
+        }
+    }
+
+    pub fn prev(self) -> Self {
+        match self {
+            FollowUpMode::SendNow => FollowUpMode::Steer,
+            FollowUpMode::Queue => FollowUpMode::SendNow,
+            FollowUpMode::Steer => FollowUpMode::Queue,
+        }
+    }
+}
+
 /// Which field of the create-PR form has focus.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PrField {
@@ -385,13 +411,12 @@ pub enum Modal {
         /// Which question currently has focus.
         focus: usize,
     },
-    /// Compose a follow-up message (or queue it) for a session.
+    /// Compose a follow-up, queued, or live-steered message for a session.
     FollowUp {
         session_id: Uuid,
         executor: String,
         buffer: String,
-        /// When true, queue after the current turn instead of sending now.
-        queue: bool,
+        mode: FollowUpMode,
     },
     /// Create or edit a kanban card.
     CardForm {
@@ -955,9 +980,10 @@ impl App {
                 KeyCode::Enter => self.submit_answer(),
                 _ => {}
             },
-            Modal::FollowUp { buffer, queue, .. } => match k.code {
+            Modal::FollowUp { buffer, mode, .. } => match k.code {
                 KeyCode::Esc => self.modal = None,
-                KeyCode::Tab => *queue = !*queue,
+                KeyCode::Tab => *mode = mode.next(),
+                KeyCode::BackTab => *mode = mode.prev(),
                 KeyCode::Enter => self.submit_followup(),
                 KeyCode::Backspace => {
                     buffer.pop();
@@ -1601,6 +1627,11 @@ impl App {
 
     fn begin_followup(&mut self) {
         let Some(d) = &self.detail else { return };
+        let is_running = d
+            .processes
+            .processes()
+            .iter()
+            .any(|p| p.run_reason == RunReason::CodingAgent && !p.status.is_terminal());
         self.modal = Some(Modal::FollowUp {
             session_id: d.session_id,
             executor: d
@@ -1608,7 +1639,11 @@ impl App {
                 .clone()
                 .unwrap_or_else(|| "CLAUDE_CODE".to_string()),
             buffer: String::new(),
-            queue: false,
+            mode: if is_running {
+                FollowUpMode::Queue
+            } else {
+                FollowUpMode::SendNow
+            },
         });
     }
 
@@ -1617,7 +1652,7 @@ impl App {
             session_id,
             executor,
             buffer,
-            queue,
+            mode,
         }) = self.modal.take()
         else {
             return;
@@ -1630,8 +1665,8 @@ impl App {
         let tx = self.tx.clone();
         let cfg = ExecutorConfigInput::new(executor);
         tokio::spawn(async move {
-            let msg = if queue {
-                match client
+            let msg = match mode {
+                FollowUpMode::Queue => match client
                     .queue_message(
                         session_id,
                         &QueueRequest {
@@ -1643,9 +1678,21 @@ impl App {
                 {
                     Ok(()) => "queued message".to_string(),
                     Err(e) => format!("queue failed: {e}"),
-                }
-            } else {
-                match client
+                },
+                FollowUpMode::Steer => match client
+                    .steer_message(
+                        session_id,
+                        &QueueRequest {
+                            message: prompt,
+                            executor_config: cfg,
+                        },
+                    )
+                    .await
+                {
+                    Ok(()) => "steered active turn".to_string(),
+                    Err(e) => format!("steer failed: {e}"),
+                },
+                FollowUpMode::SendNow => match client
                     .follow_up(
                         session_id,
                         &FollowUpRequest {
@@ -1657,7 +1704,7 @@ impl App {
                 {
                     Ok(()) => "sent follow-up".to_string(),
                     Err(e) => format!("follow-up failed: {e}"),
-                }
+                },
             };
             let _ = tx.send(AppEvent::Toast(msg));
         });

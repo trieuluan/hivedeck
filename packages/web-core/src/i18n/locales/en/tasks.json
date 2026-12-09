@@ -106,9 +106,6 @@
     "copyLogs": "Copy logs",
     "logsCopied": "Copied!"
   },
-  "followUp": {
-    "queuedMessage": "Message queued - will execute when current run finishes"
-  },
   "todoPopup": {
     "title": "Task Progress",
     "progress": "{{completed}}/{{total}} completed",
@@ -130,10 +127,23 @@
     "retry": "Retry",
     "showMore": "Show more",
     "showLess": "Show less",
+    "steeredMidTurnBadge": "Steered mid-turn",
+    "queueTray": {
+      "runningSummary": "Queue ({{count}}) — runs FIFO when turn finishes, or click ⚡ to steer now",
+      "idleSummary": "Preserved queue ({{count}}) — click Run now to continue",
+      "steerNow": "Steer now",
+      "steerNowHint": "Inject directly into the active turn now",
+      "interruptAndSteer": "Interrupt & Steer",
+      "interruptAndSteerHint": "Soft-interrupt current step and resume immediately with this message",
+      "runNow": "Run now",
+      "runNowHint": "Run this queued message now"
+    },
     "composer": {
       "placeholder": "Message the captain…",
       "sendHint": "{{shortcut}} to send · Shift+Enter for a new line",
-      "agentPlaceholder": "Message the agent…"
+      "agentPlaceholder": "Message the agent…",
+      "runningCaptainPlaceholder": "Message to queue for the captain… (click ⚡ in queue to steer now)",
+      "runningAgentPlaceholder": "Message to queue… (click ⚡ in queue to steer now)"
     },
     "actions": {
       "cancel": "Cancel",

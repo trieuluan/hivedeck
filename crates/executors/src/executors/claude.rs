@@ -41,8 +41,9 @@ use crate::{
     command::{CmdOverrides, CommandBuildError, CommandBuilder, CommandParts, apply_overrides},
     env::ExecutionEnv,
     executors::{
-        AppendPrompt, AvailabilityInfo, BaseCodingAgent, ExecutorError, SpawnedChild,
-        StandardCodingAgentExecutor, codex::client::LogWriter, utils::reorder_slash_commands,
+        AppendPrompt, AvailabilityInfo, BaseCodingAgent, ExecutorError, ExecutorSteerHandle,
+        SpawnedChild, StandardCodingAgentExecutor, codex::client::LogWriter,
+        utils::reorder_slash_commands,
     },
     logs::{
         ActionType, AnsweredQuestion, AskUserQuestionItem, AskUserQuestionOption, FileChange,
@@ -1150,6 +1151,8 @@ impl ClaudeCode {
         let repo_context = env.repo_context.clone();
         let commit_reminder_prompt = env.commit_reminder_prompt.clone();
         let cancel_for_task = cancel.clone();
+        let (steer_handle, mut raw_steer_rx) = ExecutorSteerHandle::channel();
+        let (peer_steer_tx, peer_steer_rx) = tokio::sync::mpsc::channel(16);
         tokio::spawn(async move {
             let log_writer = LogWriter::new(new_stdout);
             let client = ClaudeAgentClient::new(
@@ -1168,6 +1171,7 @@ impl ClaudeCode {
                 client.clone(),
                 cancel_for_task,
                 Some(exit_signal_tx),
+                Some(peer_steer_rx),
             );
 
             // Initialize control protocol
@@ -1189,6 +1193,14 @@ impl ClaudeCode {
                 let _ = log_writer
                     .log_raw(&format!("Error: Failed to send prompt - {e}"))
                     .await;
+                return;
+            }
+
+            // Forward live mid-turn steer commands only after initialization and initial prompt.
+            while let Some(cmd) = raw_steer_rx.recv().await {
+                if peer_steer_tx.send(cmd).await.is_err() {
+                    break;
+                }
             }
         });
 
@@ -1196,6 +1208,7 @@ impl ClaudeCode {
             child,
             exit_signal: Some(exit_signal_rx),
             cancel: Some(cancel),
+            steer: Some(steer_handle),
         })
     }
 }
@@ -3159,6 +3172,23 @@ impl ClaudeLogProcessor {
                 }
             }
             ClaudeJson::Unknown { data } => {
+                if data.get("type").and_then(|v| v.as_str()) == Some("hivekanban_user_steer") {
+                    if let Some(content) = data.get("content").and_then(|v| v.as_str()) {
+                        let timestamp = data
+                            .get("timestamp")
+                            .and_then(|v| v.as_str())
+                            .map(str::to_string);
+                        let entry = NormalizedEntry {
+                            timestamp,
+                            entry_type: NormalizedEntryType::UserMessage,
+                            content: content.to_string(),
+                            metadata: Some(serde_json::json!({ "steer": true })),
+                        };
+                        let idx = entry_index_provider.next();
+                        patches.push(ConversationPatch::add_normalized_entry(idx, entry));
+                    }
+                    return patches;
+                }
                 if crate::logs::utils::is_heartbeat_map(data) {
                     patches.push(self.heartbeat.next_patch(entry_index_provider));
                     return patches;
@@ -4389,6 +4419,23 @@ mod tests {
                 .content
                 .contains("Unrecognized JSON message"),
             "unknown type should render an Unrecognized JSON message entry, got {unknown_entries:?}"
+        );
+
+        let steer_line = r#"{"type":"hivekanban_user_steer","content":"Focus on tests","timestamp":"2026-12-09T00:00:00Z"}"#;
+        let steer_json: ClaudeJson = serde_json::from_str(steer_line).unwrap();
+        let mut p_steer = ClaudeLogProcessor::new();
+        let steer_patches =
+            p_steer.normalize_entries(&steer_json, "/repo", &EntryIndexProvider::test_new());
+        let steer_entries = patches_to_entries(&steer_patches);
+        assert_eq!(steer_entries.len(), 1);
+        assert!(matches!(
+            steer_entries[0].entry_type,
+            NormalizedEntryType::UserMessage
+        ));
+        assert_eq!(steer_entries[0].content, "Focus on tests");
+        assert_eq!(
+            steer_entries[0].metadata,
+            Some(serde_json::json!({ "steer": true }))
         );
     }
 

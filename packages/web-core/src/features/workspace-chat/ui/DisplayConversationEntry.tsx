@@ -58,6 +58,7 @@ import {
 import { ExecutionProcessesContext } from '@/shared/hooks/useExecutionProcessesContext';
 import { executorConfigFromAction } from '@/shared/lib/executor';
 import { useUniversalPlanStore } from '@/shared/stores/useUniversalPlanStore';
+import { hasSteerMetadata } from '../model/deriveConversationSemanticTimeline';
 import { cn } from '@/shared/lib/utils';
 import {
   ScriptFixerDialog,
@@ -641,7 +642,8 @@ function DisplayConversationEntry(props: Props) {
     case 'tool_use':
       return renderToolUseEntry(entryType, entry, props, t);
 
-    case 'user_message':
+    case 'user_message': {
+      const isSteeredMidTurn = hasSteerMetadata(entry);
       return (
         <UserMessageEntry
           content={entry.content}
@@ -652,8 +654,10 @@ function DisplayConversationEntry(props: Props) {
           executionProcessId={executionProcessId}
           executorCanFork={executorCanFork}
           resetAction={resetAction}
+          isSteeredMidTurn={isSteeredMidTurn}
         />
       );
+    }
 
     case 'assistant_message':
       // Claude Code reports provider failures as plain answer text.
@@ -1499,6 +1503,7 @@ function UserMessageEntry({
   executionProcessId,
   executorCanFork,
   resetAction,
+  isSteeredMidTurn = false,
 }: {
   content: string;
   timestamp: string | null;
@@ -1508,6 +1513,7 @@ function UserMessageEntry({
   executionProcessId: string | undefined;
   executorCanFork: boolean;
   resetAction: UseResetProcessResult;
+  isSteeredMidTurn?: boolean;
 }) {
   const [expanded, toggle] = usePersistedExpanded(`user:${expansionKey}`, true);
   const { startEdit, isEntryGreyed, isInEditMode } = useMessageEditContext();
@@ -1546,8 +1552,9 @@ function UserMessageEntry({
   // Only show actions when we have a process ID and not already in edit mode
   const canShowActions =
     !!executionProcessId && !isInEditMode && !isResetPending;
-  // Edit/retry/reset is not supported when the executor doesn't have the fork capability
-  const canEdit = canShowActions && executorCanFork;
+  // Edit/retry/reset is not supported when the executor doesn't have the fork capability,
+  // or for mid-turn steered messages injected into an active execution process.
+  const canEdit = canShowActions && executorCanFork && !isSteeredMidTurn;
   // Only show reset if we have a process ID, not in edit mode, and not pending
   const canReset = canEdit && canResetProcess(executionProcessId);
 
@@ -1627,6 +1634,16 @@ function UserMessageEntry({
         const body = block ? stripPipelineBlock(withoutPlan) : withoutPlan;
         return (
           <>
+            {isSteeredMidTurn && (
+              <div className="mb-1.5 inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-medium text-amber-200">
+                <span>
+                  ⚡{' '}
+                  {t('tasks:conversation.steeredMidTurnBadge', {
+                    defaultValue: 'Đã lái giữa lượt',
+                  })}
+                </span>
+              </div>
+            )}
             {showPlanBadge && (
               <div className="mb-1.5 inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-medium text-amber-200">
                 <span>📋 Chế độ Lên Plan · Chỉ đọc &amp; xuất plan.md</span>

@@ -16,11 +16,12 @@ use super::types::{CLIMessage, ControlRequestType, ControlResponseMessage, Contr
 use crate::{
     approvals::ExecutorApprovalError,
     executors::{
-        ExecutorError, ExecutorExitResult,
+        ExecutorError, ExecutorExitResult, SteerCommand, SteerError,
         claude::{
             client::ClaudeAgentClient,
             types::{Message, PermissionMode, SDKControlRequest, SDKControlRequestType},
         },
+        synthetic_user_steer_log_line,
     },
 };
 
@@ -303,6 +304,7 @@ impl ProtocolPeer {
         client: Arc<ClaudeAgentClient>,
         cancel: CancellationToken,
         exit_signal_tx: Option<oneshot::Sender<ExecutorExitResult>>,
+        steer_rx: Option<tokio::sync::mpsc::Receiver<SteerCommand>>,
     ) -> Self {
         let peer = Self {
             stdin: Arc::new(Mutex::new(Some(stdin))),
@@ -311,7 +313,7 @@ impl ProtocolPeer {
         let reader_peer = peer.clone();
         tokio::spawn(async move {
             if let Err(e) = reader_peer
-                .read_loop(stdout, client, cancel, exit_signal_tx)
+                .read_loop(stdout, client, cancel, exit_signal_tx, steer_rx)
                 .await
             {
                 tracing::error!("Protocol reader loop error: {}", e);
@@ -334,6 +336,7 @@ impl ProtocolPeer {
         client: Arc<ClaudeAgentClient>,
         cancel: CancellationToken,
         mut exit_signal_tx: Option<oneshot::Sender<ExecutorExitResult>>,
+        mut steer_rx: Option<tokio::sync::mpsc::Receiver<SteerCommand>>,
     ) -> Result<(), ExecutorError> {
         let mut reader = BufReader::new(stdout);
         let mut buffer = String::new();
@@ -341,6 +344,7 @@ impl ProtocolPeer {
         let mut active_bg_tasks: HashMap<String, BgTaskInfo> = HashMap::new();
         let mut main_turn_finished = false;
         let mut main_turn_succeeded = false;
+        let mut unconsumed_steers: usize = 0;
         let mut last_step_progress_at = Instant::now();
         let mut post_turn_started_at: Option<Instant> = None;
         let mut pending_stdin_close_at: Option<Instant> = None;
@@ -369,6 +373,43 @@ impl ProtocolPeer {
                     }
                     // Continue the loop to read Claude's response (it should send a result)
                 }
+                maybe_steer = async {
+                    if let Some(rx) = steer_rx.as_mut() {
+                        rx.recv().await
+                    } else {
+                        std::future::pending::<Option<SteerCommand>>().await
+                    }
+                }, if steer_rx.is_some() => {
+                    match maybe_steer {
+                        Some(cmd) => {
+                            let res = if main_turn_finished
+                                && active_bg_tasks.is_empty()
+                                && pending_stdin_close_at.is_none()
+                            {
+                                Err(SteerError::TurnAlreadyFinishing)
+                            } else {
+                                match self.send_user_message_checked(cmd.prompt.clone()).await {
+                                    Ok(()) => {
+                                        main_turn_finished = false;
+                                        main_turn_succeeded = false;
+                                        post_turn_started_at = None;
+                                        pending_stdin_close_at = None;
+                                        unconsumed_steers = unconsumed_steers.saturating_add(1);
+                                        last_step_progress_at = Instant::now();
+                                        let steer_line = synthetic_user_steer_log_line(&cmd.prompt);
+                                        let _ = client.log_message(&steer_line).await;
+                                        Ok(())
+                                    }
+                                    Err(err) => Err(err),
+                                }
+                            };
+                            let _ = cmd.reply_tx.send(res);
+                        }
+                        None => {
+                            steer_rx = None;
+                        }
+                    }
+                }
                 _ = async {
                     if let Some(deadline) = pending_stdin_close_at {
                         tokio::time::sleep_until(deadline).await;
@@ -377,6 +418,7 @@ impl ProtocolPeer {
                     }
                 }, if pending_stdin_close_at.is_some() => {
                     pending_stdin_close_at = None;
+                    unconsumed_steers = 0;
                     if main_turn_finished && active_bg_tasks.is_empty() {
                         self.close_stdin().await;
                     }
@@ -461,6 +503,18 @@ impl ProtocolPeer {
                                     main_turn_succeeded = false;
                                     post_turn_started_at = None;
                                     pending_stdin_close_at = None;
+                                }
+                                if msg_type == Some("assistant")
+                                    || (msg_type == Some("queue-operation")
+                                        && val.get("operation").and_then(|v| v.as_str())
+                                            == Some("dequeue"))
+                                {
+                                    unconsumed_steers = 0;
+                                    if msg_type == Some("queue-operation") {
+                                        main_turn_finished = false;
+                                        post_turn_started_at = None;
+                                        pending_stdin_close_at = None;
+                                    }
                                 }
 
                                 let mut bg_tasks_removed = false;
@@ -637,8 +691,13 @@ impl ProtocolPeer {
                                         post_turn_started_at = Some(Instant::now());
                                     }
                                     if active_bg_tasks.is_empty() {
-                                        pending_stdin_close_at = None;
-                                        self.close_stdin().await;
+                                        if unconsumed_steers > 0 {
+                                            pending_stdin_close_at =
+                                                Some(Instant::now() + POST_TURN_STDIN_CLOSE_GRACE);
+                                        } else {
+                                            pending_stdin_close_at = None;
+                                            self.close_stdin().await;
+                                        }
                                     } else {
                                         let _ = client
                                             .log_message(&bg_wait_status_line(
@@ -767,6 +826,30 @@ impl ProtocolPeer {
     pub async fn send_user_message(&self, content: String) -> Result<(), ExecutorError> {
         let message = Message::new_user(content);
         self.send_json(&message).await
+    }
+
+    /// Sends a user message while checking that stdin has not already been closed.
+    pub async fn send_user_message_checked(&self, content: String) -> Result<(), SteerError> {
+        let message = Message::new_user(content);
+        let json =
+            serde_json::to_string(&message).map_err(|e| SteerError::Protocol(e.to_string()))?;
+        let mut guard = self.stdin.lock().await;
+        let Some(stdin) = guard.as_mut() else {
+            return Err(SteerError::TurnAlreadyFinishing);
+        };
+        stdin
+            .write_all(json.as_bytes())
+            .await
+            .map_err(|_| SteerError::TurnAlreadyFinishing)?;
+        stdin
+            .write_all(b"\n")
+            .await
+            .map_err(|_| SteerError::TurnAlreadyFinishing)?;
+        stdin
+            .flush()
+            .await
+            .map_err(|_| SteerError::TurnAlreadyFinishing)?;
+        Ok(())
     }
 
     pub async fn initialize(&self, hooks: Option<serde_json::Value>) -> Result<(), ExecutorError> {

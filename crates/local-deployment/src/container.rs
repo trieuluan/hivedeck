@@ -20,7 +20,7 @@ use db::{
         issue::Issue,
         issue_workspace::IssueWorkspace,
         repo::Repo,
-        scratch::{DraftFollowUpData, Scratch, ScratchType},
+        scratch::DraftFollowUpData,
         session::{Session, SessionError},
         tag::Tag,
         workspace::{Workspace, WorkspaceKind},
@@ -38,17 +38,19 @@ use executors::{
     env::{ExecutionEnv, RepoContext},
     executors::{
         BaseCodingAgent, CancellationToken, ExecutorExitResult, ExecutorExitSignal,
-        StandardCodingAgentExecutor,
+        ExecutorSteerHandle, StandardCodingAgentExecutor, SteerError,
     },
     interactive::{self, InteractiveTmuxConfig},
-    logs::{NormalizedEntryType, utils::patch::extract_normalized_entry_from_patch},
+    logs::{
+        NormalizedEntry, NormalizedEntryType, utils::patch::extract_normalized_entry_from_patch,
+    },
 };
 use futures::{FutureExt, TryStreamExt, stream::select};
 use git::GitService;
 use services::services::{
     approvals::{Approvals, executor_approvals::ExecutorApprovalBridge},
     config::{Config, DEFAULT_COMMIT_REMINDER_PROMPT},
-    container::{ContainerError, ContainerRef, ContainerService},
+    container::{ContainerError, ContainerRef, ContainerService, LiveSteerAttempt},
     diff_stream::{self, DiffStreamHandle},
     execution_process,
     file::FileService,
@@ -100,6 +102,7 @@ pub struct LocalContainerService {
     /// Interactive (detached tmux) executions, keyed by execution id.
     detached_store: Arc<RwLock<HashMap<Uuid, DetachedHandle>>>,
     cancellation_tokens: Arc<RwLock<HashMap<Uuid, CancellationToken>>>,
+    steer_handles: Arc<RwLock<HashMap<Uuid, ExecutorSteerHandle>>>,
     msg_stores: Arc<RwLock<HashMap<Uuid, Arc<MsgStore>>>>,
     /// Tracks background tasks that stream logs to the database.
     /// When stopping execution, we await these to ensure logs are fully persisted.
@@ -459,6 +462,7 @@ impl LocalContainerService {
         let child_store = Arc::new(RwLock::new(HashMap::new()));
         let detached_store = Arc::new(RwLock::new(HashMap::new()));
         let cancellation_tokens = Arc::new(RwLock::new(HashMap::new()));
+        let steer_handles = Arc::new(RwLock::new(HashMap::new()));
         let db_stream_handles = Arc::new(RwLock::new(HashMap::new()));
         let exit_monitor_handles = Arc::new(RwLock::new(HashMap::new()));
         let workspace_touch_times = Arc::new(RwLock::new(HashMap::new()));
@@ -471,6 +475,7 @@ impl LocalContainerService {
             child_store,
             detached_store,
             cancellation_tokens,
+            steer_handles,
             msg_stores,
             db_stream_handles,
             exit_monitor_handles,
@@ -574,6 +579,16 @@ impl LocalContainerService {
     async fn take_cancellation_token(&self, id: &Uuid) -> Option<CancellationToken> {
         let mut map = self.cancellation_tokens.write().await;
         map.remove(id)
+    }
+
+    async fn add_steer_handle(&self, id: Uuid, handle: ExecutorSteerHandle) {
+        let mut map = self.steer_handles.write().await;
+        map.insert(id, handle);
+    }
+
+    async fn remove_steer_handle(&self, id: &Uuid) {
+        let mut map = self.steer_handles.write().await;
+        map.remove(id);
     }
 
     async fn add_db_stream_handle(&self, id: Uuid, handle: JoinHandle<()>) {
@@ -1184,9 +1199,13 @@ impl LocalContainerService {
                     ExecutionProcessStatus::Running
                 );
 
-                let mut already_finalized = false;
+                let already_finalized = false;
+                let mut cleanup_skipped_no_changes = false;
+                let is_interrupt_steering = container
+                    .queued_message_service
+                    .is_interrupt_steering(ctx.session.id);
 
-                if success || cleanup_done {
+                if !is_interrupt_steering && (success || cleanup_done) {
                     // Commit changes (if any) and get feedback about whether changes were made
                     let changes_committed = match container.try_commit_changes(&ctx).await {
                         Ok(committed) => committed,
@@ -1217,66 +1236,44 @@ impl LocalContainerService {
                             tracing::error!("Failed to start next action after completion: {}", e);
                         }
                     } else {
-                        let has_chained_follow_up = ctx
+                        tracing::info!(
+                            "Skipping cleanup script for workspace {} - no changes made by coding agent",
+                            ctx.workspace.id
+                        );
+                        cleanup_skipped_no_changes = true;
+                    }
+                }
+
+                if !is_interrupt_steering
+                    && !already_finalized
+                    && (container.should_finalize(&ctx) || cleanup_skipped_no_changes)
+                {
+                    let has_chained_follow_up = !cleanup_skipped_no_changes
+                        && ctx
                             .execution_process
                             .executor_action()
                             .ok()
                             .and_then(|action| action.next_action())
                             .is_some();
-                        if !has_chained_follow_up && container.maybe_start_auto_compact(&ctx).await
-                        {
-                            already_finalized = true;
-                        } else {
-                            tracing::info!(
-                                "Skipping cleanup script for workspace {} - no changes made by coding agent",
-                                ctx.workspace.id
-                            );
-
-                            // Manually finalize task since we're bypassing normal execution flow
-                            container.finalize_task(&ctx).await;
-                            already_finalized = true;
-                        }
-                    }
-                }
-
-                if !already_finalized && container.should_finalize(&ctx) {
-                    let has_chained_follow_up = ctx
-                        .execution_process
-                        .executor_action()
-                        .ok()
-                        .and_then(|action| action.next_action())
-                        .is_some();
                     let mut started_queued_follow_up = false;
 
-                    // Only execute queued messages if the execution succeeded
-                    // If it failed or was killed, just clear the queue and finalize
+                    // Only drain FIFO queued messages when the execution succeeded.
+                    // On failure or manual Stop (Killed), preserve the user's queued items
+                    // so they stay visible and runnable from the Queue Tray.
                     let should_execute_queued = !matches!(
                         ctx.execution_process.status,
                         ExecutionProcessStatus::Failed | ExecutionProcessStatus::Killed
                     );
 
-                    if let Some(queued_msg) =
-                        container.queued_message_service.take_queued(ctx.session.id)
-                    {
-                        if should_execute_queued {
+                    if should_execute_queued {
+                        if let Some(queued_msg) =
+                            container.queued_message_service.pop_front(ctx.session.id)
+                        {
                             tracing::info!(
-                                "Found queued message for session {}, starting follow-up execution",
+                                "Found queued message {} for session {}, starting follow-up execution",
+                                queued_msg.id,
                                 ctx.session.id
                             );
-
-                            // Delete the scratch since we're consuming the queued message
-                            if let Err(e) = Scratch::delete(
-                                &db.pool,
-                                ctx.session.id,
-                                &ScratchType::DraftFollowUp,
-                            )
-                            .await
-                            {
-                                tracing::warn!(
-                                    "Failed to delete scratch after consuming queued message: {}",
-                                    e
-                                );
-                            }
 
                             // Execute the queued follow-up
                             if let Err(e) = container
@@ -1289,20 +1286,21 @@ impl LocalContainerService {
                             } else {
                                 started_queued_follow_up = true;
                             }
+                        } else if !has_chained_follow_up
+                            && container.maybe_start_auto_compact(&ctx).await
+                        {
+                            started_queued_follow_up = true;
                         } else {
-                            // Execution failed or was killed - discard the queued message and finalize
+                            container.finalize_task(&ctx).await;
+                        }
+                    } else {
+                        if container.queued_message_service.has_queued(ctx.session.id) {
                             tracing::info!(
-                                "Discarding queued message for session {} due to execution status {:?}",
+                                "Preserving queued messages for session {} after execution status {:?}",
                                 ctx.session.id,
                                 ctx.execution_process.status
                             );
-                            container.finalize_task(&ctx).await;
                         }
-                    } else if !has_chained_follow_up
-                        && container.maybe_start_auto_compact(&ctx).await
-                    {
-                        started_queued_follow_up = true;
-                    } else {
                         container.finalize_task(&ctx).await;
                     }
 
@@ -1329,10 +1327,12 @@ impl LocalContainerService {
 
                 // When a parallel setup script finishes and no coding agent is running,
                 // consume any queued message that was stuck waiting
-                if matches!(
-                    ctx.execution_process.run_reason,
-                    ExecutionProcessRunReason::SetupScript
-                ) && !container.should_finalize(&ctx)
+                if !is_interrupt_steering
+                    && matches!(
+                        ctx.execution_process.run_reason,
+                        ExecutionProcessRunReason::SetupScript
+                    )
+                    && !container.should_finalize(&ctx)
                 {
                     let has_running_agent = ExecutionProcess::has_running_coding_agent_for_session(
                         &db.pool,
@@ -1343,22 +1343,13 @@ impl LocalContainerService {
 
                     if !has_running_agent
                         && let Some(queued_msg) =
-                            container.queued_message_service.take_queued(ctx.session.id)
+                            container.queued_message_service.pop_front(ctx.session.id)
                     {
                         tracing::info!(
-                            "Parallel setup script finished with queued message for session {}, starting follow-up",
+                            "Parallel setup script finished with queued message {} for session {}, starting follow-up",
+                            queued_msg.id,
                             ctx.session.id
                         );
-
-                        if let Err(e) =
-                            Scratch::delete(&db.pool, ctx.session.id, &ScratchType::DraftFollowUp)
-                                .await
-                        {
-                            tracing::warn!(
-                                "Failed to delete scratch after consuming queued message: {}",
-                                e
-                            );
-                        }
 
                         if let Err(e) = container
                             .start_queued_follow_up(&ctx, &queued_msg.data)
@@ -1400,6 +1391,7 @@ impl LocalContainerService {
             let _ = child.start_kill();
         }
         container.child_store.write().await.remove(&exec_id);
+        container.remove_steer_handle(&exec_id).await;
     }
 
     /// Spawn a background task that polls the child process for completion and
@@ -4199,6 +4191,9 @@ impl ContainerService for LocalContainerService {
             self.add_cancellation_token(execution_process.id, cancel)
                 .await;
         }
+        if let Some(steer) = spawned.steer {
+            self.add_steer_handle(execution_process.id, steer).await;
+        }
 
         // Spawn unified exit monitor: watches OS exit and optional executor signal
         let is_coding_agent =
@@ -4287,6 +4282,7 @@ impl ContainerService for LocalContainerService {
             .await?;
 
         // Try graceful cancellation first, then force kill
+        self.remove_steer_handle(&execution_process.id).await;
         if let Some(cancel) = self.take_cancellation_token(&execution_process.id).await {
             cancel.cancel();
 
@@ -4579,6 +4575,71 @@ impl ContainerService for LocalContainerService {
         }
         let tmux_session = interactive::tmux_session_name(execution_process.id);
         terminal::tmux_has_session(&tmux_session).await
+    }
+
+    async fn try_steer_running_process(
+        &self,
+        execution_process: &ExecutionProcess,
+        prompt: &str,
+    ) -> Result<LiveSteerAttempt, ContainerError> {
+        if let Some(handle) = self
+            .steer_handles
+            .read()
+            .await
+            .get(&execution_process.id)
+            .cloned()
+        {
+            return match handle.steer(prompt.to_string()).await {
+                Ok(()) => Ok(LiveSteerAttempt::DeliveredInPlace),
+                Err(SteerError::TurnAlreadyFinishing | SteerError::ChannelClosed) => {
+                    Ok(LiveSteerAttempt::NotRunningOrFinishing)
+                }
+                Err(SteerError::Protocol(msg)) => Err(ContainerError::Other(anyhow!(msg))),
+            };
+        }
+
+        if Self::interactive_config_of(execution_process).is_ok() {
+            if !self.is_interactive_session_live(execution_process).await {
+                return Ok(LiveSteerAttempt::NotRunningOrFinishing);
+            }
+            match self
+                .send_interactive_message(execution_process, prompt)
+                .await
+            {
+                Ok(()) => {
+                    if let Some(store) = self.get_msg_store_by_id(&execution_process.id).await {
+                        let idx =
+                            executors::logs::utils::EntryIndexProvider::start_from(&store).next();
+                        let entry = NormalizedEntry {
+                            timestamp: None,
+                            entry_type: NormalizedEntryType::UserMessage,
+                            content: prompt.to_string(),
+                            metadata: Some(serde_json::json!({ "steer": true })),
+                        };
+                        store.push_patch(
+                            executors::logs::utils::ConversationPatch::add_normalized_entry(
+                                idx, entry,
+                            ),
+                        );
+                    }
+                    return Ok(LiveSteerAttempt::DeliveredInPlace);
+                }
+                Err(ContainerError::InteractiveSessionGone) => {
+                    return Ok(LiveSteerAttempt::NotRunningOrFinishing);
+                }
+                Err(err) => return Err(err),
+            }
+        }
+
+        if self
+            .get_child_from_store(&execution_process.id)
+            .await
+            .is_some()
+        {
+            return Ok(LiveSteerAttempt::NeedsSoftInterrupt);
+        }
+
+        Ok(LiveSteerAttempt::NotRunningOrFinishing)
     }
 
     async fn stream_diff(

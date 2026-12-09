@@ -11,7 +11,7 @@ use ratatui::{
 
 use crate::{
     api::types::PRIORITIES,
-    app::{App, CardField, GitOp, Modal, PrField},
+    app::{App, CardField, FollowUpMode, GitOp, Modal, PrField},
 };
 
 pub fn render(f: &mut Frame, modal: &Modal, app: &App, area: Rect) {
@@ -24,7 +24,7 @@ pub fn render(f: &mut Frame, modal: &Modal, app: &App, area: Rect) {
             focus,
             ..
         } => render_answer(f, questions, selected, *focus, area),
-        Modal::FollowUp { buffer, queue, .. } => render_followup(f, buffer, *queue, area),
+        Modal::FollowUp { buffer, mode, .. } => render_followup(f, buffer, *mode, area),
         Modal::CardForm {
             editing,
             title,
@@ -314,19 +314,19 @@ fn label_span(label: &str, focused: bool) -> Span<'static> {
     }
 }
 
-fn render_followup(f: &mut Frame, buffer: &str, queue: bool, area: Rect) {
+fn render_followup(f: &mut Frame, buffer: &str, mode: FollowUpMode, area: Rect) {
     let popup = centered(70, 8, area);
     f.render_widget(Clear, popup);
-    let (mode, color) = if queue {
-        ("queue (after current turn)", Color::Yellow)
-    } else {
-        ("send now", Color::Green)
+    let (label, color) = match mode {
+        FollowUpMode::SendNow => ("send now", Color::Green),
+        FollowUpMode::Queue => ("queue (after current turn)", Color::Yellow),
+        FollowUpMode::Steer => ("⚡ steer mid-turn", Color::Cyan),
     };
     let body = vec![
         Line::from(vec![
             Span::raw("mode: ").fg(Color::Gray),
-            Span::raw(mode).fg(color).bold(),
-            Span::raw("   (⇥ toggle)").dim(),
+            Span::raw(label).fg(color).bold(),
+            Span::raw("   (⇥ cycle)").dim(),
         ]),
         Line::from(""),
         Line::from(vec![

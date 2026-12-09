@@ -12,7 +12,7 @@ use db::models::{
     coding_agent_turn::CodingAgentTurn,
     execution_process::{ExecutionProcess, ExecutionProcessRunReason},
     requests::UpdateSession,
-    scratch::{Scratch, ScratchType},
+    scratch::{DraftFollowUpData, Scratch, ScratchType},
     session::{CreateSession, Session, SessionError},
     workspace::{Workspace, WorkspaceError},
     workspace_repo::WorkspaceRepo,
@@ -146,6 +146,8 @@ pub struct FollowUpResponse {
     #[serde(flatten)]
     pub execution_process: ExecutionProcess,
     pub delivered_to_live_session: bool,
+    #[serde(default)]
+    pub queued: bool,
 }
 
 /// Whether a headed follow-up should be delivered into an existing live tmux
@@ -174,6 +176,27 @@ pub async fn follow_up(
     Json(payload): Json<CreateFollowUpAttempt>,
 ) -> Result<ResponseJson<ApiResponse<FollowUpResponse>>, ApiError> {
     let pool = &deployment.db().pool;
+
+    // Headless race guard: if a turn (such as Captain auto-tick) started just before
+    // this follow-up arrived, enqueue it FIFO instead of failing with 409 Conflict.
+    if payload.retry_process_id.is_none()
+        && !payload.executor_config.profile_id().executor.is_headed()
+        && let Some(running) =
+            ExecutionProcess::find_latest_running_coding_agent_for_session(pool, session.id).await?
+    {
+        deployment.queued_message_service().enqueue_message(
+            session.id,
+            DraftFollowUpData {
+                message: payload.prompt,
+                executor_config: payload.executor_config,
+            },
+        );
+        return Ok(ResponseJson(ApiResponse::success(FollowUpResponse {
+            execution_process: running,
+            delivered_to_live_session: false,
+            queued: true,
+        })));
+    }
 
     let workspace = Workspace::find_by_id(pool, session.workspace_id)
         .await?
@@ -326,6 +349,7 @@ pub(crate) async fn run_follow_up(
                     return Ok(ResponseJson(ApiResponse::success(FollowUpResponse {
                         execution_process: candidate,
                         delivered_to_live_session: true,
+                        queued: false,
                     })));
                 }
                 Err(ContainerError::InteractiveSessionGone) => {
@@ -388,6 +412,7 @@ pub(crate) async fn run_follow_up(
     Ok(ResponseJson(ApiResponse::success(FollowUpResponse {
         execution_process,
         delivered_to_live_session: false,
+        queued: false,
     })))
 }
 
@@ -485,6 +510,7 @@ pub fn router(deployment: &DeploymentImpl) -> Router<DeploymentImpl> {
         .route("/executions", get(get_session_executions))
         .route("/context-breakdown", get(get_session_context_breakdown))
         .route("/follow-up", post(follow_up))
+        .route("/steer", post(queue::steer_session_direct))
         .route("/reset", post(reset_process))
         .route("/setup", post(run_setup_script))
         .route("/review", post(review::start_review))

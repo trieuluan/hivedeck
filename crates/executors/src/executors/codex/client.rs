@@ -23,7 +23,7 @@ use codex_app_server_protocol::{
     ThreadForkResponse, ThreadItem, ThreadReadParams, ThreadReadResponse, ThreadStartParams,
     ThreadStartResponse, ToolRequestUserInputAnswer, ToolRequestUserInputQuestion,
     ToolRequestUserInputResponse, TurnCompletedNotification, TurnStartParams, TurnStartResponse,
-    TurnStatus, UserInput,
+    TurnStatus, TurnSteerParams, TurnSteerResponse, UserInput,
 };
 use codex_protocol::{
     config_types::{CollaborationMode, ModeKind, Settings},
@@ -43,7 +43,9 @@ use super::jsonrpc::{JsonRpcCallbacks, JsonRpcPeer};
 use crate::{
     approvals::{ExecutorApprovalError, ExecutorApprovalService},
     env::RepoContext,
-    executors::{ExecutorError, codex::normalize_logs::Approval},
+    executors::{
+        ExecutorError, SteerError, codex::normalize_logs::Approval, synthetic_user_steer_log_line,
+    },
 };
 
 const CAPTAIN_DENY_REASON: &str = "Captain mode is read-only: file edits and unsandboxed shell commands are disabled. Dispatch a card to a Crew workspace instead.";
@@ -57,6 +59,7 @@ pub struct AppServerClient {
     log_writer: LogWriter,
     approvals: Option<Arc<dyn ExecutorApprovalService>>,
     thread_id: Mutex<Option<String>>,
+    active_turn_id: Arc<Mutex<Option<String>>>,
     pending_feedback: Mutex<VecDeque<String>>,
     auto_approve: bool,
     captain_mode: bool,
@@ -101,6 +104,7 @@ impl AppServerClient {
             resolved_model: OnceLock::new(),
             pending_plan: Mutex::new(None),
             thread_id: Mutex::new(None),
+            active_turn_id: Arc::new(Mutex::new(None)),
             pending_feedback: Mutex::new(VecDeque::new()),
             repo_context,
             commit_reminder,
@@ -184,7 +188,51 @@ impl AppServerClient {
                 ..Default::default()
             },
         };
-        self.send_request(request, "turn/start").await
+        let resp: TurnStartResponse = self.send_request(request, "turn/start").await?;
+        *self.active_turn_id.lock().await = Some(resp.turn.id.clone());
+        Ok(resp)
+    }
+
+    pub async fn steer_active_turn(&self, prompt: String) -> Result<(), SteerError> {
+        let Some(thread_id) = self.thread_id.lock().await.clone() else {
+            return Err(SteerError::TurnAlreadyFinishing);
+        };
+        let Some(expected_turn_id) = self.active_turn_id.lock().await.clone() else {
+            return Err(SteerError::TurnAlreadyFinishing);
+        };
+        let request = ClientRequest::TurnSteer {
+            request_id: self.next_request_id(),
+            params: TurnSteerParams {
+                thread_id,
+                client_user_message_id: Some(uuid::Uuid::new_v4().to_string()),
+                input: vec![UserInput::Text {
+                    text: prompt.clone(),
+                    text_elements: vec![],
+                }],
+                responsesapi_client_metadata: None,
+                additional_context: None,
+                expected_turn_id,
+            },
+        };
+        match self
+            .send_request::<TurnSteerResponse>(request, "turn/steer")
+            .await
+        {
+            Ok(_) => {
+                let steer_line = synthetic_user_steer_log_line(&prompt);
+                let _ = self.log_writer.log_raw(&steer_line).await;
+                Ok(())
+            }
+            Err(err) => {
+                if self.active_turn_id.lock().await.is_none()
+                    || err.to_string().to_lowercase().contains("turn")
+                {
+                    Err(SteerError::TurnAlreadyFinishing)
+                } else {
+                    Err(SteerError::Protocol(err.to_string()))
+                }
+            }
+        }
     }
 
     fn collaboration_mode(&self, mode: ModeKind) -> Result<CollaborationMode, ExecutorError> {
@@ -944,6 +992,7 @@ impl AppServerClient {
     ) {
         let peer = self.rpc().clone();
         let cancel = self.cancel.clone();
+        let active_turn_id = self.active_turn_id.clone();
         let request = ClientRequest::TurnStart {
             request_id: peer.next_request_id(),
             params: TurnStartParams {
@@ -957,7 +1006,7 @@ impl AppServerClient {
             },
         };
         tokio::spawn(async move {
-            if let Err(err) = peer
+            match peer
                 .request::<TurnStartResponse, _>(
                     request_id(&request),
                     &request,
@@ -966,7 +1015,12 @@ impl AppServerClient {
                 )
                 .await
             {
-                tracing::error!("failed to send user message: {err}");
+                Ok(resp) => {
+                    *active_turn_id.lock().await = Some(resp.turn.id);
+                }
+                Err(err) => {
+                    tracing::error!("failed to send user message: {err}");
+                }
             }
         });
     }
@@ -1026,6 +1080,16 @@ impl JsonRpcCallbacks for AppServerClient {
 
         let method = notification.method.as_str();
 
+        if method == "turn/started"
+            && let Some(turn_id) = notification
+                .params
+                .as_ref()
+                .and_then(|p| p.pointer("/turn/id"))
+                .and_then(|v| v.as_str())
+        {
+            *self.active_turn_id.lock().await = Some(turn_id.to_string());
+        }
+
         // Detect completed plan items in the notification stream
         if method == "item/completed"
             && let Some(ref params) = notification.params
@@ -1041,6 +1105,7 @@ impl JsonRpcCallbacks for AppServerClient {
 
         // V2 turn completion detection
         if method == "turn/completed" {
+            *self.active_turn_id.lock().await = None;
             let mut keep_alive = false;
 
             if let Some(params) = notification.params

@@ -106,9 +106,6 @@
     "copyLogs": "Sao chép log",
     "logsCopied": "Đã sao chép!"
   },
-  "followUp": {
-    "queuedMessage": "Tin nhắn đang chờ — sẽ chạy khi lượt hiện tại xong"
-  },
   "todoPopup": {
     "title": "Tiến độ Task",
     "progress": "Xong {{completed}}/{{total}}",
@@ -130,10 +127,23 @@
     "retry": "Thử lại",
     "showMore": "Xem thêm",
     "showLess": "Thu gọn",
+    "steeredMidTurnBadge": "Đã lái giữa lượt",
+    "queueTray": {
+      "runningSummary": "Hàng đợi ({{count}}) — tự chạy FIFO khi hết lượt, hoặc bấm ⚡ để lái ngay",
+      "idleSummary": "Hàng đợi được giữ lại ({{count}}) — bấm Chạy ngay để tiếp tục",
+      "steerNow": "Lái ngay",
+      "steerNowHint": "Bơm thẳng vào lượt đang chạy ngay lập tức",
+      "interruptAndSteer": "Ngắt & Lái",
+      "interruptAndSteerHint": "Ngắt nhẹ bước hiện tại và chạy ngay chỉ dẫn này",
+      "runNow": "Chạy ngay",
+      "runNowHint": "Chạy ngay tin nhắn này"
+    },
     "composer": {
       "placeholder": "Nhắn thuyền trưởng…",
       "sendHint": "{{shortcut}} để gửi · Shift+Enter xuống dòng",
-      "agentPlaceholder": "Nhắn agent…"
+      "agentPlaceholder": "Nhắn agent…",
+      "runningCaptainPlaceholder": "Nhắn để xếp hàng cho thuyền trưởng… (bấm ⚡ ở hàng đợi để lái ngay)",
+      "runningAgentPlaceholder": "Nhắn để xếp hàng… (bấm ⚡ ở hàng đợi để lái ngay)"
     },
     "actions": {
       "cancel": "Huỷ",

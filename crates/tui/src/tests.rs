@@ -24,8 +24,8 @@ use crate::{
         },
     },
     app::{
-        App, AppEvent, CardField, Detail, DetailFocus, GitOp, KanbanView, Loadable, Modal, PrField,
-        Screen,
+        App, AppEvent, CardField, Detail, DetailFocus, FollowUpMode, GitOp, KanbanView, Loadable,
+        Modal, PrField, Screen,
     },
     state::conversation::{Conversation, Line, ToolBadge},
     ws::{Decoded, decode_frame},
@@ -720,12 +720,27 @@ fn followup_modal_renders() {
         session_id: Uuid::new_v4(),
         executor: "CLAUDE_CODE".to_string(),
         buffer: "please continue".to_string(),
-        queue: false,
+        mode: FollowUpMode::SendNow,
     });
     let text = render_to_string(&app, 100, 24);
     assert!(text.contains("message to agent"), "modal title missing");
     assert!(text.contains("please continue"), "buffer missing");
     assert!(text.contains("send now"), "mode label missing");
+
+    let tab = || AppEvent::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+    app.update(tab());
+    let text_queue = render_to_string(&app, 100, 24);
+    assert!(
+        text_queue.contains("queue (after current turn)"),
+        "queue mode label missing after Tab"
+    );
+
+    app.update(tab());
+    let text_steer = render_to_string(&app, 100, 24);
+    assert!(
+        text_steer.contains("steer mid-turn"),
+        "steer mode label missing after second Tab"
+    );
 }
 
 #[test]

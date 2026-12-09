@@ -171,6 +171,14 @@ async fn try_fire_wakeup(
         return Ok(());
     };
 
+    if deployment
+        .queued_message_service()
+        .is_interrupt_steering(session.id)
+        || deployment.queued_message_service().has_queued(session.id)
+    {
+        return Ok(());
+    }
+
     if skip_debounce {
         if ExecutionProcess::has_running_coding_agent_for_session(pool, session.id).await? {
             return Ok(());

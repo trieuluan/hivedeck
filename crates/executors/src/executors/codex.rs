@@ -99,7 +99,7 @@ use crate::{
     executor_discovery::ExecutorDiscoveredOptions,
     executors::{
         AppendPrompt, AvailabilityInfo, BaseCodingAgent, ExecutorError, ExecutorExitResult,
-        SlashCommandDescription, SpawnedChild, StandardCodingAgentExecutor,
+        ExecutorSteerHandle, SlashCommandDescription, SpawnedChild, StandardCodingAgentExecutor,
     },
     logs::utils::patch,
     model_selector::{ModelInfo, ModelSelectorConfig, PermissionPolicy, ReasoningOption},
@@ -1014,6 +1014,7 @@ impl Codex {
         let commit_reminder = env.commit_reminder;
         let commit_reminder_prompt = env.commit_reminder_prompt.clone();
         let cancel_for_task = cancel.clone();
+        let (steer_handle, mut steer_rx) = ExecutorSteerHandle::channel();
 
         tokio::spawn(async move {
             let exit_signal_tx = ExitSignalSender::new(exit_signal_tx);
@@ -1038,13 +1039,30 @@ impl Codex {
                 child_stdout,
                 client.clone(),
                 exit_signal_tx.clone(),
-                cancel_for_task,
+                cancel_for_task.clone(),
             );
             client.connect(rpc_peer);
 
+            let steer_client = client.clone();
+            let steer_cancel = cancel_for_task.clone();
+            let steer_ready = Arc::new(tokio::sync::Notify::new());
+            let steer_ready_wait = steer_ready.clone();
+            tokio::spawn(async move {
+                tokio::select! {
+                    _ = steer_cancel.cancelled() => return,
+                    _ = steer_ready_wait.notified() => {}
+                }
+                while let Some(cmd) = steer_rx.recv().await {
+                    let res = steer_client.steer_active_turn(cmd.prompt).await;
+                    let _ = cmd.reply_tx.send(res);
+                }
+            });
+
             let result = async {
                 client.initialize().await?;
-                task(client, exit_signal_tx.clone()).await
+                let res = task(client, exit_signal_tx.clone()).await;
+                steer_ready.notify_one();
+                res
             }
             .await;
 
@@ -1084,6 +1102,7 @@ impl Codex {
             child,
             exit_signal: Some(exit_signal_rx),
             cancel: Some(cancel),
+            steer: Some(steer_handle),
         })
     }
 }

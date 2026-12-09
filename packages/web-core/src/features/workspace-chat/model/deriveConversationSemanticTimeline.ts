@@ -68,6 +68,23 @@ function toConversationSemanticProcessKind(
   return 'unknown';
 }
 
+export function hasSteerMetadata(entry: {
+  entry_type: { type: string };
+}): boolean {
+  if (entry.entry_type.type !== 'user_message') return false;
+  const meta = (entry as { metadata?: unknown }).metadata;
+  return (
+    typeof meta === 'object' &&
+    meta !== null &&
+    (meta as { steer?: unknown }).steer === true
+  );
+}
+
+export function isSteeredUserMessageEntry(entry: PatchTypeWithKey): boolean {
+  if (entry.type !== 'NORMALIZED_ENTRY') return false;
+  return hasSteerMetadata(entry.content);
+}
+
 export function deriveConversationSemanticTimeline(
   source: ConversationTimelineSource
 ): ConversationSemanticTimeline {
@@ -95,7 +112,8 @@ export function deriveConversationSemanticTimeline(
       const visibleEntries = processState.entries.filter(
         (entry) =>
           entry.type !== 'NORMALIZED_ENTRY' ||
-          (entry.content.entry_type.type !== 'user_message' &&
+          ((entry.content.entry_type.type !== 'user_message' ||
+            isSteeredUserMessageEntry(entry)) &&
             entry.content.entry_type.type !== 'token_usage_info' &&
             // Non-visible per-turn/heartbeat markers; kept in rawEntries for
             // spinner/activity derivation but never rendered.

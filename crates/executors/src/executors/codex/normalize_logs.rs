@@ -1574,6 +1574,30 @@ pub fn normalize_logs(
         let mut stdout_lines = msg_store.stdout_lines_stream();
 
         while let Some(Ok(line)) = stdout_lines.next().await {
+            if let Ok(val) = serde_json::from_str::<Value>(&line)
+                && val.get("type").and_then(|v| v.as_str()) == Some("hivekanban_user_steer")
+            {
+                if let Some(content) = val.get("content").and_then(|v| v.as_str()) {
+                    state.assistant = None;
+                    state.thinking = None;
+                    let timestamp = val
+                        .get("timestamp")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string);
+                    add_normalized_entry(
+                        &msg_store,
+                        &entry_index,
+                        NormalizedEntry {
+                            timestamp,
+                            entry_type: NormalizedEntryType::UserMessage,
+                            content: content.to_string(),
+                            metadata: Some(serde_json::json!({ "steer": true })),
+                        },
+                    );
+                }
+                continue;
+            }
+
             if let Ok(error) = serde_json::from_str::<Error>(&line) {
                 add_normalized_entry(&msg_store, &entry_index, error.to_normalized_entry());
                 continue;
@@ -2953,5 +2977,58 @@ mod tests {
             }
             other => panic!("unexpected dynamic tool entry: {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn normalizes_mid_turn_user_steer_between_assistant_deltas() {
+        let entries = normalize_lines(&[
+            json!({
+                "jsonrpc": "2.0",
+                "method": "item/agentMessage/delta",
+                "params": {
+                    "threadId": "thread-1",
+                    "turnId": "turn-1",
+                    "itemId": "msg-1",
+                    "delta": "Part one."
+                }
+            })
+            .to_string(),
+            json!({
+                "type": "hivekanban_user_steer",
+                "content": "Switch to tests",
+                "timestamp": "2026-12-09T00:00:00Z"
+            })
+            .to_string(),
+            json!({
+                "jsonrpc": "2.0",
+                "method": "item/agentMessage/delta",
+                "params": {
+                    "threadId": "thread-1",
+                    "turnId": "turn-1",
+                    "itemId": "msg-2",
+                    "delta": "Part two."
+                }
+            })
+            .to_string(),
+        ])
+        .await;
+
+        assert_eq!(entries.len(), 3);
+        assert!(matches!(
+            entries[0].entry_type,
+            NormalizedEntryType::AssistantMessage
+        ));
+        assert_eq!(entries[0].content, "Part one.");
+        assert!(matches!(
+            entries[1].entry_type,
+            NormalizedEntryType::UserMessage
+        ));
+        assert_eq!(entries[1].content, "Switch to tests");
+        assert_eq!(entries[1].metadata, Some(json!({ "steer": true })));
+        assert!(matches!(
+            entries[2].entry_type,
+            NormalizedEntryType::AssistantMessage
+        ));
+        assert_eq!(entries[2].content, "Part two.");
     }
 }
