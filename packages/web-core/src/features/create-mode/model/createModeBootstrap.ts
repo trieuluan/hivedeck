@@ -1,8 +1,9 @@
-import type {
-  DraftWorkspaceData,
-  DraftWorkspaceAttachment,
-  ExecutorConfig,
-  Repo,
+import {
+  PermissionPolicy,
+  type DraftWorkspaceData,
+  type DraftWorkspaceAttachment,
+  type ExecutorConfig,
+  type Repo,
 } from 'shared/types';
 import { repoApi } from '@/shared/lib/api';
 import type {
@@ -80,6 +81,26 @@ export async function resolveBootstrapRepos(
   });
 }
 
+export function normalizeBootstrapExecutorConfig(
+  config: ExecutorConfig | null | undefined,
+  isValidProfile: (config: ExecutorConfig | null) => boolean
+): ExecutorConfig | null {
+  if (!config) return null;
+  if (isValidProfile(config)) return config;
+  if (config.variant != null) {
+    const isPlanVariant = config.variant.trim().toUpperCase() === 'PLAN';
+    const fallback: ExecutorConfig = {
+      ...config,
+      variant: null,
+      permission_policy:
+        config.permission_policy ??
+        (isPlanVariant ? PermissionPolicy.PLAN : null),
+    };
+    if (isValidProfile(fallback)) return fallback;
+  }
+  return null;
+}
+
 export async function resolveCreateModeBootstrap({
   seedState,
   scratchData,
@@ -120,8 +141,12 @@ export async function resolveCreateModeBootstrap({
       }
     }
 
-    if (seedState?.executorConfig && isValidProfile(seedState.executorConfig)) {
-      data.executorConfig = seedState.executorConfig;
+    const normalizedSeedExecutor = normalizeBootstrapExecutorConfig(
+      seedState?.executorConfig,
+      isValidProfile
+    );
+    if (normalizedSeedExecutor) {
+      data.executorConfig = normalizedSeedExecutor;
       appliedSeedState = true;
     }
 
@@ -140,11 +165,12 @@ export async function resolveCreateModeBootstrap({
       data.message = scratchData.message;
     }
 
-    if (
-      scratchData.executor_config &&
-      isValidProfile(scratchData.executor_config)
-    ) {
-      data.executorConfig = scratchData.executor_config;
+    const normalizedScratchExecutor = normalizeBootstrapExecutorConfig(
+      scratchData.executor_config,
+      isValidProfile
+    );
+    if (normalizedScratchExecutor) {
+      data.executorConfig = normalizedScratchExecutor;
     }
 
     if (scratchData.linked_issue) {

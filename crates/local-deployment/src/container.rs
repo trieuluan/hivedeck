@@ -2133,14 +2133,12 @@ impl LocalContainerService {
     ) -> Result<executors::executors::claude::ClaudeCode, ContainerError> {
         use executors::{executors::CodingAgent, profile::ExecutorConfigs};
 
-        let (profile_id, has_overrides, executor_config) = match executor_action.typ() {
+        let (has_overrides, mut executor_config) = match executor_action.typ() {
             ExecutorActionType::CodingAgentInitialRequest(req) => (
-                req.executor_config.profile_id(),
                 req.executor_config.has_overrides(),
                 req.executor_config.clone(),
             ),
             ExecutorActionType::CodingAgentFollowUpRequest(req) => (
-                req.executor_config.profile_id(),
                 req.executor_config.has_overrides(),
                 req.executor_config.clone(),
             ),
@@ -2151,14 +2149,21 @@ impl LocalContainerService {
             }
         };
 
-        let mut agent = ExecutorConfigs::get_cached()
-            .get_coding_agent(&profile_id)
-            .ok_or_else(|| {
-                ContainerError::Other(anyhow!(
-                    "Unknown executor profile for interactive mode: {profile_id}"
-                ))
-            })?;
-        if has_overrides {
+        let configs = ExecutorConfigs::get_cached();
+        if configs.normalize_config_variant(&mut executor_config)
+            && executor_config.permission_policy.is_none()
+        {
+            executor_config.permission_policy =
+                Some(executors::model_selector::PermissionPolicy::Plan);
+        }
+        let profile_id = executor_config.profile_id();
+
+        let mut agent = configs.get_coding_agent(&profile_id).ok_or_else(|| {
+            ContainerError::Other(anyhow!(
+                "Unknown executor profile for interactive mode: {profile_id}"
+            ))
+        })?;
+        if has_overrides || executor_config.has_overrides() {
             agent.apply_overrides(&executor_config);
         }
         match agent {
@@ -2197,37 +2202,41 @@ impl LocalContainerService {
             let exec_id = execution_process.id;
 
             // Resolve the (Claude) executor + the prompt / resume flag.
-            let (profile_id, has_overrides, executor_config, prompt, resume) =
-                match executor_action.typ() {
-                    ExecutorActionType::CodingAgentInitialRequest(req) => (
-                        req.executor_config.profile_id(),
-                        req.executor_config.has_overrides(),
-                        req.executor_config.clone(),
-                        req.prompt.clone(),
-                        false,
-                    ),
-                    ExecutorActionType::CodingAgentFollowUpRequest(req) => (
-                        req.executor_config.profile_id(),
-                        req.executor_config.has_overrides(),
-                        req.executor_config.clone(),
-                        req.prompt.clone(),
-                        true,
-                    ),
-                    _ => {
-                        return Err(ContainerError::Other(anyhow!(
-                            "Interactive mode requires a coding-agent action"
-                        )));
-                    }
-                };
+            let (has_overrides, mut executor_config, prompt, resume) = match executor_action.typ() {
+                ExecutorActionType::CodingAgentInitialRequest(req) => (
+                    req.executor_config.has_overrides(),
+                    req.executor_config.clone(),
+                    req.prompt.clone(),
+                    false,
+                ),
+                ExecutorActionType::CodingAgentFollowUpRequest(req) => (
+                    req.executor_config.has_overrides(),
+                    req.executor_config.clone(),
+                    req.prompt.clone(),
+                    true,
+                ),
+                _ => {
+                    return Err(ContainerError::Other(anyhow!(
+                        "Interactive mode requires a coding-agent action"
+                    )));
+                }
+            };
 
-            let mut agent = ExecutorConfigs::get_cached()
-                .get_coding_agent(&profile_id)
-                .ok_or_else(|| {
-                    ContainerError::Other(anyhow!(
-                        "Unknown executor profile for interactive mode: {profile_id}"
-                    ))
-                })?;
-            if has_overrides {
+            let configs = ExecutorConfigs::get_cached();
+            if configs.normalize_config_variant(&mut executor_config)
+                && executor_config.permission_policy.is_none()
+            {
+                executor_config.permission_policy =
+                    Some(executors::model_selector::PermissionPolicy::Plan);
+            }
+            let profile_id = executor_config.profile_id();
+
+            let mut agent = configs.get_coding_agent(&profile_id).ok_or_else(|| {
+                ContainerError::Other(anyhow!(
+                    "Unknown executor profile for interactive mode: {profile_id}"
+                ))
+            })?;
+            if has_overrides || executor_config.has_overrides() {
                 agent.apply_overrides(&executor_config);
             }
             // OpenCode Headed launches its TUI via a dedicated path: it has no
@@ -2883,7 +2892,9 @@ impl LocalContainerService {
                 return;
             };
 
-            if let Some(executor) = ExecutorConfigs::get_cached().get_coding_agent(&profile_id) {
+            if let Some(executor) =
+                ExecutorConfigs::get_cached().get_coding_agent_with_fallback(&profile_id)
+            {
                 let _ = executor.normalize_logs(store.clone(), &effective_dir);
             }
             execution_process::spawn_stream_raw_logs_to_storage(

@@ -389,7 +389,7 @@ pub fn has_explicit_model(config: &crate::profile::ExecutorConfig) -> bool {
         return true;
     }
     let profile_model = match crate::profile::ExecutorConfigs::get_cached()
-        .get_coding_agent(&config.profile_id())
+        .get_coding_agent_with_fallback(&config.profile_id())
     {
         Some(crate::executors::CodingAgent::ClaudeCode(c)) => c.model,
         Some(crate::executors::CodingAgent::ClaudeCodeHeaded(h)) => h.inner.model,

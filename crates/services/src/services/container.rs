@@ -1815,8 +1815,8 @@ pub trait ContainerService {
             }
             #[cfg(not(feature = "qa-mode"))]
             {
-                if let Some(executor) =
-                    ExecutorConfigs::get_cached().get_coding_agent(&executor_profile_id)
+                if let Some(executor) = ExecutorConfigs::get_cached()
+                    .get_coding_agent_with_fallback(&executor_profile_id)
                 {
                     let _ = executor.normalize_logs(msg_store, &working_dir);
                 } else {

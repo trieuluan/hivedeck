@@ -75,13 +75,21 @@ impl Executable for CodingAgentFollowUpRequest {
 
         #[cfg(not(feature = "qa-mode"))]
         {
-            let profile_id = self.executor_config.profile_id();
-            let mut agent = ExecutorConfigs::get_cached()
+            let configs = ExecutorConfigs::get_cached();
+            let mut effective_config = self.executor_config.clone();
+            if configs.normalize_config_variant(&mut effective_config)
+                && effective_config.permission_policy.is_none()
+            {
+                effective_config.permission_policy =
+                    Some(crate::model_selector::PermissionPolicy::Plan);
+            }
+            let profile_id = effective_config.profile_id();
+            let mut agent = configs
                 .get_coding_agent(&profile_id)
                 .ok_or(ExecutorError::UnknownExecutorType(profile_id.to_string()))?;
 
-            if self.executor_config.has_overrides() {
-                agent.apply_overrides(&self.executor_config);
+            if effective_config.has_overrides() {
+                agent.apply_overrides(&effective_config);
             }
             agent.use_approvals(approvals.clone());
 

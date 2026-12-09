@@ -204,7 +204,7 @@ pub(crate) async fn run_follow_up(
     session: Session,
     workspace: Workspace,
     prompt: String,
-    executor_config: ExecutorConfig,
+    mut executor_config: ExecutorConfig,
     retry_process_id: Option<Uuid>,
     force_when_dirty: Option<bool>,
     perform_git_reset: Option<bool>,
@@ -217,6 +217,13 @@ pub(crate) async fn run_follow_up(
         .container()
         .ensure_container_exists(&workspace)
         .await?;
+
+    let profiles = executors::profile::ExecutorConfigs::get_cached();
+    if profiles.normalize_config_variant(&mut executor_config)
+        && executor_config.permission_policy.is_none()
+    {
+        executor_config.permission_policy = Some(executors::model_selector::PermissionPolicy::Plan);
+    }
 
     let executor_profile_id = executor_config.profile_id();
 

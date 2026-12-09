@@ -317,22 +317,17 @@ pub async fn create_and_start_workspace(
 
     if kind != Some(WorkspaceKind::Orchestrator) {
         let profiles = ExecutorConfigs::get_cached();
-        if let Some(issue) = &linked_local_issue {
-            apply_plan_first_to_kickoff_with_profiles(
-                &mut executor_config,
-                &mut workspace_prompt,
-                &issue.extension_metadata,
-                &profiles,
-            );
-        }
-        let card_text = match linked_local_issue
-            .as_ref()
-            .and_then(|issue| issue.description.as_deref())
-        {
-            Some(desc) if !desc.is_empty() => format!("{desc}\n{workspace_prompt}"),
-            _ => workspace_prompt.clone(),
-        };
-        apply_card_directive_variant_fallback(&mut executor_config, &card_text, &profiles);
+        normalize_kickoff_executor_and_prompt(
+            &mut executor_config,
+            &mut workspace_prompt,
+            linked_local_issue
+                .as_ref()
+                .and_then(|issue| issue.description.as_deref()),
+            linked_local_issue
+                .as_ref()
+                .map(|issue| &issue.extension_metadata),
+            &profiles,
+        );
     }
 
     let execution_process = deployment
@@ -348,31 +343,18 @@ pub async fn create_and_start_workspace(
     )))
 }
 
-/// Applies single-card Plan-First workflow behavior when `extension_metadata.plan_workflow`
-/// is enabled and not yet approved.
-pub(crate) fn apply_plan_first_to_kickoff_with_profiles(
+fn is_plan_workflow_approved(extension_metadata: &serde_json::Value) -> bool {
+    let Some(plan_workflow) = extension_metadata.get("plan_workflow") else {
+        return false;
+    };
+    plan_workflow.get("enabled").and_then(|v| v.as_bool()) == Some(true)
+        && plan_workflow.get("status").and_then(|v| v.as_str()) == Some("approved")
+}
+
+pub(crate) fn enable_plan_mode_for_kickoff(
     executor_config: &mut ExecutorConfig,
     prompt: &mut String,
-    extension_metadata: &serde_json::Value,
-    profiles: &ExecutorConfigs,
 ) {
-    let Some(plan_workflow) = extension_metadata.get("plan_workflow") else {
-        return;
-    };
-    if plan_workflow.get("enabled").and_then(|v| v.as_bool()) != Some(true) {
-        return;
-    }
-    if plan_workflow.get("status").and_then(|v| v.as_str()) == Some("approved") {
-        return;
-    }
-
-    if executor_config.variant.is_none()
-        && executor_config.model_id.is_none()
-        && profiles.has_variant(executor_config.executor, "PLAN")
-    {
-        executor_config.variant = Some("PLAN".to_string());
-    }
-
     if matches!(
         executor_config.executor,
         BaseCodingAgent::ClaudeCode | BaseCodingAgent::ClaudeCodeHeaded | BaseCodingAgent::Codex
@@ -400,6 +382,70 @@ pub(crate) fn apply_plan_first_to_kickoff_with_profiles(
     }
 }
 
+pub(crate) fn normalize_kickoff_executor_and_prompt(
+    executor_config: &mut ExecutorConfig,
+    workspace_prompt: &mut String,
+    issue_description: Option<&str>,
+    extension_metadata: Option<&serde_json::Value>,
+    profiles: &ExecutorConfigs,
+) {
+    let is_plan_approved = extension_metadata.is_some_and(is_plan_workflow_approved);
+
+    let dropped_plan_variant = profiles.normalize_config_variant(executor_config);
+    if dropped_plan_variant && !is_plan_approved {
+        enable_plan_mode_for_kickoff(executor_config, workspace_prompt);
+    }
+
+    if let Some(meta) = extension_metadata {
+        apply_plan_first_to_kickoff_with_profiles(
+            executor_config,
+            workspace_prompt,
+            meta,
+            profiles,
+        );
+    }
+
+    let card_text = match issue_description {
+        Some(desc) if !desc.is_empty() => format!("{desc}\n{workspace_prompt}"),
+        _ => workspace_prompt.clone(),
+    };
+    apply_card_directive_variant_fallback_with_approval(
+        executor_config,
+        &card_text,
+        workspace_prompt,
+        is_plan_approved,
+        profiles,
+    );
+}
+
+/// Applies single-card Plan-First workflow behavior when `extension_metadata.plan_workflow`
+/// is enabled and not yet approved.
+pub(crate) fn apply_plan_first_to_kickoff_with_profiles(
+    executor_config: &mut ExecutorConfig,
+    prompt: &mut String,
+    extension_metadata: &serde_json::Value,
+    profiles: &ExecutorConfigs,
+) {
+    let Some(plan_workflow) = extension_metadata.get("plan_workflow") else {
+        return;
+    };
+    if plan_workflow.get("enabled").and_then(|v| v.as_bool()) != Some(true) {
+        return;
+    }
+    if plan_workflow.get("status").and_then(|v| v.as_str()) == Some("approved") {
+        return;
+    }
+
+    if executor_config.variant.is_none()
+        && executor_config.model_id.is_none()
+        && profiles.has_variant(executor_config.executor, "PLAN")
+    {
+        executor_config.variant = Some("PLAN".to_string());
+    }
+
+    enable_plan_mode_for_kickoff(executor_config, prompt);
+}
+
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn apply_plan_first_to_kickoff(
     executor_config: &mut ExecutorConfig,
@@ -415,9 +461,27 @@ pub(crate) fn apply_plan_first_to_kickoff(
     );
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn apply_card_directive_variant_fallback(
     executor_config: &mut ExecutorConfig,
     card_text: &str,
+    profiles: &ExecutorConfigs,
+) {
+    let mut unused_prompt = card_text.to_string();
+    apply_card_directive_variant_fallback_with_approval(
+        executor_config,
+        card_text,
+        &mut unused_prompt,
+        false,
+        profiles,
+    );
+}
+
+pub(crate) fn apply_card_directive_variant_fallback_with_approval(
+    executor_config: &mut ExecutorConfig,
+    card_text: &str,
+    workspace_prompt: &mut String,
+    is_plan_approved: bool,
     profiles: &ExecutorConfigs,
 ) {
     if executor_config.variant.is_some() || executor_config.model_id.is_some() {
@@ -433,9 +497,12 @@ pub(crate) fn apply_card_directive_variant_fallback(
 
     if let Some(inferred) =
         executors::profile::infer_variant_from_card_text(card_text, executor_config.executor)
-        && profiles.has_variant(executor_config.executor, &inferred)
     {
-        executor_config.variant = Some(inferred);
+        if profiles.has_variant(executor_config.executor, &inferred) {
+            executor_config.variant = Some(inferred);
+        } else if inferred == "PLAN" && !is_plan_approved {
+            enable_plan_mode_for_kickoff(executor_config, workspace_prompt);
+        }
     }
 }
 
@@ -1097,7 +1164,8 @@ mod captain_executor_tests {
     use super::{
         CaptainExecutorStatus, apply_card_directive_variant_fallback, apply_plan_first_to_kickoff,
         apply_plan_first_to_kickoff_with_profiles, build_captain_executors,
-        orchestrator_executor_config, resolve_captain_executor,
+        normalize_kickoff_executor_and_prompt, orchestrator_executor_config,
+        resolve_captain_executor,
     };
     use crate::error::ApiError;
     use db::models::requests::SpawnOrchestratorRequest;
@@ -1350,5 +1418,123 @@ mod captain_executor_tests {
         let mut missing_variant_codex = ExecutorConfig::new(BaseCodingAgent::Codex);
         apply_card_directive_variant_fallback(&mut missing_variant_codex, "Tier: fast", &profiles);
         assert_eq!(missing_variant_codex.variant, None);
+
+        // Unconfigured CLAUDE_CODE:PLAN variant falls back to DEFAULT + PermissionPolicy::Plan
+        let mut claude_plan_with_pending = ExecutorConfig {
+            executor: BaseCodingAgent::ClaudeCode,
+            variant: Some("PLAN".to_string()),
+            model_id: None,
+            agent_id: None,
+            reasoning_id: None,
+            permission_policy: Some(PermissionPolicy::Auto),
+        };
+        let mut prompt1 = "Design regime plugin".to_string();
+        normalize_kickoff_executor_and_prompt(
+            &mut claude_plan_with_pending,
+            &mut prompt1,
+            Some("Execution agent: CLAUDE_CODE PLAN\nTier: design-plan"),
+            Some(&pending_meta),
+            &profiles,
+        );
+        assert_eq!(claude_plan_with_pending.variant, None);
+        assert_eq!(
+            claude_plan_with_pending.permission_policy,
+            Some(PermissionPolicy::Plan)
+        );
+
+        let mut claude_plan_without_meta = ExecutorConfig {
+            executor: BaseCodingAgent::ClaudeCode,
+            variant: Some("PLAN".to_string()),
+            model_id: None,
+            agent_id: None,
+            reasoning_id: None,
+            permission_policy: None,
+        };
+        let mut prompt2 = "Design regime plugin".to_string();
+        normalize_kickoff_executor_and_prompt(
+            &mut claude_plan_without_meta,
+            &mut prompt2,
+            None,
+            None,
+            &profiles,
+        );
+        assert_eq!(claude_plan_without_meta.variant, None);
+        assert_eq!(
+            claude_plan_without_meta.permission_policy,
+            Some(PermissionPolicy::Plan)
+        );
+
+        // Card directive "Execution agent: CLAUDE_CODE PLAN\nTier: design-plan" with variant: None
+        let mut claude_directive = ExecutorConfig {
+            executor: BaseCodingAgent::ClaudeCode,
+            variant: None,
+            model_id: None,
+            agent_id: None,
+            reasoning_id: None,
+            permission_policy: Some(PermissionPolicy::Auto),
+        };
+        let mut prompt3 = "Goal: plan".to_string();
+        normalize_kickoff_executor_and_prompt(
+            &mut claude_directive,
+            &mut prompt3,
+            Some("Execution agent: CLAUDE_CODE PLAN\nTier: design-plan"),
+            None,
+            &profiles,
+        );
+        assert_eq!(claude_directive.variant, None);
+        assert_eq!(
+            claude_directive.permission_policy,
+            Some(PermissionPolicy::Plan)
+        );
+
+        // Once plan_workflow.status == "approved", do not force Plan mode back on
+        let mut claude_approved = ExecutorConfig {
+            executor: BaseCodingAgent::ClaudeCode,
+            variant: None,
+            model_id: None,
+            agent_id: None,
+            reasoning_id: None,
+            permission_policy: Some(PermissionPolicy::Auto),
+        };
+        let mut prompt4 = "Implement approved plan".to_string();
+        normalize_kickoff_executor_and_prompt(
+            &mut claude_approved,
+            &mut prompt4,
+            Some("Execution agent: CLAUDE_CODE PLAN\nTier: design-plan"),
+            Some(&approved_meta),
+            &profiles,
+        );
+        assert_eq!(claude_approved.variant, None);
+        assert_eq!(
+            claude_approved.permission_policy,
+            Some(PermissionPolicy::Auto)
+        );
+
+        // Configured variant (ANTIGRAVITY:PLAN) is preserved
+        let mut agy_explicit_plan = ExecutorConfig::new(BaseCodingAgent::Antigravity);
+        agy_explicit_plan.variant = Some("PLAN".to_string());
+        let mut prompt5 = "Design UI".to_string();
+        normalize_kickoff_executor_and_prompt(
+            &mut agy_explicit_plan,
+            &mut prompt5,
+            None,
+            None,
+            &profiles,
+        );
+        assert_eq!(agy_explicit_plan.variant.as_deref(), Some("PLAN"));
+
+        // Unconfigured non-plan variant (CODEX:FAST) clears variant without enabling Plan mode
+        let mut codex_fast = ExecutorConfig {
+            executor: BaseCodingAgent::Codex,
+            variant: Some("FAST".to_string()),
+            model_id: None,
+            agent_id: None,
+            reasoning_id: None,
+            permission_policy: Some(PermissionPolicy::Auto),
+        };
+        let mut prompt6 = "Quick fix".to_string();
+        normalize_kickoff_executor_and_prompt(&mut codex_fast, &mut prompt6, None, None, &profiles);
+        assert_eq!(codex_fast.variant, None);
+        assert_eq!(codex_fast.permission_policy, Some(PermissionPolicy::Auto));
     }
 }

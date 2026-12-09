@@ -528,7 +528,8 @@ pub fn has_explicit_model(config: &ExecutorConfig) -> bool {
         return true;
     }
     matches!(
-        crate::profile::ExecutorConfigs::get_cached().get_coding_agent(&config.profile_id()),
+        crate::profile::ExecutorConfigs::get_cached()
+            .get_coding_agent_with_fallback(&config.profile_id()),
         Some(crate::executors::CodingAgent::Codex(c)) if c.model.as_deref().is_some_and(|m| !m.trim().is_empty())
     )
 }

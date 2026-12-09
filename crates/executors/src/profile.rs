@@ -490,6 +490,49 @@ impl ExecutorConfigs {
             .cloned()
     }
 
+    pub fn get_coding_agent_with_fallback(
+        &self,
+        executor_profile_id: &ExecutorProfileId,
+    ) -> Option<CodingAgent> {
+        self.get_coding_agent(executor_profile_id).or_else(|| {
+            executor_profile_id.variant.as_ref().and_then(|_| {
+                self.get_coding_agent(&ExecutorProfileId::new(executor_profile_id.executor))
+            })
+        })
+    }
+
+    /// Normalize `config.variant` against the configured profiles for `config.executor`.
+    /// Clears `"DEFAULT"` / empty / unconfigured variants to `None`.
+    /// Returns `true` when an unconfigured `"PLAN"` variant was dropped so callers can
+    /// promote the run to native/prompt Plan mode.
+    pub fn normalize_config_variant(&self, config: &mut ExecutorConfig) -> bool {
+        let Some(raw) = config.variant.as_deref() else {
+            return false;
+        };
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("DEFAULT") {
+            config.variant = None;
+            return false;
+        }
+        let canon = canonical_variant_key(trimmed);
+        if canon == "DEFAULT" {
+            config.variant = None;
+            return false;
+        }
+        if self.has_variant(config.executor, &canon) {
+            config.variant = Some(canon);
+            return false;
+        }
+        let was_plan = canon == "PLAN";
+        tracing::warn!(
+            executor = %config.executor,
+            variant = %canon,
+            "Executor profile variant not configured; falling back to DEFAULT"
+        );
+        config.variant = None;
+        was_plan
+    }
+
     pub fn get_coding_agent_or_default(
         &self,
         executor_profile_id: &ExecutorProfileId,
@@ -766,5 +809,54 @@ mod tests {
             ),
             Some("PLAN".to_string())
         );
+    }
+
+    #[test]
+    fn normalize_config_variant_preserves_configured_and_falls_back_on_missing() {
+        let mut profiles = ExecutorConfigs::from_defaults();
+        let agy_default = profiles
+            .get_coding_agent(&ExecutorProfileId::new(BaseCodingAgent::Antigravity))
+            .expect("ANTIGRAVITY default profile exists");
+        profiles
+            .executors
+            .get_mut(&BaseCodingAgent::Antigravity)
+            .expect("ANTIGRAVITY profile exists")
+            .set_variant("PLAN".to_string(), agy_default)
+            .unwrap();
+
+        let mut agy_plan = ExecutorConfig::new(BaseCodingAgent::Antigravity);
+        agy_plan.variant = Some("plan".to_string());
+        assert!(!profiles.normalize_config_variant(&mut agy_plan));
+        assert_eq!(agy_plan.variant.as_deref(), Some("PLAN"));
+
+        let mut default_cfg = ExecutorConfig::new(BaseCodingAgent::ClaudeCode);
+        default_cfg.variant = Some("  default ".to_string());
+        assert!(!profiles.normalize_config_variant(&mut default_cfg));
+        assert_eq!(default_cfg.variant, None);
+
+        let mut whitespace_cfg = ExecutorConfig::new(BaseCodingAgent::ClaudeCode);
+        whitespace_cfg.variant = Some("   ".to_string());
+        assert!(!profiles.normalize_config_variant(&mut whitespace_cfg));
+        assert_eq!(whitespace_cfg.variant, None);
+
+        let mut claude_plan = ExecutorConfig::new(BaseCodingAgent::ClaudeCode);
+        claude_plan.variant = Some("plan".to_string());
+        assert!(profiles.normalize_config_variant(&mut claude_plan));
+        assert_eq!(claude_plan.variant, None);
+
+        let mut codex_fast = ExecutorConfig::new(BaseCodingAgent::Codex);
+        codex_fast.variant = Some("FAST".to_string());
+        assert!(!profiles.normalize_config_variant(&mut codex_fast));
+        assert_eq!(codex_fast.variant, None);
+    }
+
+    #[test]
+    fn get_coding_agent_with_fallback_returns_default_for_missing_variant() {
+        let profiles = ExecutorConfigs::from_defaults();
+        let missing_plan =
+            ExecutorProfileId::with_variant(BaseCodingAgent::ClaudeCode, "PLAN".to_string());
+        assert!(profiles.get_coding_agent(&missing_plan).is_none());
+        let fallback = profiles.get_coding_agent_with_fallback(&missing_plan);
+        assert!(matches!(fallback, Some(CodingAgent::ClaudeCode(_))));
     }
 }

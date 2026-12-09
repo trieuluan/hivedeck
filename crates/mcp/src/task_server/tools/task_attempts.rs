@@ -35,7 +35,7 @@ struct StartWorkspaceRequest {
     )]
     executor: String,
     #[schemars(
-        description = "Optional executor profile variant (e.g. 'PLAN', 'FAST', 'DEFAULT'). Pass 'PLAN' for complex UX/UI architecture or plan-first Antigravity cards, 'FAST' for cheap small tasks."
+        description = "Optional executor profile preset variant (e.g. 'PLAN' on ANTIGRAVITY, 'FAST', 'DEFAULT'). For native Plan mode on CLAUDE_CODE or CODEX, prefer `plan_first: true` instead of `variant: 'PLAN'`."
     )]
     variant: Option<String>,
     #[schemars(description = "Repository selection for the workspace")]
@@ -160,17 +160,15 @@ impl McpServer {
                 }
             };
 
-        let mut variant = variant
-            .and_then(|v| {
-                let trimmed = v.trim();
-                if trimmed.is_empty() {
-                    None
-                } else {
-                    let canon = executors::profile::canonical_variant_key(trimmed);
-                    (canon != "DEFAULT").then_some(canon)
-                }
-            })
-            .or(inline_variant);
+        let variant = variant.and_then(|v| {
+            let trimmed = v.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                let canon = executors::profile::canonical_variant_key(trimmed);
+                (canon != "DEFAULT").then_some(canon)
+            }
+        });
 
         let workspace_repos: Vec<WorkspaceRepoInput> = repositories
             .into_iter()
@@ -180,70 +178,72 @@ impl McpServer {
             })
             .collect();
 
-        let (linked_issue, issue_prompt, issue_plan_first) = if let Some(issue_id) = issue_id {
-            let issue_url = self.url(&format!("/api/issues/{issue_id}"));
-            let mut issue: api_types::Issue =
-                match self.send_json(self.client.get(&issue_url)).await {
-                    Ok(issue) => issue,
-                    Err(e) => return Ok(Self::tool_error(e)),
-                };
+        let (linked_issue, issue_prompt, issue_plan_first, existing_approved) =
+            if let Some(issue_id) = issue_id {
+                let issue_url = self.url(&format!("/api/issues/{issue_id}"));
+                let mut issue: api_types::Issue =
+                    match self.send_json(self.client.get(&issue_url)).await {
+                        Ok(issue) => issue,
+                        Err(e) => return Ok(Self::tool_error(e)),
+                    };
 
-            let existing_plan_workflow = issue.extension_metadata.get("plan_workflow");
-            let existing_enabled = existing_plan_workflow
-                .and_then(|v| v.get("enabled"))
-                .and_then(|v| v.as_bool())
-                == Some(true);
-            let existing_approved = existing_plan_workflow
-                .and_then(|v| v.get("status"))
-                .and_then(|v| v.as_str())
-                == Some("approved");
+                let existing_plan_workflow = issue.extension_metadata.get("plan_workflow");
+                let existing_enabled = existing_plan_workflow
+                    .and_then(|v| v.get("enabled"))
+                    .and_then(|v| v.as_bool())
+                    == Some(true);
+                let existing_approved = existing_plan_workflow
+                    .and_then(|v| v.get("status"))
+                    .and_then(|v| v.as_str())
+                    == Some("approved");
 
-            if plan_first == Some(true) && !existing_enabled {
-                let patch = api_types::UpdateIssueRequest {
-                    status_id: None,
-                    title: None,
-                    description: None,
-                    priority: None,
-                    start_date: None,
-                    target_date: None,
-                    completed_at: None,
-                    sort_order: None,
-                    parent_issue_id: None,
-                    parent_issue_sort_order: None,
-                    extension_metadata: Some(serde_json::json!({
-                        "plan_workflow": {
-                            "enabled": true,
-                            "status": "planning"
-                        }
-                    })),
-                };
-                if let Err(e) = self
-                    .send_json::<api_types::MutationResponse<api_types::Issue>>(
-                        self.client.patch(&issue_url).json(&patch),
-                    )
-                    .await
-                {
-                    tracing::warn!(
-                        "failed to mark issue {issue_id} as plan_workflow.enabled=true: {e}"
-                    );
-                } else {
-                    issue.extension_metadata = serde_json::json!({
-                        "plan_workflow": { "enabled": true, "status": "planning" }
-                    });
+                if plan_first == Some(true) && !existing_enabled {
+                    let patch = api_types::UpdateIssueRequest {
+                        status_id: None,
+                        title: None,
+                        description: None,
+                        priority: None,
+                        start_date: None,
+                        target_date: None,
+                        completed_at: None,
+                        sort_order: None,
+                        parent_issue_id: None,
+                        parent_issue_sort_order: None,
+                        extension_metadata: Some(serde_json::json!({
+                            "plan_workflow": {
+                                "enabled": true,
+                                "status": "planning"
+                            }
+                        })),
+                    };
+                    if let Err(e) = self
+                        .send_json::<api_types::MutationResponse<api_types::Issue>>(
+                            self.client.patch(&issue_url).json(&patch),
+                        )
+                        .await
+                    {
+                        tracing::warn!(
+                            "failed to mark issue {issue_id} as plan_workflow.enabled=true: {e}"
+                        );
+                    } else {
+                        issue.extension_metadata = serde_json::json!({
+                            "plan_workflow": { "enabled": true, "status": "planning" }
+                        });
+                    }
                 }
-            }
 
-            (
-                Some(LinkedIssueInfo {
-                    remote_project_id: issue.project_id,
-                    issue_id,
-                }),
-                build_workspace_prompt_from_issue(&issue),
-                (plan_first == Some(true)) || (existing_enabled && !existing_approved),
-            )
-        } else {
-            (None, None, plan_first == Some(true))
-        };
+                (
+                    Some(LinkedIssueInfo {
+                        remote_project_id: issue.project_id,
+                        issue_id,
+                    }),
+                    build_workspace_prompt_from_issue(&issue),
+                    (plan_first == Some(true)) || (existing_enabled && !existing_approved),
+                    existing_approved,
+                )
+            } else {
+                (None, None, plan_first == Some(true), false)
+            };
 
         let mut workspace_prompt = match prompt.or(issue_prompt) {
             Some(prompt) => prompt,
@@ -255,42 +255,15 @@ impl McpServer {
             }
         };
 
-        let mut permission_policy = None;
-        if issue_plan_first {
-            let native_plan = matches!(
-                base_executor,
-                executors::executors::BaseCodingAgent::ClaudeCode
-                    | executors::executors::BaseCodingAgent::ClaudeCodeHeaded
-                    | executors::executors::BaseCodingAgent::Codex
-            );
-            if native_plan {
-                permission_policy = Some(executors::model_selector::PermissionPolicy::Plan);
-            } else if !workspace_prompt.contains("<!-- vk:plan-mode:start -->") {
-                let block = [
-                    "<!-- vk:plan-mode:start -->",
-                    "## Chế độ Lên Plan (Read-Only trước khi Code)",
-                    "- CHỈ đọc và khảo sát codebase để thiết kế kế hoạch kỹ thuật. **TUYỆT ĐỐI KHÔNG sửa, tạo mới hoặc xoá bất kỳ file mã nguồn nào trong git repository, và không chạy lệnh thay đổi code/migration.**",
-                    "- Ghi bản kế hoạch chi tiết chuẩn Markdown (chia mục `## ...`, nêu rõ các file liên quan kèm dòng tham chiếu, luồng dữ liệu, và danh sách kiểm thử xác minh) vào `$HIVEKANBAN_ARTIFACTS_DIR/plan.md`.",
-                    "- Nếu yêu cầu có liên quan đến giao diện UI/UX hoặc màn hình, hãy tạo thêm mockup HTML/CSS tương tác tự chạy được vào `$HIVEKANBAN_ARTIFACTS_DIR/mockup.html` để người dùng xem trực tiếp trên Browser tab.",
-                    "- Tóm tắt ngắn gọn các ý chính trong Chat và DỪNG LẠI chờ người dùng duyệt trên Right Workbench trước khi bắt đầu code.",
-                    "<!-- vk:plan-mode:end -->",
-                ]
-                .join("\n");
-                workspace_prompt = format!("{block}\n\n{workspace_prompt}");
-            }
-        }
-
-        if variant.is_none() {
-            let profiles = executors::profile::ExecutorConfigs::get_cached();
-            if issue_plan_first && profiles.has_variant(base_executor, "PLAN") {
-                variant = Some("PLAN".to_string());
-            } else if let Some(inferred) =
-                executors::profile::infer_variant_from_card_text(&workspace_prompt, base_executor)
-                && profiles.has_variant(base_executor, &inferred)
-            {
-                variant = Some(inferred);
-            }
-        }
+        let profiles = executors::profile::ExecutorConfigs::get_cached();
+        let (variant, permission_policy) = resolve_start_workspace_config(
+            base_executor,
+            variant.or(inline_variant),
+            &mut workspace_prompt,
+            issue_plan_first,
+            existing_approved,
+            &profiles,
+        );
 
         let create_and_start_payload = CreateAndStartWorkspaceRequest {
             name: Some(name.clone()),
@@ -364,5 +337,174 @@ impl McpServer {
             workspace_id: workspace_id.to_string(),
             issue_id: issue_id.to_string(),
         })
+    }
+}
+
+fn resolve_start_workspace_config(
+    base_executor: executors::executors::BaseCodingAgent,
+    requested_variant: Option<String>,
+    workspace_prompt: &mut String,
+    issue_plan_first: bool,
+    existing_approved: bool,
+    profiles: &executors::profile::ExecutorConfigs,
+) -> (
+    Option<String>,
+    Option<executors::model_selector::PermissionPolicy>,
+) {
+    let mut variant = requested_variant.and_then(|v| {
+        let trimmed = v.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            let canon = executors::profile::canonical_variant_key(trimmed);
+            (canon != "DEFAULT").then_some(canon)
+        }
+    });
+
+    let mut effective_plan_mode = issue_plan_first;
+    if let Some(ref v) = variant
+        && !profiles.has_variant(base_executor, v)
+    {
+        if v == "PLAN" && !existing_approved {
+            effective_plan_mode = true;
+        }
+        tracing::warn!(
+            executor = %base_executor,
+            variant = %v,
+            "start_workspace requested unconfigured variant; falling back to DEFAULT"
+        );
+        variant = None;
+    }
+
+    if variant.is_none() {
+        if issue_plan_first && profiles.has_variant(base_executor, "PLAN") {
+            variant = Some("PLAN".to_string());
+        } else if let Some(inferred) =
+            executors::profile::infer_variant_from_card_text(workspace_prompt, base_executor)
+        {
+            if profiles.has_variant(base_executor, &inferred) {
+                variant = Some(inferred);
+            } else if inferred == "PLAN" && !existing_approved {
+                effective_plan_mode = true;
+            }
+        }
+    }
+
+    let mut permission_policy = None;
+    if effective_plan_mode {
+        let native_plan = matches!(
+            base_executor,
+            executors::executors::BaseCodingAgent::ClaudeCode
+                | executors::executors::BaseCodingAgent::ClaudeCodeHeaded
+                | executors::executors::BaseCodingAgent::Codex
+        );
+        if native_plan {
+            permission_policy = Some(executors::model_selector::PermissionPolicy::Plan);
+        } else if !workspace_prompt.contains("<!-- vk:plan-mode:start -->") {
+            let block = [
+                "<!-- vk:plan-mode:start -->",
+                "## Chế độ Lên Plan (Read-Only trước khi Code)",
+                "- CHỈ đọc và khảo sát codebase để thiết kế kế hoạch kỹ thuật. **TUYỆT ĐỐI KHÔNG sửa, tạo mới hoặc xoá bất kỳ file mã nguồn nào trong git repository, và không chạy lệnh thay đổi code/migration.**",
+                "- Ghi bản kế hoạch chi tiết chuẩn Markdown (chia mục `## ...`, nêu rõ các file liên quan kèm dòng tham chiếu, luồng dữ liệu, và danh sách kiểm thử xác minh) vào `$HIVEKANBAN_ARTIFACTS_DIR/plan.md`.",
+                "- Nếu yêu cầu có liên quan đến giao diện UI/UX hoặc màn hình, hãy tạo thêm mockup HTML/CSS tương tác tự chạy được vào `$HIVEKANBAN_ARTIFACTS_DIR/mockup.html` để người dùng xem trực tiếp trên Browser tab.",
+                "- Tóm tắt ngắn gọn các ý chính trong Chat và DỪNG LẠI chờ người dùng duyệt trên Right Workbench trước khi bắt đầu code.",
+                "<!-- vk:plan-mode:end -->",
+            ]
+            .join("\n");
+            *workspace_prompt = format!("{block}\n\n{workspace_prompt}");
+        }
+    }
+
+    (variant, permission_policy)
+}
+
+#[cfg(test)]
+mod tests {
+    use executors::{
+        executors::BaseCodingAgent,
+        model_selector::PermissionPolicy,
+        profile::{ExecutorConfigs, ExecutorProfileId},
+    };
+
+    use super::resolve_start_workspace_config;
+
+    fn profiles_with_agy_plan() -> ExecutorConfigs {
+        let mut profiles = ExecutorConfigs::from_defaults();
+        let agy_default = profiles
+            .get_coding_agent(&ExecutorProfileId::new(BaseCodingAgent::Antigravity))
+            .expect("ANTIGRAVITY default profile exists");
+        profiles
+            .executors
+            .get_mut(&BaseCodingAgent::Antigravity)
+            .expect("ANTIGRAVITY profile exists")
+            .set_variant("PLAN".to_string(), agy_default)
+            .unwrap();
+        profiles
+    }
+
+    #[test]
+    fn resolve_start_workspace_config_handles_missing_and_configured_variants() {
+        let profiles = profiles_with_agy_plan();
+
+        let mut p1 = "Goal: design plugin".to_string();
+        let (v1, pol1) = resolve_start_workspace_config(
+            BaseCodingAgent::ClaudeCode,
+            Some("PLAN".to_string()),
+            &mut p1,
+            false,
+            false,
+            &profiles,
+        );
+        assert_eq!(v1, None);
+        assert_eq!(pol1, Some(PermissionPolicy::Plan));
+
+        let mut p2 = "EDGE3\nExecution agent: CLAUDE_CODE PLAN\nTier: design-plan".to_string();
+        let (v2, pol2) = resolve_start_workspace_config(
+            BaseCodingAgent::ClaudeCode,
+            None,
+            &mut p2,
+            false,
+            false,
+            &profiles,
+        );
+        assert_eq!(v2, None);
+        assert_eq!(pol2, Some(PermissionPolicy::Plan));
+
+        let mut p3 = "EDGE3\nExecution agent: CLAUDE_CODE PLAN\nTier: design-plan".to_string();
+        let (v3, pol3) = resolve_start_workspace_config(
+            BaseCodingAgent::ClaudeCode,
+            None,
+            &mut p3,
+            false,
+            true,
+            &profiles,
+        );
+        assert_eq!(v3, None);
+        assert_eq!(pol3, None);
+
+        let mut p4 = "Redesign UI".to_string();
+        let (v4, pol4) = resolve_start_workspace_config(
+            BaseCodingAgent::Antigravity,
+            Some("PLAN".to_string()),
+            &mut p4,
+            true,
+            false,
+            &profiles,
+        );
+        assert_eq!(v4.as_deref(), Some("PLAN"));
+        assert_eq!(pol4, None);
+        assert!(p4.starts_with("<!-- vk:plan-mode:start -->"));
+
+        let mut p5 = "Small fix".to_string();
+        let (v5, pol5) = resolve_start_workspace_config(
+            BaseCodingAgent::Codex,
+            Some("FAST".to_string()),
+            &mut p5,
+            false,
+            false,
+            &profiles,
+        );
+        assert_eq!(v5, None);
+        assert_eq!(pol5, None);
     }
 }
