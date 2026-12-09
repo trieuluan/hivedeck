@@ -444,6 +444,8 @@ function InlineImageViewer({
   );
 }
 
+const DISK_PLAN_CHIP_KEY = 'disk:plan.md';
+
 function InlineArtifactDocViewer({
   workspaceId,
   tab,
@@ -513,40 +515,70 @@ function InlineArtifactDocViewer({
     [artifactFiles]
   );
 
-  const hasDiskFile =
-    !tab.inlineContent || artifactFiles.some((f) => f.path === tab.path);
+  const matchedPlanArtifact = useMemo(() => {
+    if (!isPlanTab) return null;
+    return (
+      artifactFiles.find((f) => f.path === tab.path) ??
+      artifactFiles.find((f) => /(^|\/)plan\.md$/i.test(f.path)) ??
+      artifactFiles.find((f) => isPlanArtifactPath(f.path)) ??
+      null
+    );
+  }, [artifactFiles, isPlanTab, tab.path]);
+
+  const effectiveArtifactPath = matchedPlanArtifact?.path ?? tab.path;
+  const hasDiskFile = isPlanTab
+    ? Boolean(matchedPlanArtifact)
+    : !tab.inlineContent || artifactFiles.some((f) => f.path === tab.path);
 
   const {
     data: fetchedContent,
     isLoading,
     error,
   } = useQuery<string>({
-    queryKey: ['workbench-artifact-text', issueId, tab.path],
+    queryKey: ['workbench-artifact-text', issueId, effectiveArtifactPath],
     queryFn: async () => {
-      const response = await fetch(fileUrl(issueId, tab.path), {
+      const response = await fetch(fileUrl(issueId, effectiveArtifactPath), {
         cache: 'no-store',
       });
       if (!response.ok) throw new Error('Không thể tải nội dung artifact');
       return response.text();
     },
-    enabled: Boolean(issueId && tab.path && hasDiskFile),
+    enabled: Boolean(issueId && effectiveArtifactPath && hasDiskFile),
   });
 
   const milestones = tab.planMilestones ?? [];
-  const hasMilestones = milestones.length > 0;
   const activeMilestone = useMemo(() => {
-    if (!hasMilestones) return null;
+    if (milestones.length === 0) return null;
+    if (tab.activeMilestoneKey === DISK_PLAN_CHIP_KEY) {
+      return milestones[milestones.length - 1] ?? null;
+    }
     return (
       milestones.find((m) => m.key === tab.activeMilestoneKey) ??
       milestones[milestones.length - 1] ??
       null
     );
-  }, [hasMilestones, milestones, tab.activeMilestoneKey]);
+  }, [milestones, tab.activeMilestoneKey]);
 
-  const content =
-    activeMilestone?.markdown ?? fetchedContent ?? tab.inlineContent ?? null;
+  const isViewingHistoricalMilestone =
+    milestones.length > 1 &&
+    Boolean(
+      tab.activeMilestoneKey &&
+        tab.activeMilestoneKey !== DISK_PLAN_CHIP_KEY &&
+        activeMilestone
+    ) &&
+    (!hasDiskFile ||
+      activeMilestone?.semanticKind === 'enter_cadence' ||
+      activeMilestone?.semanticKind === 'enter_replan' ||
+      activeMilestone?.key !== milestones[milestones.length - 1]?.key);
 
-  const planKey = `artifact:${issueId}:${tab.path}`;
+  const content = isViewingHistoricalMilestone
+    ? (activeMilestone?.markdown ?? fetchedContent ?? tab.inlineContent ?? null)
+    : (fetchedContent ??
+      activeMilestone?.markdown ??
+      tab.inlineContent ??
+      null);
+
+  const planKey = `artifact:${issueId}:${effectiveArtifactPath}`;
   const isPlanApprovedLocally = useUniversalPlanStore((s) =>
     s.isPlanApproved(workspaceId, planKey)
   );
@@ -576,8 +608,8 @@ function InlineArtifactDocViewer({
   });
   const isFinishingPlanTurn = isAttemptRunning && !isPendingToolApproval;
   const qaArtifactsCount = useMemo(
-    () => artifactFiles.filter((f) => f.path !== tab.path).length,
-    [artifactFiles, tab.path]
+    () => artifactFiles.filter((f) => f.path !== effectiveArtifactPath).length,
+    [artifactFiles, effectiveArtifactPath]
   );
   const totalSteps = executionSummary?.totalSteps ?? 0;
   const completedSteps = executionSummary?.completedSteps ?? 0;
@@ -630,20 +662,20 @@ function InlineArtifactDocViewer({
           workspaceId,
           mode: 'approve',
           planKey,
-          planPath: tab.path,
+          planPath: effectiveArtifactPath,
           hasMockup: Boolean(htmlMockup),
-          isInlinePlan: Boolean(tab.inlineContent && !fetchedContent),
+          isInlinePlan: Boolean(!hasDiskFile && tab.inlineContent),
           approvalId: tab.planApprovalId,
           executionProcessId: tab.planExecutionProcessId,
         },
       })
     );
   }, [
-    fetchedContent,
+    effectiveArtifactPath,
+    hasDiskFile,
     htmlMockup,
     planKey,
     tab.inlineContent,
-    tab.path,
     tab.planApprovalId,
     tab.planExecutionProcessId,
     workspaceId,
@@ -657,18 +689,18 @@ function InlineArtifactDocViewer({
           workspaceId,
           mode: 'continue_interrupted',
           planKey,
-          planPath: tab.path,
+          planPath: effectiveArtifactPath,
           hasMockup: Boolean(htmlMockup),
-          isInlinePlan: Boolean(tab.inlineContent && !fetchedContent),
+          isInlinePlan: Boolean(!hasDiskFile && tab.inlineContent),
         },
       })
     );
   }, [
-    fetchedContent,
+    effectiveArtifactPath,
+    hasDiskFile,
     htmlMockup,
     planKey,
     tab.inlineContent,
-    tab.path,
     workspaceId,
   ]);
 
@@ -720,10 +752,31 @@ function InlineArtifactDocViewer({
                       : 'bg-gradient-to-r from-emerald-500/15 via-secondary/60 to-secondary/40'
           )}
         >
-          {hasMilestones && (
+          {milestones.length > 1 && (
             <div className="flex flex-wrap items-center gap-1.5 border-b border-border/70 bg-background/40 px-3 py-2">
+              {hasDiskFile && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateTab(workspaceId, tab.id, {
+                      activeMilestoneKey: DISK_PLAN_CHIP_KEY,
+                    })
+                  }
+                  className={cn(
+                    'rounded px-2 py-1 text-[11px] border transition-colors',
+                    !tab.activeMilestoneKey ||
+                      tab.activeMilestoneKey === DISK_PLAN_CHIP_KEY
+                      ? 'border-brand/60 bg-brand/15 text-high font-semibold'
+                      : 'border-border bg-primary/70 text-low hover:text-high'
+                  )}
+                >
+                  📄 plan.md
+                </button>
+              )}
               {milestones.map((m) => {
-                const isSelected = activeMilestone?.key === m.key;
+                const isSelected = isViewingHistoricalMilestone
+                  ? activeMilestone?.key === m.key
+                  : !hasDiskFile && activeMilestone?.key === m.key;
                 const activeTone =
                   m.semanticKind === 'enter_cadence'
                     ? 'border-indigo-400/60 bg-indigo-500/20 text-indigo-200 font-semibold'
@@ -847,7 +900,8 @@ function InlineArtifactDocViewer({
                 )}
               </div>
 
-              {activeMilestone ? (
+              {activeMilestone &&
+              (isViewingHistoricalMilestone || !hasDiskFile) ? (
                 <div className="flex flex-wrap items-baseline gap-2">
                   <span className="text-xs font-semibold text-high">
                     {activeMilestone.title}
@@ -1020,11 +1074,15 @@ function InlineArtifactDocViewer({
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border bg-secondary/30 px-3 text-xs">
         <span
           className="truncate font-ibm-plex-mono text-normal"
-          title={activeMilestone ? activeMilestone.toolName : tab.path}
+          title={
+            isViewingHistoricalMilestone && activeMilestone
+              ? activeMilestone.toolName
+              : effectiveArtifactPath
+          }
         >
-          {activeMilestone
+          {isViewingHistoricalMilestone && activeMilestone
             ? `${activeMilestone.chipLabel} · ${activeMilestone.toolName}`
-            : tab.path}
+            : effectiveArtifactPath}
         </span>
         <div className="flex shrink-0 items-center gap-1.5">
           {(isMarkdown || isJsonLike) && (

@@ -208,7 +208,12 @@ impl MimoCode {
 
     pub fn prepare_env(&self, env: &ExecutionEnv) -> ExecutionEnv {
         let mut prepared = env.clone().with_profile(&self.cmd);
-        if !self.yolo.unwrap_or(true) && prepared.get("MIMOCODE_PERMISSION").is_none() {
+        if prepared.is_captain {
+            prepared.insert(
+                "MIMOCODE_PERMISSION",
+                crate::executors::opencode::CAPTAIN_OPENCODE_PERMISSION,
+            );
+        } else if !self.yolo.unwrap_or(true) && prepared.get("MIMOCODE_PERMISSION").is_none() {
             prepared.insert(
                 "MIMOCODE_PERMISSION",
                 r#"{"edit":"ask","bash":"ask","webfetch":"ask","doom_loop":"ask","external_directory":"ask","question":"allow"}"#,
@@ -360,6 +365,7 @@ impl MimoCode {
                 agent,
                 approvals,
                 auto_approve,
+                captain_read_only: prepared_env.is_captain,
                 server_password,
                 models_cache_key,
                 commit_reminder,
@@ -615,5 +621,29 @@ mod tests {
                 .get("MIMOCODE_PERMISSION")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn prepare_env_sets_captain_read_and_web_permission_even_with_yolo() {
+        let mut base = empty_env();
+        base.is_captain = true;
+        let captain_mimo = MimoCode {
+            append_prompt: AppendPrompt::default(),
+            model: None,
+            variant: None,
+            agent: None,
+            yolo: Some(true),
+            cmd: CmdOverrides::default(),
+            approvals: None,
+        };
+        let env = captain_mimo.prepare_env(&base);
+        let raw = env
+            .get("MIMOCODE_PERMISSION")
+            .expect("captain must set MIMOCODE_PERMISSION");
+        let parsed: serde_json::Value = serde_json::from_str(raw).unwrap();
+        assert_eq!(parsed["webfetch"], "allow");
+        assert_eq!(parsed["websearch"], "allow");
+        assert_eq!(parsed["edit"], "deny");
+        assert_eq!(parsed["bash"], "deny");
     }
 }

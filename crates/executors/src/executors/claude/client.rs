@@ -342,6 +342,9 @@ impl ClaudeAgentClient {
                 });
             }
         }
+        if tool_name == EXIT_PLAN_MODE_NAME {
+            crate::logs::mirror_plan_from_tool_input(self.artifacts_dir.as_deref(), &input);
+        }
         if self.auto_approve {
             return Ok(PermissionResult::Allow {
                 updated_input: input,
@@ -954,6 +957,39 @@ mod tests {
         assert_eq!(
             counting_sup.calls.load(std::sync::atomic::Ordering::SeqCst),
             1
+        );
+    }
+
+    #[tokio::test]
+    async fn exit_plan_mode_mirrors_plan_to_artifacts_dir() {
+        let temp = TempDir::new().unwrap();
+        let counting_plan = Arc::new(CountingApprovalService {
+            calls: std::sync::atomic::AtomicUsize::new(0),
+            remember_for_session: false,
+        });
+        let client = ClaudeAgentClient::new(
+            LogWriter::new(tokio::io::sink()),
+            Some(counting_plan),
+            false,
+            true,
+            Some(temp.path().to_path_buf()),
+            RepoContext::default(),
+            String::new(),
+            CancellationToken::new(),
+        );
+        let res = client
+            .on_can_use_tool(
+                "ExitPlanMode".to_string(),
+                serde_json::json!({ "plan": "# My Plan\n\n## Step 1\nDo X" }),
+                None,
+                Some("tu_mirror".to_string()),
+            )
+            .await
+            .unwrap();
+        assert!(matches!(res, PermissionResult::Allow { .. }));
+        assert_eq!(
+            std::fs::read_to_string(temp.path().join("plan.md")).unwrap(),
+            "# My Plan\n\n## Step 1\nDo X\n"
         );
     }
 }

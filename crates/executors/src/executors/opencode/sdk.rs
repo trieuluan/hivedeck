@@ -87,6 +87,7 @@ pub(crate) struct RunConfig {
     pub agent: Option<String>,
     pub approvals: Option<Arc<dyn ExecutorApprovalService>>,
     pub auto_approve: bool,
+    pub captain_read_only: bool,
     pub server_password: String,
     /// Cache key for model context windows. Should be derived from configuration
     /// that affects available models (e.g., env vars, base command).
@@ -306,6 +307,7 @@ async fn run_session_inner(
             log_writer: log_writer.clone(),
             approvals: config.approvals.clone(),
             auto_approve: config.auto_approve,
+            captain_read_only: config.captain_read_only,
             control_tx,
             pending_approvals: pending_approvals.clone(),
             models_cache_key: config.models_cache_key.clone(),
@@ -1115,6 +1117,7 @@ pub(super) struct EventListenerConfig {
     pub log_writer: LogWriter,
     pub approvals: Option<Arc<dyn ExecutorApprovalService>>,
     pub auto_approve: bool,
+    pub captain_read_only: bool,
     pub control_tx: mpsc::UnboundedSender<ControlEvent>,
     pub pending_approvals: PendingApprovals,
     pub models_cache_key: String,
@@ -1133,6 +1136,7 @@ pub(super) async fn spawn_event_listener(
         log_writer,
         approvals,
         auto_approve,
+        captain_read_only,
         control_tx,
         pending_approvals,
         models_cache_key,
@@ -1190,6 +1194,7 @@ pub(super) async fn spawn_event_listener(
                 log_writer: &log_writer,
                 approvals: approvals.clone(),
                 auto_approve,
+                captain_read_only,
                 control_tx: &control_tx,
                 pending_approvals: &pending_approvals,
                 base_retry_delay: &mut base_retry_delay,
@@ -1248,6 +1253,7 @@ pub(super) struct EventStreamContext<'a> {
     pub log_writer: &'a LogWriter,
     approvals: Option<Arc<dyn ExecutorApprovalService>>,
     auto_approve: bool,
+    captain_read_only: bool,
     control_tx: &'a mpsc::UnboundedSender<ControlEvent>,
     pending_approvals: &'a PendingApprovals,
     base_retry_delay: &'a mut Duration,
@@ -1534,9 +1540,18 @@ async fn process_event_stream(
                         }
                     }
                 }
-                let blocked_reason = candidate_commands
+                let mut blocked_reason = candidate_commands
                     .iter()
                     .find_map(|cmd| crate::command_guard::check_dangerous_hang_command(cmd));
+                if blocked_reason.is_none()
+                    && ctx.captain_read_only
+                    && is_captain_blocked_opencode_permission(&permission)
+                {
+                    blocked_reason = Some(
+                        "Captain mode is read-only: file edits and shell commands are disabled. Dispatch a card to a Crew workspace instead."
+                            .to_string(),
+                    );
+                }
 
                 let approvals = ctx.approvals.clone();
                 let client = ctx.client.clone();
@@ -1865,6 +1880,13 @@ async fn wait_question_approval(
     };
 
     approvals.wait_question_answer(approval_id, cancel).await
+}
+
+pub(crate) fn is_captain_blocked_opencode_permission(permission: &str) -> bool {
+    matches!(
+        permission.trim().to_ascii_lowercase().as_str(),
+        "edit" | "write" | "patch" | "multiedit" | "bash" | "doom_loop"
+    )
 }
 
 fn answers_to_opencode_format(questions: &[Value], answers: &[QuestionAnswer]) -> Vec<Vec<String>> {

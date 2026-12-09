@@ -9,6 +9,7 @@ import {
 import { extractPlanMilestones } from '@/shared/lib/planMilestones';
 import { computeWorkspacePlanExecutionSummary } from '@/shared/lib/planLifecycle';
 import {
+  canonicalPlanTabId,
   openInWorkbench,
   useWorkbenchInspectorStore,
 } from '@/shared/stores/useWorkbenchInspectorStore';
@@ -162,13 +163,18 @@ export function usePlanWorkbenchSync({
   const latestMilestone = milestones[milestones.length - 1] ?? null;
 
   useEffect(() => {
-    if (!workspaceId || !latestMilestone || planArtifact) return;
+    if (!workspaceId || !latestMilestone) return;
 
     const planWorkflow = getPlanWorkflowMeta(linkedIssue?.extension_metadata);
     const isUnapprovedIssuePlanFirst = Boolean(
       planWorkflow?.enabled && planWorkflow.status !== 'approved'
     );
-    const planFlowTabId = `plan-flow:${sessionId ?? workspaceId}`;
+    const planTabId = canonicalPlanTabId(workspaceId);
+    const approvalId =
+      latestMilestone.status.status === 'pending_approval'
+        ? latestMilestone.status.approval_id
+        : pendingApproval?.approvalId;
+    const executionProcessId = pendingApproval?.executionProcessId;
     const resolvedPlanStatus: 'pending_approval' | 'approved' | 'handed_off' =
       latestMilestone.semanticKind === 'exit_approval' ||
       isUnapprovedIssuePlanFirst
@@ -181,35 +187,35 @@ export function usePlanWorkbenchSync({
     const openTabs = store.tabsByWorkspace[workspaceId] ?? [];
     for (const tab of openTabs) {
       const isMatchingPlanTab =
-        tab.id === planFlowTabId ||
-        (Boolean(tab.inlineContent) && tab.path === 'plan.md');
+        tab.id === planTabId ||
+        Boolean(tab.isPlanDoc) ||
+        tab.id.startsWith('plan-flow:');
       if (!isMatchingPlanTab) continue;
-
-      const nextTitle =
-        milestones.length > 1
-          ? `Kế hoạch & Điều phối (${milestones.length})`
-          : tab.title === 'plan.md' &&
-              latestMilestone.semanticKind !== 'exit_approval'
-            ? latestMilestone.title.slice(0, 34)
-            : tab.title;
 
       const prevLast = tab.planMilestones?.[tab.planMilestones.length - 1];
       const nextLast = latestMilestone;
+      const nextApprovalId = approvalId ?? tab.planApprovalId;
+      const nextExecutionProcessId =
+        executionProcessId ?? tab.planExecutionProcessId;
       const needsSync =
-        tab.title !== nextTitle ||
         tab.planStatus !== resolvedPlanStatus ||
+        tab.planApprovalId !== nextApprovalId ||
+        tab.planExecutionProcessId !== nextExecutionProcessId ||
         (tab.planMilestones?.length ?? 0) !== milestones.length ||
         prevLast?.key !== nextLast.key ||
         prevLast?.status.status !== nextLast.status.status;
 
       if (needsSync) {
         store.updateInspectorTab(workspaceId, tab.id, {
-          title: nextTitle,
           planStatus: resolvedPlanStatus,
+          planApprovalId: nextApprovalId,
+          planExecutionProcessId: nextExecutionProcessId,
           planMilestones: milestones,
         });
       }
     }
+
+    if (planArtifact) return;
 
     const shouldAutoOpenInline =
       (latestMilestone.semanticKind === 'exit_approval' ||
@@ -222,27 +228,24 @@ export function usePlanWorkbenchSync({
 
     if (!shouldAutoOpenInline) return;
 
-    const approvalId =
-      latestMilestone.status.status === 'pending_approval'
-        ? latestMilestone.status.approval_id
-        : pendingApproval?.approvalId;
     const sig = `${workspaceId}:${latestMilestone.key}:${latestMilestone.markdown.length}:${approvalId ?? ''}`;
     if (lastOpenedPlanSigRef.current === sig) return;
     lastOpenedPlanSigRef.current = sig;
 
     openInWorkbench(workspaceId, {
       type: 'plan',
-      id: planFlowTabId,
+      id: planTabId,
       title: 'plan.md',
       path: 'plan.md',
       issueId: effectiveIssueId,
       sessionId,
       inlineContent: latestMilestone.markdown,
       planApprovalId: approvalId,
-      planExecutionProcessId: pendingApproval?.executionProcessId,
+      planExecutionProcessId: executionProcessId,
       planStatus: 'pending_approval',
       planMilestones: milestones,
-      activeMilestoneKey: latestMilestone.key,
+      activeMilestoneKey:
+        milestones.length > 1 ? latestMilestone.key : undefined,
     });
   }, [
     effectiveIssueId,

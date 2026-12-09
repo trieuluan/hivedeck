@@ -55,4 +55,21 @@ describe('useUniversalPlanStore', () => {
       useUniversalPlanStore.getState().previousVariantByWorkspace['ws-1']
     ).toBe('DEFAULT');
   });
+
+  it('treats primary plan.md artifact keys as equivalent within a workspace while keeping named plans separate', () => {
+    const store = useUniversalPlanStore.getState();
+    store.markPlanApproved('ws-1', 'artifact:issue-1:plan.md');
+
+    expect(store.isPlanApproved('ws-1', 'artifact:ws-1:plan.md')).toBe(true);
+    expect(store.isPlanApproved('ws-1', 'artifact:issue-1:ws-1/plan.md')).toBe(
+      true
+    );
+    expect(
+      store.isPlanApproved('ws-1', 'artifact:ws-1:inline-plan-flow.md')
+    ).toBe(true);
+    expect(
+      store.isPlanApproved('ws-1', 'artifact:issue-1:phase2-plan.md')
+    ).toBe(false);
+    expect(store.isPlanApproved('ws-1', 'plan-v1')).toBe(false);
+  });
 });

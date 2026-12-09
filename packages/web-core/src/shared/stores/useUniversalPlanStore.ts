@@ -3,6 +3,17 @@ import { persist } from 'zustand/middleware';
 
 const MAX_APPROVED_KEYS_PER_WORKSPACE = 200;
 
+export function isCanonicalPrimaryPlanKey(planKey: string): boolean {
+  if (!planKey.startsWith('artifact:')) return false;
+  const clean = (planKey.split(/[?#]/)[0] ?? planKey).toLowerCase();
+  return (
+    clean.endsWith(':plan.md') ||
+    clean.endsWith('/plan.md') ||
+    clean.endsWith(':inline-plan-flow.md') ||
+    clean.endsWith('/inline-plan-flow.md')
+  );
+}
+
 export interface UniversalPlanState {
   planModeByWorkspace: Record<string, boolean>;
   previousPolicyByWorkspace: Record<string, string>;
@@ -86,7 +97,11 @@ export const useUniversalPlanStore = create<UniversalPlanState>()(
       isPlanApproved: (workspaceId, planKey) => {
         if (!workspaceId || !planKey) return false;
         const existing = get().approvedPlanKeysByWorkspace[workspaceId] ?? [];
-        return existing.includes(planKey);
+        if (existing.includes(planKey)) return true;
+        return (
+          isCanonicalPrimaryPlanKey(planKey) &&
+          existing.some(isCanonicalPrimaryPlanKey)
+        );
       },
     }),
     {

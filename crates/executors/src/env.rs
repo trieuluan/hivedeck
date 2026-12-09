@@ -85,6 +85,7 @@ pub struct ExecutionEnv {
     pub repo_context: RepoContext,
     pub commit_reminder: bool,
     pub commit_reminder_prompt: String,
+    pub is_captain: bool,
 }
 
 impl std::fmt::Debug for ExecutionEnv {
@@ -95,6 +96,7 @@ impl std::fmt::Debug for ExecutionEnv {
             .field("repo_context", &self.repo_context)
             .field("commit_reminder", &self.commit_reminder)
             .field("commit_reminder_prompt", &self.commit_reminder_prompt)
+            .field("is_captain", &self.is_captain)
             .finish()
     }
 }
@@ -114,6 +116,7 @@ impl ExecutionEnv {
             repo_context,
             commit_reminder,
             commit_reminder_prompt,
+            is_captain: false,
         }
     }
 

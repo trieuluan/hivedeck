@@ -876,11 +876,13 @@ pub struct ClaudeCodeHeaded {
 pub const CAPTAIN_AGENTS_ENV: &str = "HIVEKANBAN_CLAUDE_CAPTAIN_AGENTS";
 pub const CAPTAIN_MCP_CONFIG_ENV: &str = "HIVEKANBAN_CLAUDE_CAPTAIN_MCP_CONFIG";
 
-/// Tools a captain may use without asking: HiveKanban's MCP tools plus
-/// read-only file tools, so it can look at screenshots you attach and at the
-/// project's code. In `-p` mode anything else that needs permission (edits,
-/// shell) is refused, which is what a captain wants.
-pub const CAPTAIN_ALLOWED_TOOLS: &str = "mcp__hivekanban,Read,Glob,Grep";
+/// Tools a captain may use without asking: HiveKanban's MCP tools,
+/// read-only codebase tools, web search/fetch tools, and lightweight
+/// planning/skill helpers. Mutating file tools and shell execution remain
+/// hard-blocked via [`CAPTAIN_DISALLOWED_TOOLS`].
+pub const CAPTAIN_ALLOWED_TOOLS: &str =
+    "mcp__hivekanban,Read,Glob,Grep,NotebookRead,WebFetch,WebSearch,TodoWrite,Skill,ToolSearch";
+pub const CAPTAIN_DISALLOWED_TOOLS: &str = "Bash,Edit,Write,MultiEdit,NotebookEdit";
 
 /// Extra flags for a captain run. Headless runs take the prompt on stdin, so
 /// nothing positional can be swallowed. The captain's `--mcp-config` is
@@ -892,7 +894,7 @@ fn captain_args(env: &ExecutionEnv) -> Vec<String> {
         args.push("--agents".to_string());
         args.push(agents.clone());
     }
-    if env.vars.contains_key(CAPTAIN_MCP_CONFIG_ENV) {
+    if env.vars.contains_key(CAPTAIN_MCP_CONFIG_ENV) || env.is_captain {
         let mut allowed = vec![CAPTAIN_ALLOWED_TOOLS.to_string()];
         for server in &env.mcp_servers {
             let prefix = format!("mcp__{}", server.name);
@@ -901,6 +903,7 @@ fn captain_args(env: &ExecutionEnv) -> Vec<String> {
             }
         }
         args.push(format!("--allowedTools={}", allowed.join(",")));
+        args.push(format!("--disallowedTools={CAPTAIN_DISALLOWED_TOOLS}"));
     }
     args
 }
@@ -5546,7 +5549,10 @@ mod tests {
 
 #[cfg(test)]
 mod captain_args_tests {
-    use super::{CAPTAIN_AGENTS_ENV, CAPTAIN_MCP_CONFIG_ENV, captain_args};
+    use super::{
+        CAPTAIN_AGENTS_ENV, CAPTAIN_ALLOWED_TOOLS, CAPTAIN_DISALLOWED_TOOLS,
+        CAPTAIN_MCP_CONFIG_ENV, captain_args,
+    };
     use crate::env::{ExecutionEnv, RepoContext};
 
     #[test]
@@ -5565,7 +5571,8 @@ mod captain_args_tests {
             vec![
                 "--agents".to_string(),
                 "{\"a\":1}".to_string(),
-                "--allowedTools=mcp__hivekanban,Read,Glob,Grep".to_string(),
+                format!("--allowedTools={CAPTAIN_ALLOWED_TOOLS}"),
+                format!("--disallowedTools={CAPTAIN_DISALLOWED_TOOLS}"),
             ]
         );
     }
@@ -5591,8 +5598,28 @@ mod captain_args_tests {
             vec![
                 "--agents".to_string(),
                 "{\"a\":1}".to_string(),
-                "--allowedTools=mcp__hivekanban,Read,Glob,Grep,mcp__codemap".to_string(),
+                format!("--allowedTools={CAPTAIN_ALLOWED_TOOLS},mcp__codemap"),
+                format!("--disallowedTools={CAPTAIN_DISALLOWED_TOOLS}"),
             ]
         );
+    }
+
+    #[test]
+    fn is_captain_flag_applies_allowlist_and_disallowlist_without_mcp_env() {
+        let mut env = ExecutionEnv::new(RepoContext::default(), false, String::new());
+        env.is_captain = true;
+        let args = captain_args(&env);
+        assert!(
+            args.iter()
+                .any(|a| a == &format!("--allowedTools={CAPTAIN_ALLOWED_TOOLS}"))
+        );
+        assert!(
+            args.iter()
+                .any(|a| a == &format!("--disallowedTools={CAPTAIN_DISALLOWED_TOOLS}"))
+        );
+        assert!(CAPTAIN_ALLOWED_TOOLS.contains("WebFetch"));
+        assert!(CAPTAIN_ALLOWED_TOOLS.contains("WebSearch"));
+        assert!(CAPTAIN_DISALLOWED_TOOLS.contains("Bash"));
+        assert!(CAPTAIN_DISALLOWED_TOOLS.contains("Edit"));
     }
 }

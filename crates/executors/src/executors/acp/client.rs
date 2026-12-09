@@ -19,6 +19,7 @@ pub struct AcpClient {
     approvals: Option<Arc<dyn ExecutorApprovalService>>,
     approved_tools: Arc<Mutex<HashSet<String>>>,
     feedback_queue: Arc<Mutex<Vec<String>>>,
+    captain_read_only: bool,
     cancel: CancellationToken,
 }
 
@@ -34,8 +35,40 @@ impl AcpClient {
             approvals,
             approved_tools: Arc::new(Mutex::new(HashSet::new())),
             feedback_queue: Arc::new(Mutex::new(Vec::new())),
+            captain_read_only: false,
             cancel,
         }
+    }
+
+    pub fn with_captain_read_only(mut self, captain_read_only: bool) -> Self {
+        self.captain_read_only = captain_read_only;
+        self
+    }
+
+    async fn deny_permission_request(
+        &self,
+        args: &acp::RequestPermissionRequest,
+        reason: String,
+    ) -> acp::RequestPermissionResponse {
+        let tool_call_id = args.tool_call.tool_call_id.0.to_string();
+        self.enqueue_feedback(reason.clone()).await;
+        self.send_event(AcpEvent::ApprovalResponse(ApprovalResponse {
+            tool_call_id,
+            status: ApprovalStatus::Denied {
+                reason: Some(reason),
+            },
+        }));
+        let outcome = args
+            .options
+            .iter()
+            .find(|o| matches!(o.kind, acp::PermissionOptionKind::RejectOnce))
+            .map(|opt| {
+                acp::RequestPermissionOutcome::Selected(acp::SelectedPermissionOutcome::new(
+                    opt.option_id.clone(),
+                ))
+            })
+            .unwrap_or(acp::RequestPermissionOutcome::Cancelled);
+        acp::RequestPermissionResponse::new(outcome)
     }
 
     pub fn record_user_prompt_event(&self, prompt: &str) {
@@ -89,24 +122,16 @@ impl acp::Client for AcpClient {
         {
             let tool_call_id = args.tool_call.tool_call_id.0.to_string();
             warn!("Blocked dangerous ACP command tool_call_id={tool_call_id}: {reason}");
-            self.enqueue_feedback(reason.clone()).await;
-            self.send_event(AcpEvent::ApprovalResponse(ApprovalResponse {
-                tool_call_id,
-                status: ApprovalStatus::Denied {
-                    reason: Some(reason),
-                },
-            }));
-            let outcome = args
-                .options
-                .iter()
-                .find(|o| matches!(o.kind, acp::PermissionOptionKind::RejectOnce))
-                .map(|opt| {
-                    acp::RequestPermissionOutcome::Selected(acp::SelectedPermissionOutcome::new(
-                        opt.option_id.clone(),
-                    ))
-                })
-                .unwrap_or(acp::RequestPermissionOutcome::Cancelled);
-            return Ok(acp::RequestPermissionResponse::new(outcome));
+            return Ok(self.deny_permission_request(&args, reason).await);
+        }
+
+        if self.captain_read_only
+            && is_captain_blocked_acp_tool_kind(args.tool_call.fields.kind.as_ref())
+        {
+            let tool_call_id = args.tool_call.tool_call_id.0.to_string();
+            let reason = "Captain mode is read-only: file edits and shell commands are disabled. Dispatch a card to a Crew workspace instead.".to_string();
+            warn!("Blocked mutating/shell ACP tool in captain mode tool_call_id={tool_call_id}");
+            return Ok(self.deny_permission_request(&args, reason).await);
         }
 
         if self.approvals.is_none() {
@@ -362,5 +387,51 @@ impl AcpClient {
             }));
             Err(acp::Error::internal_error())
         }
+    }
+}
+
+pub(crate) fn is_captain_blocked_acp_tool_kind(kind: Option<&acp::ToolKind>) -> bool {
+    matches!(
+        kind,
+        Some(
+            acp::ToolKind::Edit
+                | acp::ToolKind::Delete
+                | acp::ToolKind::Move
+                | acp::ToolKind::Execute
+        )
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn captain_blocks_only_mutating_and_execute_acp_tool_kinds() {
+        assert!(is_captain_blocked_acp_tool_kind(Some(&acp::ToolKind::Edit)));
+        assert!(is_captain_blocked_acp_tool_kind(Some(
+            &acp::ToolKind::Delete
+        )));
+        assert!(is_captain_blocked_acp_tool_kind(Some(&acp::ToolKind::Move)));
+        assert!(is_captain_blocked_acp_tool_kind(Some(
+            &acp::ToolKind::Execute
+        )));
+
+        assert!(!is_captain_blocked_acp_tool_kind(Some(
+            &acp::ToolKind::Read
+        )));
+        assert!(!is_captain_blocked_acp_tool_kind(Some(
+            &acp::ToolKind::Search
+        )));
+        assert!(!is_captain_blocked_acp_tool_kind(Some(
+            &acp::ToolKind::Fetch
+        )));
+        assert!(!is_captain_blocked_acp_tool_kind(Some(
+            &acp::ToolKind::Think
+        )));
+        assert!(!is_captain_blocked_acp_tool_kind(Some(
+            &acp::ToolKind::Other
+        )));
+        assert!(!is_captain_blocked_acp_tool_kind(None));
     }
 }

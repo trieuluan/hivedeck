@@ -128,7 +128,8 @@ describe('useUiPreferencesStore & useBrowserTabsStore', () => {
       hasDiff: true,
     });
 
-    let tabs = useWorkbenchInspectorStore.getState().tabsByWorkspace[wsId] ?? [];
+    let tabs =
+      useWorkbenchInspectorStore.getState().tabsByWorkspace[wsId] ?? [];
     expect(tabs.length).toBe(1);
     expect(tabs[0].codeSubMode).toBe('diff');
     expect(tabs[0].title).toBe('PreviewBrowser.tsx:120');
@@ -197,5 +198,65 @@ describe('useUiPreferencesStore & useBrowserTabsStore', () => {
       useUiPreferencesStore.getState().getWorkspacePanelState(wsId)
         .rightMainPanelMode
     ).toBe('inspector');
+  });
+
+  it('unifies inline plan and disk plan.md artifact into a single canonical plan tab', () => {
+    const wsId = 'ws-unified-plan';
+    useWorkbenchInspectorStore.setState({
+      tabsByWorkspace: {},
+      activeTabIdByWorkspace: {},
+    });
+
+    // 1. Inline plan opens first (ExitPlanMode)
+    openInWorkbench(wsId, {
+      type: 'plan',
+      id: `plan-flow:sess-1`,
+      title: 'FX4 plan',
+      path: 'inline-plan-flow.md',
+      sessionId: 'sess-1',
+      inlineContent: '# Inline snapshot',
+      planApprovalId: 'appr-1',
+      planStatus: 'pending_approval',
+    });
+
+    let tabs =
+      useWorkbenchInspectorStore.getState().tabsByWorkspace[wsId] ?? [];
+    expect(tabs.length).toBe(1);
+    expect(tabs[0].id).toBe(`plan:${wsId}`);
+    expect(tabs[0].title).toBe('plan.md');
+    expect(tabs[0].planApprovalId).toBe('appr-1');
+
+    // 2. Disk plan.md artifact opens afterwards -> merges into the same single tab
+    openInWorkbench(wsId, {
+      type: 'artifact',
+      issueId: 'issue-1',
+      path: `${wsId}/plan.md`,
+      name: 'plan.md',
+    });
+
+    tabs = useWorkbenchInspectorStore.getState().tabsByWorkspace[wsId] ?? [];
+    expect(tabs.length).toBe(1);
+    expect(tabs[0].id).toBe(`plan:${wsId}`);
+    expect(tabs[0].title).toBe('plan.md');
+    expect(tabs[0].path).toBe(`${wsId}/plan.md`);
+    expect(tabs[0].planApprovalId).toBe('appr-1');
+    expect(tabs[0].inlineContent).toBe('# Inline snapshot');
+
+    // 3. Subsequent inline plan click preserves real disk path & title 'plan.md'
+    openInWorkbench(wsId, {
+      type: 'plan',
+      id: `plan-flow:sess-1`,
+      title: 'Kế hoạch',
+      path: 'inline-plan-flow.md',
+      sessionId: 'sess-1',
+      inlineContent: '# Inline snapshot 2',
+      planStatus: 'pending_approval',
+    });
+
+    tabs = useWorkbenchInspectorStore.getState().tabsByWorkspace[wsId] ?? [];
+    expect(tabs.length).toBe(1);
+    expect(tabs[0].id).toBe(`plan:${wsId}`);
+    expect(tabs[0].title).toBe('plan.md');
+    expect(tabs[0].path).toBe(`${wsId}/plan.md`);
   });
 });

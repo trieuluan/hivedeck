@@ -25,6 +25,8 @@ pub mod normalize_logs;
 
 use normalize_logs::normalize_logs;
 
+pub const CAPTAIN_DISABLED_TOOLS: &str = "Execute,Edit,MultiEdit,Create,ApplyPatch";
+
 // Configuration types for Droid executor
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, TS, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
@@ -102,6 +104,9 @@ impl Droid {
             Autonomy::High => builder.extend_params(["--auto", "high"]),
             Autonomy::SkipPermissionsUnsafe => builder.extend_params(["--skip-permissions-unsafe"]),
         };
+        if env.is_captain {
+            builder = builder.extend_params(["--disabled-tools", CAPTAIN_DISABLED_TOOLS]);
+        }
         if let Some(model) = &self.model {
             builder = builder.extend_params(["--model", model.as_str()]);
         }
@@ -289,5 +294,47 @@ impl StandardCodingAgentExecutor for Droid {
         Ok(Box::pin(futures::stream::once(async move {
             patch::executor_discovered_options(options)
         })))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::env::RepoContext;
+
+    #[test]
+    fn captain_adds_disabled_tools_and_crew_omits_it() {
+        let droid = Droid {
+            append_prompt: AppendPrompt::default(),
+            autonomy: Autonomy::SkipPermissionsUnsafe,
+            model: None,
+            reasoning_effort: None,
+            cmd: Default::default(),
+        };
+
+        let mut captain_env = ExecutionEnv::new(RepoContext::default(), false, String::new());
+        captain_env.is_captain = true;
+        let captain_args = droid
+            .build_command_builder(&captain_env)
+            .unwrap()
+            .build_initial()
+            .unwrap()
+            .args()
+            .to_vec();
+        assert!(
+            captain_args
+                .windows(2)
+                .any(|w| w == ["--disabled-tools", CAPTAIN_DISABLED_TOOLS])
+        );
+
+        let crew_env = ExecutionEnv::new(RepoContext::default(), false, String::new());
+        let crew_args = droid
+            .build_command_builder(&crew_env)
+            .unwrap()
+            .build_initial()
+            .unwrap()
+            .args()
+            .to_vec();
+        assert!(!crew_args.iter().any(|a| a == "--disabled-tools"));
     }
 }

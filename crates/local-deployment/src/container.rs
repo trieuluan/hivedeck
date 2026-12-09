@@ -2368,6 +2368,10 @@ impl LocalContainerService {
                         "--mcp-config={}",
                         services::services::captain::mcp_config_json(port)
                     ),
+                    format!(
+                        "--disallowedTools={}",
+                        executors::executors::claude::CAPTAIN_DISALLOWED_TOOLS
+                    ),
                 ]
                 .into_iter()
                 .rev()
@@ -2389,8 +2393,17 @@ impl LocalContainerService {
                 argv.insert(position, format!("--mcp-config={config}"));
 
                 if plan_enabled && !argv.iter().any(|arg| arg.starts_with("--allowedTools=")) {
-                    let mut allowed =
-                        vec!["Read".to_string(), "Glob".to_string(), "Grep".to_string()];
+                    let mut allowed: Vec<String> = [
+                        "Read",
+                        "Glob",
+                        "Grep",
+                        "NotebookRead",
+                        "WebFetch",
+                        "WebSearch",
+                    ]
+                    .into_iter()
+                    .map(str::to_string)
+                    .collect();
                     for server in &env.mcp_servers {
                         let prefix = format!("mcp__{}", server.name);
                         if !allowed.iter().any(|item| item == &prefix) {
@@ -3467,19 +3480,27 @@ impl ContainerService for LocalContainerService {
             env.insert("RUSTC_WRAPPER", sccache_path.to_string_lossy());
         }
 
-        let artifact_issue = if matches!(
+        let is_coding_agent_request = matches!(
             executor_action.typ(),
             ExecutorActionType::CodingAgentInitialRequest(_)
                 | ExecutorActionType::CodingAgentFollowUpRequest(_)
-        ) {
+        );
+        let artifact_issue = if is_coding_agent_request {
             IssueWorkspace::find_issue_and_project_by_workspace(&self.db.pool, workspace.id).await?
         } else {
             None
         };
+        let captain = workspace.kind == Some(WorkspaceKind::Orchestrator);
         if let Some((issue_id, _)) = artifact_issue {
             let dir = utils::path::artifacts_dir()?
                 .join(issue_id.to_string())
                 .join(workspace.id.to_string());
+            tokio::fs::create_dir_all(&dir)
+                .await
+                .map_err(|error| anyhow!(error))?;
+            env.insert("HIVEKANBAN_ARTIFACTS_DIR", dir.to_string_lossy());
+        } else if is_coding_agent_request && !captain {
+            let dir = utils::path::artifacts_dir()?.join(workspace.id.to_string());
             tokio::fs::create_dir_all(&dir)
                 .await
                 .map_err(|error| anyhow!(error))?;
@@ -3493,7 +3514,7 @@ impl ContainerService for LocalContainerService {
             ExecutorActionType::ScriptRequest(_) => "",
         };
         let prompt_mentions = executors::plugins::extract_prompt_mentions(raw_prompt);
-        let captain = workspace.kind == Some(WorkspaceKind::Orchestrator);
+        env.is_captain = captain;
         let memory_project_id = if captain {
             Workspace::captain_project_id(&self.db.pool, workspace.id).await?
         } else {
@@ -4409,19 +4430,24 @@ impl ContainerService for LocalContainerService {
             .map_err(ContainerError::ExecutorError)?;
         let mut argv = vec![program.to_string_lossy().into_owned()];
         argv.extend(args);
-        if workspace.kind == Some(WorkspaceKind::Orchestrator)
-            && let Some(project_id) =
+        if workspace.kind == Some(WorkspaceKind::Orchestrator) {
+            argv.push(format!(
+                "--disallowedTools={}",
+                executors::executors::claude::CAPTAIN_DISALLOWED_TOOLS
+            ));
+            if let Some(project_id) =
                 Workspace::captain_project_id(&self.db.pool, workspace.id).await?
-        {
-            let repo_ids =
-                db::models::project_repo::ProjectRepo::list_repo_ids(&self.db.pool, project_id)
-                    .await?;
-            if !repo_ids.is_empty() {
-                let project_repos =
-                    db::models::repo::Repo::find_by_ids(&self.db.pool, &repo_ids).await?;
-                for repo in project_repos {
-                    if repo.path.exists() {
-                        argv.push(format!("--add-dir={}", repo.path.display()));
+            {
+                let repo_ids =
+                    db::models::project_repo::ProjectRepo::list_repo_ids(&self.db.pool, project_id)
+                        .await?;
+                if !repo_ids.is_empty() {
+                    let project_repos =
+                        db::models::repo::Repo::find_by_ids(&self.db.pool, &repo_ids).await?;
+                    for repo in project_repos {
+                        if repo.path.exists() {
+                            argv.push(format!("--add-dir={}", repo.path.display()));
+                        }
                     }
                 }
             }
@@ -4434,6 +4460,7 @@ impl ContainerService for LocalContainerService {
         let repo_names: Vec<String> = repos.iter().map(|r| r.name.clone()).collect();
         let repo_context = RepoContext::new(current_dir.clone(), repo_names);
         let mut env = ExecutionEnv::new(repo_context, false, String::new());
+        env.is_captain = workspace.kind == Some(WorkspaceKind::Orchestrator);
         env.insert("VK_WORKSPACE_ID", workspace.id.to_string());
         env.insert("VK_WORKSPACE_BRANCH", &workspace.branch);
         let env = env.with_profile(&claude.cmd);

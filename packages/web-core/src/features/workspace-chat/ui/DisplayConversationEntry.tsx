@@ -47,6 +47,7 @@ import {
   useWorkspaceFileIndex,
 } from '@/shared/hooks/useWorkspaceFileIndex';
 import {
+  canonicalPlanTabId,
   openInWorkbench,
   useWorkbenchInspectorStore,
 } from '@/shared/stores/useWorkbenchInspectorStore';
@@ -1008,19 +1009,15 @@ function SimpleEnterPlanPill({
   const canOpen = Boolean(workspaceId && milestones.length > 0);
   const handleClick = () => {
     if (!workspaceId || milestones.length === 0) return;
-    const planFlowTabId = `plan-flow:${sessionId ?? workspaceId}`;
     openInWorkbench(workspaceId, {
       type: 'plan',
-      id: planFlowTabId,
-      title:
-        milestones.length > 1
-          ? `Kế hoạch & Điều phối (${milestones.length})`
-          : 'Kế hoạch',
-      path: 'inline-plan-flow.md',
+      id: canonicalPlanTabId(workspaceId),
+      title: 'plan.md',
+      path: 'plan.md',
       sessionId,
       inlineContent: label,
       planMilestones: milestones,
-      activeMilestoneKey: expansionKey,
+      activeMilestoneKey: milestones.length > 1 ? expansionKey : undefined,
       planStatus: 'handed_off',
     });
   };
@@ -1117,33 +1114,33 @@ function PlanEntry({
     () => (milestones.length > 0 ? milestones : [currentMilestone]),
     [currentMilestone, milestones]
   );
-  const planFlowTabId = `plan-flow:${sessionId ?? workspaceId ?? expansionKey}`;
-  const unifiedTabTitle =
-    allMilestones.length > 1
-      ? `Kế hoạch & Điều phối (${allMilestones.length})`
-      : title.length > 34
-        ? `${title.slice(0, 34)}…`
-        : title;
+  const planTabId = workspaceId
+    ? canonicalPlanTabId(workspaceId)
+    : `plan:${expansionKey}`;
 
   useEffect(() => {
     if (!workspaceId) return;
     const tabs =
       useWorkbenchInspectorStore.getState().tabsByWorkspace[workspaceId];
-    if (!tabs?.some((tab) => tab.id === planFlowTabId)) return;
+    const openPlanTab = tabs?.find(
+      (tab) => tab.id === planTabId || tab.isPlanDoc
+    );
+    if (!openPlanTab) return;
     useWorkbenchInspectorStore
       .getState()
-      .updateInspectorTab(workspaceId, planFlowTabId, {
-        title: unifiedTabTitle,
+      .updateInspectorTab(workspaceId, openPlanTab.id, {
         inlineContent: plan,
         planStatus: resolvedPlanStatus,
         planMilestones: allMilestones,
+        ...(pendingApproval ? { planApprovalId: status.approval_id } : {}),
       });
   }, [
     allMilestones,
+    pendingApproval,
     plan,
-    planFlowTabId,
+    planTabId,
     resolvedPlanStatus,
-    unifiedTabTitle,
+    status,
     workspaceId,
   ]);
 
@@ -1151,15 +1148,15 @@ function PlanEntry({
     const handleOpenInWorkbench = () =>
       openInWorkbench(workspaceId, {
         type: 'plan',
-        id: planFlowTabId,
-        title: unifiedTabTitle,
-        path: 'inline-plan-flow.md',
+        id: planTabId,
+        title: 'plan.md',
+        path: 'plan.md',
         sessionId,
         inlineContent: plan,
         planApprovalId: pendingApproval ? status.approval_id : undefined,
         planStatus: resolvedPlanStatus,
         planMilestones: allMilestones,
-        activeMilestoneKey: expansionKey,
+        activeMilestoneKey: allMilestones.length > 1 ? expansionKey : undefined,
       });
 
     // Cadence checkpoint & Re-plan escalation cards (enter_plan_mode)

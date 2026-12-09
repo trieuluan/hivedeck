@@ -51,12 +51,17 @@ impl QwenCode {
             builder = builder.extend_params(["--model", model.as_str()]);
         }
 
-        if self.yolo.unwrap_or(false) {
+        if self.yolo.unwrap_or(false) && !env.is_captain {
             builder = builder.extend_params(["--yolo"]);
         }
         builder = builder.extend_params(["--acp"]);
         for dir in &env.skill_dirs {
             builder = builder.extend_params(["--include-directories", &dir.to_string_lossy()]);
+        }
+        for dir in &env.additional_dirs {
+            if !env.skill_dirs.contains(dir) {
+                builder = builder.extend_params(["--include-directories", &dir.to_string_lossy()]);
+            }
         }
         apply_overrides(builder, &self.cmd)
     }
@@ -104,7 +109,7 @@ impl StandardCodingAgentExecutor for QwenCode {
         if let Some(agent) = &self.agent {
             harness = harness.with_mode(agent);
         }
-        let approvals = if self.yolo.unwrap_or(false) {
+        let approvals = if self.yolo.unwrap_or(false) || env.is_captain {
             None
         } else {
             self.approvals.clone()
@@ -142,7 +147,7 @@ impl StandardCodingAgentExecutor for QwenCode {
         if let Some(agent) = &self.agent {
             harness = harness.with_mode(agent);
         }
-        let approvals = if self.yolo.unwrap_or(false) {
+        let approvals = if self.yolo.unwrap_or(false) || env.is_captain {
             None
         } else {
             self.approvals.clone()
@@ -225,5 +230,60 @@ impl StandardCodingAgentExecutor for QwenCode {
         Ok(Box::pin(futures::stream::once(async move {
             patch::executor_discovered_options(options)
         })))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::env::RepoContext;
+
+    #[test]
+    fn captain_omits_yolo_and_includes_additional_dirs() {
+        let qwen = QwenCode {
+            append_prompt: AppendPrompt::default(),
+            model: None,
+            agent: None,
+            yolo: Some(true),
+            cmd: CmdOverrides::default(),
+            approvals: None,
+        };
+        let mut env = ExecutionEnv::new(RepoContext::default(), false, String::new());
+        env.is_captain = true;
+        env.additional_dirs
+            .push(std::path::PathBuf::from("/tmp/repo"));
+        let args = qwen
+            .build_command_builder(&env)
+            .unwrap()
+            .build_initial()
+            .unwrap()
+            .args()
+            .to_vec();
+        assert!(!args.iter().any(|a| a == "--yolo"));
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["--include-directories", "/tmp/repo"])
+        );
+    }
+
+    #[test]
+    fn crew_keeps_yolo_flag() {
+        let qwen = QwenCode {
+            append_prompt: AppendPrompt::default(),
+            model: None,
+            agent: None,
+            yolo: Some(true),
+            cmd: CmdOverrides::default(),
+            approvals: None,
+        };
+        let env = ExecutionEnv::new(RepoContext::default(), false, String::new());
+        let args = qwen
+            .build_command_builder(&env)
+            .unwrap()
+            .build_initial()
+            .unwrap()
+            .args()
+            .to_vec();
+        assert!(args.iter().any(|a| a == "--yolo"));
     }
 }

@@ -11,13 +11,22 @@
 
 use std::{
     collections::HashSet,
+    path::PathBuf,
     sync::{Arc, LazyLock, Mutex},
 };
 
-use db::{DBService, models::workspace::Workspace};
-use futures::StreamExt;
+use db::{
+    DBService,
+    models::{
+        issue_workspace::IssueWorkspace,
+        workspace::{Workspace, WorkspaceKind},
+    },
+};
+use executors::logs::{ActionType, NormalizedEntry, NormalizedEntryType};
+use futures::{StreamExt, future};
+use json_patch::PatchOperation;
 use regex::Regex;
-use utils::msg_store::MsgStore;
+use utils::{log_msg::LogMsg, msg_store::MsgStore};
 use uuid::Uuid;
 
 /// Case-insensitive; the value must be a bare integer (so the literal `<n>`
@@ -99,6 +108,12 @@ pub fn spawn_pipeline_stage_tracker(
         }
     }
 
+    let mirror_store = store.clone();
+    let mirror_db = db.clone();
+    tokio::spawn(async move {
+        run_plan_artifact_mirror_watcher(mirror_store, workspace_id, mirror_db, None).await;
+    });
+
     tokio::spawn(async move {
         let mut lines = store.stdout_lines_stream();
         let mut last_stage: Option<i64> = None;
@@ -124,6 +139,102 @@ pub fn spawn_pipeline_stage_tracker(
             .unwrap()
             .remove(&execution_process_id);
     });
+}
+
+async fn resolve_workspace_artifacts_dir(
+    pool: &sqlx::SqlitePool,
+    workspace_id: Uuid,
+    root_override: Option<&std::path::Path>,
+) -> Option<PathBuf> {
+    let ws = Workspace::find_by_id(pool, workspace_id).await.ok()??;
+    if ws.kind == Some(WorkspaceKind::Orchestrator) {
+        return None;
+    }
+    let root = match root_override {
+        Some(dir) => dir.to_path_buf(),
+        None => utils::path::artifacts_dir().ok()?,
+    };
+    match IssueWorkspace::find_issue_and_project_by_workspace(pool, workspace_id)
+        .await
+        .ok()
+        .flatten()
+    {
+        Some((issue_id, _)) => Some(
+            root.join(issue_id.to_string())
+                .join(workspace_id.to_string()),
+        ),
+        None => Some(root.join(workspace_id.to_string())),
+    }
+}
+
+async fn run_plan_artifact_mirror_watcher(
+    store: Arc<MsgStore>,
+    workspace_id: Uuid,
+    db: DBService,
+    root_override: Option<PathBuf>,
+) {
+    let mut cached_dir: Option<Option<PathBuf>> = None;
+    let mut stream = store
+        .history_plus_stream()
+        .take_while(|res| future::ready(!matches!(res, Ok(LogMsg::Finished))));
+
+    while let Some(item) = stream.next().await {
+        let Ok(LogMsg::JsonPatch(patch)) = item else {
+            continue;
+        };
+        for op in &patch.0 {
+            let raw_value = match op {
+                PatchOperation::Add(add) => &add.value,
+                PatchOperation::Replace(rep) => &rep.value,
+                _ => continue,
+            };
+            let entry_val =
+                if raw_value.get("type").and_then(|t| t.as_str()) == Some("NORMALIZED_ENTRY") {
+                    raw_value.get("content")
+                } else if raw_value.get("entry_type").is_some() {
+                    Some(raw_value)
+                } else {
+                    None
+                };
+            let Some(entry_val) = entry_val else {
+                continue;
+            };
+            if entry_val
+                .get("entry_type")
+                .and_then(|e| e.get("type"))
+                .and_then(|t| t.as_str())
+                != Some("tool_use")
+            {
+                continue;
+            }
+            let Ok(entry) = serde_json::from_value::<NormalizedEntry>(entry_val.clone()) else {
+                continue;
+            };
+            if let NormalizedEntryType::ToolUse {
+                tool_name,
+                action_type: ActionType::PlanPresentation { plan },
+                ..
+            } = entry.entry_type
+                && !executors::logs::is_enter_plan_tool_name(&tool_name)
+                && !plan.trim().is_empty()
+            {
+                let dir = match &cached_dir {
+                    Some(dir) => dir.as_deref(),
+                    None => {
+                        let resolved = resolve_workspace_artifacts_dir(
+                            &db.pool,
+                            workspace_id,
+                            root_override.as_deref(),
+                        )
+                        .await;
+                        cached_dir = Some(resolved);
+                        cached_dir.as_ref().and_then(|d| d.as_deref())
+                    }
+                };
+                executors::logs::mirror_plan_to_artifacts_dir(dir, &plan);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -272,5 +383,55 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
         panic!("workspace {workspace_id} never reached stage {expected:?}");
+    }
+
+    #[tokio::test]
+    async fn watcher_mirrors_plan_presentation_patch_and_releases_store() {
+        use executors::logs::{ToolStatus, utils::ConversationPatch};
+
+        let pool = test_pool().await;
+        let workspace_id = create_workspace(&pool).await;
+        let db = DBService { pool: pool.clone() };
+        let temp = tempfile::tempdir().unwrap();
+
+        let store = Arc::new(MsgStore::new());
+        let handle = tokio::spawn(run_plan_artifact_mirror_watcher(
+            store.clone(),
+            workspace_id,
+            db,
+            Some(temp.path().to_path_buf()),
+        ));
+
+        let entry = NormalizedEntry {
+            timestamp: None,
+            entry_type: NormalizedEntryType::ToolUse {
+                tool_name: "ExitPlanMode".to_string(),
+                action_type: ActionType::PlanPresentation {
+                    plan: "# Mirrored Plan\n\n## Steps\n- Step 1".to_string(),
+                },
+                status: ToolStatus::Success,
+            },
+            content: "Plan".to_string(),
+            metadata: None,
+        };
+        store.push(LogMsg::JsonPatch(ConversationPatch::add_normalized_entry(
+            0, entry,
+        )));
+
+        let expected_path = temp.path().join(workspace_id.to_string()).join("plan.md");
+        for _ in 0..50 {
+            if expected_path.is_file() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert_eq!(
+            std::fs::read_to_string(&expected_path).unwrap(),
+            "# Mirrored Plan\n\n## Steps\n- Step 1\n"
+        );
+
+        store.push(LogMsg::Finished);
+        handle.await.unwrap();
+        assert_eq!(Arc::strong_count(&store), 1);
     }
 }

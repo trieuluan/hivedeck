@@ -150,6 +150,18 @@ function baseName(pathOrName: string): string {
   return parts[parts.length - 1] ?? clean;
 }
 
+export function canonicalPlanTabId(workspaceId: string): string {
+  return `plan:${workspaceId}`;
+}
+
+export function isSyntheticInlinePlanPath(path: string | undefined): boolean {
+  if (!path) return true;
+  const trimmed = path.trim();
+  return (
+    trimmed === '' || trimmed === 'plan.md' || trimmed === 'inline-plan-flow.md'
+  );
+}
+
 export function isImageFileOrMime(nameOrPath: string, mime?: string): boolean {
   if (mime?.startsWith('image/') && !mime.includes('svg')) return true;
   return /\.(png|jpe?g|gif|webp|avif|bmp|ico|tiff?)$/i.test(nameOrPath);
@@ -187,43 +199,112 @@ export const useWorkbenchInspectorStore = create<WorkbenchInspectorState>(
     planExecutionByWorkspace: {},
 
     openInspectorTab: (workspaceId, tabInput) => {
-      const id =
-        tabInput.id ??
-        (tabInput.kind === 'artifact'
-          ? `artifact:${tabInput.issueId ?? workspaceId}:${tabInput.path}`
-          : tabInput.kind === 'image'
-            ? `image:${tabInput.imageUrl ?? tabInput.path}`
-            : `file:${tabInput.path}`);
+      const canonicalId = canonicalPlanTabId(workspaceId);
+      const isPlanTabInput = Boolean(
+        tabInput.isPlanDoc ||
+          tabInput.id === canonicalId ||
+          tabInput.id?.startsWith('plan-flow:') ||
+          (tabInput.kind === 'artifact' && isPlanArtifactPath(tabInput.path))
+      );
+      const id = isPlanTabInput
+        ? canonicalId
+        : (tabInput.id ??
+          (tabInput.kind === 'artifact'
+            ? `artifact:${tabInput.issueId ?? workspaceId}:${tabInput.path}`
+            : tabInput.kind === 'image'
+              ? `image:${tabInput.imageUrl ?? tabInput.path}`
+              : `file:${tabInput.path}`));
       const current = get().tabsByWorkspace[workspaceId] ?? EMPTY_TABS;
-      const existing = current.find((t) => t.id === id);
+      const existing = current.find(
+        (t) =>
+          t.id === id ||
+          (isPlanTabInput && (t.isPlanDoc || t.id.startsWith('plan-flow:')))
+      );
 
       if (existing) {
-        set((s) => ({
-          tabsByWorkspace: {
-            ...s.tabsByWorkspace,
-            [workspaceId]: (s.tabsByWorkspace[workspaceId] ?? EMPTY_TABS).map(
-              (t) =>
-                t.id === id
-                  ? {
-                      ...t,
-                      ...tabInput,
-                      id,
-                      // Preserve existing sub-mode unless explicitly overridden by caller
-                      codeSubMode: tabInput.codeSubMode ?? t.codeSubMode,
-                      docSubMode: tabInput.docSubMode ?? t.docSubMode,
-                    }
-                  : t
-            ),
-          },
-          activeTabIdByWorkspace: {
-            ...s.activeTabIdByWorkspace,
-            [workspaceId]: id,
-          },
-        }));
+        set((s) => {
+          const list = s.tabsByWorkspace[workspaceId] ?? EMPTY_TABS;
+          let replaced = false;
+          const nextList: WorkbenchInspectorTab[] = [];
+          for (const t of list) {
+            const matchesPlan =
+              isPlanTabInput && (t.isPlanDoc || t.id.startsWith('plan-flow:'));
+            if (t.id === id || t.id === existing.id || matchesPlan) {
+              if (replaced) continue;
+              replaced = true;
+              if (isPlanTabInput) {
+                const mergedPath = !isSyntheticInlinePlanPath(tabInput.path)
+                  ? tabInput.path
+                  : !isSyntheticInlinePlanPath(t.path)
+                    ? t.path
+                    : 'plan.md';
+                const mergedTitle = !isSyntheticInlinePlanPath(mergedPath)
+                  ? baseName(mergedPath)
+                  : 'plan.md';
+                nextList.push({
+                  ...t,
+                  ...tabInput,
+                  id,
+                  isPlanDoc: true,
+                  path: mergedPath,
+                  title: mergedTitle,
+                  issueId: tabInput.issueId ?? t.issueId,
+                  sessionId: tabInput.sessionId ?? t.sessionId,
+                  inlineContent: tabInput.inlineContent ?? t.inlineContent,
+                  planApprovalId: tabInput.planApprovalId ?? t.planApprovalId,
+                  planExecutionProcessId:
+                    tabInput.planExecutionProcessId ?? t.planExecutionProcessId,
+                  planStatus: tabInput.planStatus ?? t.planStatus,
+                  planMilestones: tabInput.planMilestones ?? t.planMilestones,
+                  activeMilestoneKey:
+                    tabInput.activeMilestoneKey ?? t.activeMilestoneKey,
+                  mime: tabInput.mime ?? t.mime,
+                  sizeBytes: tabInput.sizeBytes ?? t.sizeBytes,
+                  codeSubMode: tabInput.codeSubMode ?? t.codeSubMode,
+                  docSubMode: tabInput.docSubMode ?? t.docSubMode,
+                });
+              } else {
+                nextList.push({
+                  ...t,
+                  ...tabInput,
+                  id,
+                  // Preserve existing sub-mode unless explicitly overridden by caller
+                  codeSubMode: tabInput.codeSubMode ?? t.codeSubMode,
+                  docSubMode: tabInput.docSubMode ?? t.docSubMode,
+                });
+              }
+            } else {
+              nextList.push(t);
+            }
+          }
+          return {
+            tabsByWorkspace: {
+              ...s.tabsByWorkspace,
+              [workspaceId]: nextList,
+            },
+            activeTabIdByWorkspace: {
+              ...s.activeTabIdByWorkspace,
+              [workspaceId]: id,
+            },
+          };
+        });
       } else {
+        const nextPath = isPlanTabInput
+          ? !isSyntheticInlinePlanPath(tabInput.path)
+            ? tabInput.path
+            : 'plan.md'
+          : tabInput.path;
+        const nextTitle = isPlanTabInput
+          ? !isSyntheticInlinePlanPath(nextPath)
+            ? baseName(nextPath)
+            : 'plan.md'
+          : tabInput.title;
         const nextTab: WorkbenchInspectorTab = {
           ...tabInput,
           id,
+          path: nextPath,
+          title: nextTitle,
+          ...(isPlanTabInput ? { isPlanDoc: true } : {}),
         };
         set((s) => ({
           tabsByWorkspace: {
@@ -475,7 +556,7 @@ export function openInWorkbench(
       : filename;
     const isPlan = isPlanArtifactPath(action.path);
     useWorkbenchInspectorStore.getState().openInspectorTab(workspaceId, {
-      id: isPlan ? `plan:${workspaceId}` : undefined,
+      id: isPlan ? canonicalPlanTabId(workspaceId) : undefined,
       kind: 'artifact',
       title,
       path: action.path,
@@ -486,18 +567,21 @@ export function openInWorkbench(
       lineEnd: action.lineEnd,
       docSubMode: 'rendered',
       isPlanDoc: isPlan,
-      inlineContent: undefined,
     });
     notifyKanbanDrawerExpand(workspaceId);
     return;
   }
 
   if (action.type === 'plan') {
+    const planPath =
+      action.path && !isSyntheticInlinePlanPath(action.path)
+        ? action.path
+        : 'plan.md';
     useWorkbenchInspectorStore.getState().openInspectorTab(workspaceId, {
-      id: action.id ?? `plan:${workspaceId}`,
+      id: canonicalPlanTabId(workspaceId),
       kind: 'artifact',
-      title: action.title ?? 'plan.md',
-      path: action.path ?? 'plan.md',
+      title: 'plan.md',
+      path: planPath,
       issueId: action.issueId,
       sessionId: action.sessionId,
       inlineContent: action.inlineContent,

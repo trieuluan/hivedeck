@@ -121,6 +121,7 @@ impl AcpAgentHarness {
             self.model.clone(),
             self.mode.clone(),
             approvals,
+            env.is_captain,
             cancel.clone(),
         )
         .await?;
@@ -174,6 +175,7 @@ impl AcpAgentHarness {
             self.model.clone(),
             self.mode.clone(),
             approvals,
+            env.is_captain,
             cancel.clone(),
         )
         .await?;
@@ -196,6 +198,7 @@ impl AcpAgentHarness {
         model: Option<String>,
         mode: Option<String>,
         approvals: Option<std::sync::Arc<dyn ExecutorApprovalService>>,
+        captain_read_only: bool,
         cancel: CancellationToken,
     ) -> Result<(), ExecutorError> {
         // Take child's stdio for ACP wiring
@@ -313,7 +316,8 @@ impl AcpAgentHarness {
 
                         // Create ACP client with approvals support
                         let client =
-                            AcpClient::new(event_tx.clone(), approvals.clone(), cancel.clone());
+                            AcpClient::new(event_tx.clone(), approvals.clone(), cancel.clone())
+                                .with_captain_read_only(captain_read_only);
                         let client_feedback_handle = client.clone();
 
                         client.record_user_prompt_event(&prompt);

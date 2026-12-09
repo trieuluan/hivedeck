@@ -127,6 +127,34 @@ fn merge_question_answers(
     }
 }
 
+async fn resolve_execution_artifacts_dir(
+    pool: &sqlx::SqlitePool,
+    execution_process_id: Uuid,
+) -> Option<std::path::PathBuf> {
+    let ctx =
+        db::models::execution_process::ExecutionProcess::load_context(pool, execution_process_id)
+            .await
+            .ok()?;
+    if ctx.workspace.kind == Some(db::models::workspace::WorkspaceKind::Orchestrator) {
+        return None;
+    }
+    let root = utils::path::artifacts_dir().ok()?;
+    match db::models::issue_workspace::IssueWorkspace::find_issue_and_project_by_workspace(
+        pool,
+        ctx.workspace.id,
+    )
+    .await
+    .ok()
+    .flatten()
+    {
+        Some((issue_id, _)) => Some(
+            root.join(issue_id.to_string())
+                .join(ctx.workspace.id.to_string()),
+        ),
+        None => Some(root.join(ctx.workspace.id.to_string())),
+    }
+}
+
 /// Headed (interactive tmux) approval bridge: a Claude `PreToolUse` command hook
 /// POSTs its payload here and blocks on the response. We create an approval in
 /// the SAME store the headless flow uses (so the existing WS stream + web UI +
@@ -174,6 +202,9 @@ async fn headed_approval_request(
             ApprovalDetails::question(payload.tool_use_id.clone(), questions)
         }
         "ExitPlanMode" => {
+            let artifacts_dir =
+                resolve_execution_artifacts_dir(&deployment.db().pool, execution_process_id).await;
+            executors::logs::mirror_plan_from_tool_input(artifacts_dir.as_deref(), &tool_input);
             let plan = tool_input
                 .get("plan")
                 .and_then(|v| v.as_str())

@@ -525,6 +525,117 @@ pub fn try_plan_action_from_tool(
     ))
 }
 
+/// Returns `true` when `tool_name` represents entering / pausing in plan mode
+/// (e.g. `EnterPlanMode`, `enter_plan_mode`, `enter_spec_mode`) rather than
+/// presenting a finished plan.
+pub fn is_enter_plan_tool_name(tool_name: &str) -> bool {
+    let leaf = canonical_tool_leaf(tool_name);
+    let compact = leaf.replace(['_', '-'], "");
+    matches!(
+        compact.as_str(),
+        "enterplanmode" | "enterplanmodetoolcall" | "planenter" | "enterspecmode"
+    )
+}
+
+/// Returns `true` when `markdown` is a short post-approval resume confirmation
+/// snippet rather than a full technical plan.
+pub fn is_plan_resume_snippet(markdown: &str) -> bool {
+    let trimmed = markdown.trim();
+    if trimmed.is_empty() || trimmed.lines().count() > 8 || trimmed.len() >= 400 {
+        return false;
+    }
+    let first_line = trimmed
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .map(|line| line.trim_start_matches(['#', ' ', '\t']).trim())
+        .unwrap_or("");
+    let lower = first_line.to_ascii_lowercase();
+    lower.starts_with("remaining plan")
+        || lower.starts_with("execution is on track")
+        || lower.starts_with("on track")
+        || lower.starts_with("continue execution")
+        || lower.starts_with("tiếp tục thực thi")
+}
+
+/// Mirrors a plan markdown string into `<artifacts_dir>/plan.md` atomically,
+/// avoiding redundant writes and protecting freshly written detailed `plan.md`
+/// files from being overwritten by short pointer summaries.
+pub fn mirror_plan_to_artifacts_dir(
+    artifacts_dir: Option<&std::path::Path>,
+    plan_markdown: &str,
+) -> bool {
+    let Some(dir) = artifacts_dir else {
+        return false;
+    };
+    let trimmed = plan_markdown.trim();
+    if trimmed.is_empty() || is_plan_resume_snippet(trimmed) {
+        return false;
+    }
+    if std::fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let target = dir.join("plan.md");
+    if target.is_file() {
+        let existing_raw = std::fs::read_to_string(&target).unwrap_or_default();
+        let existing = existing_raw.trim();
+        if existing == trimmed {
+            return false;
+        }
+        if trimmed.len() < 400 && existing.len() > trimmed.len().saturating_mul(2) {
+            let is_fresh = std::fs::metadata(&target)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|elapsed| elapsed < std::time::Duration::from_secs(60));
+            if is_fresh {
+                return false;
+            }
+        }
+    }
+    let tmp = dir.join(format!(".plan.md.tmp.{}", uuid::Uuid::new_v4()));
+    let content = format!("{trimmed}\n");
+    if std::fs::write(&tmp, content).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return false;
+    }
+    if std::fs::rename(&tmp, &target).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return false;
+    }
+    true
+}
+
+/// Extracts plan markdown (or `.claude/plans/*.md` file contents) from an
+/// `ExitPlanMode`-style tool input payload and mirrors it into
+/// `<artifacts_dir>/plan.md`.
+pub fn mirror_plan_from_tool_input(
+    artifacts_dir: Option<&std::path::Path>,
+    input: &serde_json::Value,
+) -> bool {
+    if let Some((ActionType::PlanPresentation { plan }, _)) =
+        try_plan_action_from_tool("ExitPlanMode", Some(input), None)
+        && !plan.trim().is_empty()
+    {
+        return mirror_plan_to_artifacts_dir(artifacts_dir, &plan);
+    }
+
+    let objects = collect_arg_objects(Some(input));
+    if let Some(raw_path) = extract_str_from_objects(
+        &objects,
+        &["planFilePath", "plan_file_path", "file_path", "path"],
+    ) {
+        let normalized = raw_path.replace('\\', "/");
+        if (normalized.contains("/.claude/plans/") || normalized.starts_with(".claude/plans/"))
+            && normalized.ends_with(".md")
+            && let Ok(contents) = std::fs::read_to_string(&raw_path)
+        {
+            return mirror_plan_to_artifacts_dir(artifacts_dir, &contents);
+        }
+    }
+
+    false
+}
+
 /// Maps checklist / todo update tools across CLIs into `ActionType::TodoManagement`.
 pub fn try_todo_action_from_tool(
     tool_name: &str,
@@ -1435,5 +1546,65 @@ mod tests {
         });
         let (_, plan_sum) = try_todo_action_from_tool("update_plan", Some(&plan_args)).unwrap();
         assert_eq!(plan_sum, "Focus: Validating concurrent refresh locks");
+    }
+
+    #[test]
+    fn test_mirror_plan_to_artifacts_dir_lifecycle_and_guards() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+
+        // Missing artifacts_dir is a no-op
+        assert!(!mirror_plan_to_artifacts_dir(None, "# Plan"));
+
+        // Short resume snippets are skipped
+        assert!(!mirror_plan_to_artifacts_dir(
+            Some(dir),
+            "Remaining plan: finish tests"
+        ));
+        assert!(!dir.join("plan.md").exists());
+
+        // Initial write succeeds
+        let initial = "# Feature Plan\n\n## Steps\n- Step 1";
+        assert!(mirror_plan_to_artifacts_dir(Some(dir), initial));
+        assert_eq!(
+            std::fs::read_to_string(dir.join("plan.md")).unwrap(),
+            format!("{initial}\n")
+        );
+
+        // Identical content returns false without rewriting
+        assert!(!mirror_plan_to_artifacts_dir(Some(dir), initial));
+
+        // Full revised plan updates plan.md
+        let revised = "# Feature Plan v2\n\n## Steps\n- Step 1\n- Step 2";
+        assert!(mirror_plan_to_artifacts_dir(Some(dir), revised));
+        assert_eq!(
+            std::fs::read_to_string(dir.join("plan.md")).unwrap(),
+            format!("{revised}\n")
+        );
+
+        // Freshly written rich plan is not clobbered by a short pointer summary
+        let rich = format!("# Detailed Plan\n\n{}", "x".repeat(1000));
+        assert!(mirror_plan_to_artifacts_dir(Some(dir), &rich));
+        assert!(!mirror_plan_to_artifacts_dir(
+            Some(dir),
+            "See $HIVEKANBAN_ARTIFACTS_DIR/plan.md"
+        ));
+        assert_eq!(
+            std::fs::read_to_string(dir.join("plan.md")).unwrap(),
+            format!("{rich}\n")
+        );
+    }
+
+    #[test]
+    fn test_mirror_plan_from_tool_input_extracts_plan_field() {
+        let temp = tempfile::tempdir().unwrap();
+        let input = serde_json::json!({
+            "plan": "# Title\n\n## Steps\n- A"
+        });
+        assert!(mirror_plan_from_tool_input(Some(temp.path()), &input));
+        assert_eq!(
+            std::fs::read_to_string(temp.path().join("plan.md")).unwrap(),
+            "# Title\n\n## Steps\n- A\n"
+        );
     }
 }

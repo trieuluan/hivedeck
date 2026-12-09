@@ -496,6 +496,19 @@ pub fn captain_mcp_args(url: &str) -> Vec<String> {
     ]
 }
 
+/// Whether this Codex run is acting as the HiveKanban captain.
+fn is_captain_env(env: &ExecutionEnv) -> bool {
+    env.is_captain
+        || env.vars.contains_key(CAPTAIN_INSTRUCTIONS_ENV)
+        || env.vars.contains_key(CAPTAIN_MCP_URL_ENV)
+}
+
+/// Root-level `-c` overrides for a Codex captain run: ensure live web search
+/// is enabled without affecting `captain_mcp_args`.
+pub fn captain_codex_restriction_args() -> Vec<String> {
+    vec!["-c".to_string(), "web_search=\"live\"".to_string()]
+}
+
 /// Prepend the captain's manual to any profile-level developer instructions.
 fn with_captain_instructions(existing: Option<String>, captain: &str) -> String {
     match existing.filter(|d| !d.trim().is_empty()) {
@@ -740,15 +753,11 @@ impl Codex {
         crate::extensions::codex_config_overrides(&prefs)
     }
 
-    async fn spawn_inner(
+    fn build_captain_aware_thread_start_params(
         &self,
         current_dir: &Path,
-        command_parts: CommandParts,
-        action: CodexSessionAction,
-        resume_session: Option<&str>,
         env: &ExecutionEnv,
-    ) -> Result<SpawnedChild, ExecutorError> {
-        let (env, disabled_registry_names) = self.prepare_mcp_env(current_dir, &command_parts, env);
+    ) -> ThreadStartParams {
         let mut params = self.build_thread_start_params(current_dir);
         if let Some(captain) = env.vars.get(CAPTAIN_INSTRUCTIONS_ENV) {
             params.developer_instructions = Some(with_captain_instructions(
@@ -756,7 +765,7 @@ impl Codex {
                 captain,
             ));
         }
-        if !env.vars.contains_key(CAPTAIN_INSTRUCTIONS_ENV) {
+        if !is_captain_env(env) {
             const CODEX_LONG_COMMAND_GUIDANCE: &str = "When running builds, tests, or linters (e.g. `cargo test`, `cargo check`, `cargo clippy`, `pnpm build`), pass `yield_time_ms: 120000` on `exec_command` and `yield_time_ms: 60000` on `write_stdin` instead of polling every few seconds. Prefer crate-scoped commands (`cargo test -p <crate>`) over `--workspace` while iterating.";
             let combined_guidance = format!(
                 "{CODEX_LONG_COMMAND_GUIDANCE}\n\n{}",
@@ -792,12 +801,32 @@ impl Codex {
             }
         }
         // The owner's per-CLI choices for headless runs (ADR-038).
-        for (key, value) in Self::codex_extension_overrides(&env) {
+        for (key, value) in Self::codex_extension_overrides(env) {
             params
                 .config
                 .get_or_insert_with(HashMap::new)
                 .insert(key, value);
         }
+        if is_captain_env(env) {
+            params.sandbox = Some(V2SandboxMode::ReadOnly);
+            params.approval_policy = Some(V2AskForApproval::Never);
+            let cfg = params.config.get_or_insert_with(HashMap::new);
+            cfg.insert("include_apply_patch_tool".to_string(), Value::Bool(false));
+            cfg.insert("web_search".to_string(), Value::String("live".to_string()));
+        }
+        params
+    }
+
+    async fn spawn_inner(
+        &self,
+        current_dir: &Path,
+        command_parts: CommandParts,
+        action: CodexSessionAction,
+        resume_session: Option<&str>,
+        env: &ExecutionEnv,
+    ) -> Result<SpawnedChild, ExecutorError> {
+        let (env, disabled_registry_names) = self.prepare_mcp_env(current_dir, &command_parts, env);
+        let params = self.build_captain_aware_thread_start_params(current_dir, &env);
         let resume_session = resume_session.map(|s| s.to_string());
 
         self.spawn_app_server(
@@ -894,6 +923,13 @@ impl Codex {
                 .unwrap_or(args.len());
             args.splice(at..at, captain_mcp_args(url));
         }
+        if is_captain_env(env) {
+            let at = args
+                .iter()
+                .position(|a| a == "app-server")
+                .unwrap_or(args.len());
+            args.splice(at..at, captain_codex_restriction_args());
+        }
         let at = args
             .iter()
             .position(|arg| arg == "app-server")
@@ -964,6 +1000,7 @@ impl Codex {
             (&self.sandbox, &self.ask_for_approval),
             (Some(SandboxMode::DangerFullAccess), None)
         );
+        let captain_mode = is_captain_env(env);
         let plan_mode = self.plan;
         let reasoning_effort = self
             .model_reasoning_effort
@@ -987,6 +1024,7 @@ impl Codex {
                 log_writer.clone(),
                 approvals,
                 auto_approve,
+                captain_mode,
                 plan_mode,
                 reasoning_effort,
                 artifacts_dir,
@@ -1177,5 +1215,83 @@ mod tests {
             codex.ask_for_approval,
             Some(super::AskForApproval::Never)
         ));
+    }
+
+    #[test]
+    fn captain_codex_restriction_args_enables_live_web_search() {
+        assert_eq!(
+            super::captain_codex_restriction_args(),
+            vec!["-c".to_string(), "web_search=\"live\"".to_string()]
+        );
+    }
+
+    #[test]
+    fn captain_env_forces_read_only_sandbox_and_disables_apply_patch() {
+        let codex = super::Codex {
+            append_prompt: Default::default(),
+            sandbox: Some(super::SandboxMode::DangerFullAccess),
+            ask_for_approval: None,
+            oss: None,
+            model: None,
+            model_reasoning_effort: None,
+            model_reasoning_summary: None,
+            model_reasoning_summary_format: None,
+            profile: None,
+            base_instructions: None,
+            include_apply_patch_tool: Some(true),
+            compact_prompt: None,
+            developer_instructions: None,
+            plan: false,
+            model_provider: None,
+            cmd: Default::default(),
+            approvals: None,
+        };
+        let mut env =
+            crate::env::ExecutionEnv::new(crate::env::RepoContext::default(), false, String::new());
+        env.is_captain = true;
+        assert!(super::is_captain_env(&env));
+
+        let params = codex.build_captain_aware_thread_start_params(std::path::Path::new("."), &env);
+        assert_eq!(params.sandbox, Some(super::V2SandboxMode::ReadOnly));
+        assert_eq!(params.approval_policy, Some(super::V2AskForApproval::Never));
+        let cfg = params
+            .config
+            .expect("captain config overrides should be present");
+        assert_eq!(
+            cfg.get("include_apply_patch_tool"),
+            Some(&serde_json::Value::Bool(false))
+        );
+        assert_eq!(
+            cfg.get("web_search"),
+            Some(&serde_json::Value::String("live".to_string()))
+        );
+    }
+
+    #[test]
+    fn crew_env_keeps_danger_full_access_sandbox() {
+        let codex = super::Codex {
+            append_prompt: Default::default(),
+            sandbox: Some(super::SandboxMode::DangerFullAccess),
+            ask_for_approval: None,
+            oss: None,
+            model: None,
+            model_reasoning_effort: None,
+            model_reasoning_summary: None,
+            model_reasoning_summary_format: None,
+            profile: None,
+            base_instructions: None,
+            include_apply_patch_tool: None,
+            compact_prompt: None,
+            developer_instructions: None,
+            plan: false,
+            model_provider: None,
+            cmd: Default::default(),
+            approvals: None,
+        };
+        let env =
+            crate::env::ExecutionEnv::new(crate::env::RepoContext::default(), false, String::new());
+        assert!(!super::is_captain_env(&env));
+        let params = codex.build_captain_aware_thread_start_params(std::path::Path::new("."), &env);
+        assert_eq!(params.sandbox, Some(super::V2SandboxMode::DangerFullAccess));
     }
 }

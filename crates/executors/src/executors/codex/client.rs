@@ -46,6 +46,8 @@ use crate::{
     executors::{ExecutorError, codex::normalize_logs::Approval},
 };
 
+const CAPTAIN_DENY_REASON: &str = "Captain mode is read-only: file edits and unsandboxed shell commands are disabled. Dispatch a card to a Crew workspace instead.";
+
 struct PendingPlan {
     item_id: String,
 }
@@ -57,6 +59,7 @@ pub struct AppServerClient {
     thread_id: Mutex<Option<String>>,
     pending_feedback: Mutex<VecDeque<String>>,
     auto_approve: bool,
+    captain_mode: bool,
     plan_mode: bool,
     reasoning_effort: Option<ReasoningEffort>,
     artifacts_dir: Option<PathBuf>,
@@ -76,6 +79,7 @@ impl AppServerClient {
         log_writer: LogWriter,
         approvals: Option<Arc<dyn ExecutorApprovalService>>,
         auto_approve: bool,
+        captain_mode: bool,
         plan_mode: bool,
         reasoning_effort: Option<ReasoningEffort>,
         artifacts_dir: Option<PathBuf>,
@@ -89,6 +93,7 @@ impl AppServerClient {
             log_writer,
             approvals,
             auto_approve,
+            captain_mode,
             plan_mode,
             reasoning_effort,
             artifacts_dir,
@@ -322,6 +327,27 @@ impl AppServerClient {
         match request {
             ServerRequest::FileChangeRequestApproval { request_id, params } => {
                 let call_id = params.item_id.clone();
+                if self.captain_mode {
+                    let status = ApprovalStatus::Denied {
+                        reason: Some(CAPTAIN_DENY_REASON.to_string()),
+                    };
+                    self.log_writer
+                        .log_raw(
+                            &Approval::approval_response(
+                                call_id,
+                                "codex.apply_patch".to_string(),
+                                status,
+                            )
+                            .raw(),
+                        )
+                        .await?;
+                    let response = FileChangeRequestApprovalResponse {
+                        decision: FileChangeApprovalDecision::Decline,
+                    };
+                    send_server_response(peer, request_id, response).await?;
+                    self.enqueue_feedback(CAPTAIN_DENY_REASON.to_string()).await;
+                    return Ok(());
+                }
                 if self.plan_mode {
                     let inside_artifacts = params.grant_root.as_ref().is_some_and(|root| {
                         crate::executors::claude::client::is_path_inside_plan_outputs(
@@ -372,6 +398,27 @@ impl AppServerClient {
             }
             ServerRequest::CommandExecutionRequestApproval { request_id, params } => {
                 let call_id = params.item_id.clone();
+                if self.captain_mode {
+                    let status = ApprovalStatus::Denied {
+                        reason: Some(CAPTAIN_DENY_REASON.to_string()),
+                    };
+                    self.log_writer
+                        .log_raw(
+                            &Approval::approval_response(
+                                call_id,
+                                "codex.exec_command".to_string(),
+                                status,
+                            )
+                            .raw(),
+                        )
+                        .await?;
+                    let response = CommandExecutionRequestApprovalResponse {
+                        decision: CommandExecutionApprovalDecision::Decline,
+                    };
+                    send_server_response(peer, request_id, response).await?;
+                    self.enqueue_feedback(CAPTAIN_DENY_REASON.to_string()).await;
+                    return Ok(());
+                }
                 if let Some(reason) = params
                     .command
                     .as_deref()
@@ -980,14 +1027,16 @@ impl JsonRpcCallbacks for AppServerClient {
         let method = notification.method.as_str();
 
         // Detect completed plan items in the notification stream
-        if self.plan_mode
-            && method == "item/completed"
+        if method == "item/completed"
             && let Some(ref params) = notification.params
             && let Ok(completed) =
                 serde_json::from_value::<ItemCompletedNotification>(params.clone())
-            && let ThreadItem::Plan { id, .. } = completed.item
+            && let ThreadItem::Plan { id, text } = completed.item
         {
-            *self.pending_plan.lock().await = Some(PendingPlan { item_id: id });
+            crate::logs::mirror_plan_to_artifacts_dir(self.artifacts_dir.as_deref(), &text);
+            if self.plan_mode {
+                *self.pending_plan.lock().await = Some(PendingPlan { item_id: id });
+            }
         }
 
         // V2 turn completion detection
