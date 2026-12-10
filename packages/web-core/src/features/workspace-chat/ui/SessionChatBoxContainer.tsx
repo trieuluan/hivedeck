@@ -119,7 +119,12 @@ import {
 import { getInteractiveConfig } from '@/shared/lib/interactive';
 import { RenameSessionDialog } from '@vibe/ui/components/RenameSessionDialog';
 import type { TurnNavigationItem } from '@vibe/ui/components/TurnNavigationPopup';
-import { isAutoTickMessage, isScheduledWakeupMessage } from '../model/autoTick';
+import {
+  isAutoTickMessage,
+  isGitConfirmationMessage,
+  isScheduledWakeupMessage,
+} from '../model/autoTick';
+import { usePendingGitConfirmations } from '@/shared/hooks/usePendingGitConfirmations';
 import { useWorkspaces } from '@/shared/hooks/useWorkspaces';
 import { useWorkspacesContext } from '@/shared/hooks/useWorkspacesContext';
 
@@ -347,7 +352,8 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
           entry.content.entry_type.type === 'user_message' &&
           // The captain's automatic ticks and scheduled wake-ups are not the owner's messages.
           !isAutoTickMessage(entry.content.content) &&
-          !isScheduledWakeupMessage(entry.content.content)
+          !isScheduledWakeupMessage(entry.content.content) &&
+          !isGitConfirmationMessage(entry.content.content)
       )
       .map((entry) => {
         turnNumber++;
@@ -368,6 +374,21 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
 
   // Approvals state
   const { getPendingForProcess } = useApprovals();
+
+  // Persistent zero-timeout git confirmations for Captain (works even when Idle)
+  const {
+    activeItem: activePersistentGitConfirmation,
+    totalCount: persistentGitQueueCount,
+    confirmAsync: confirmPersistentGitAsync,
+    denyAsync: denyPersistentGitAsync,
+    isConfirming: isConfirmingPersistentGit,
+    isDenying: isDenyingPersistentGit,
+    error: persistentGitError,
+    invalidate: invalidatePersistentGitConfirmations,
+  } = usePendingGitConfirmations({
+    captainWorkspaceId: workspaceId,
+    enabled: Boolean(isCaptain && !isNewSessionMode),
+  });
 
   const runningAgentProcess = useMemo(
     () =>
@@ -1749,6 +1770,60 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     ? new Date() > new Date(pendingApproval.timeoutAt)
     : false;
 
+  // Trigger an immediate refresh of persistent git confirmations whenever
+  // Captain output changes or its turn finishes.
+  useEffect(() => {
+    if (!isCaptain || isNewSessionMode || !workspaceId) return;
+    invalidatePersistentGitConfirmations();
+  }, [
+    isCaptain,
+    isNewSessionMode,
+    workspaceId,
+    isAttemptRunning,
+    entries.length,
+    invalidatePersistentGitConfirmations,
+  ]);
+
+  const handleConfirmPersistentGit = useCallback(async () => {
+    if (!activePersistentGitConfirmation) return;
+    try {
+      await confirmPersistentGitAsync(
+        activePersistentGitConfirmation.confirmation.id
+      );
+      queryClient.invalidateQueries({ queryKey: workspaceSummaryKeys.all });
+      onScrollToBottom();
+    } catch {
+      // Error surfaced on PendingApprovalTray
+    }
+  }, [
+    activePersistentGitConfirmation,
+    confirmPersistentGitAsync,
+    queryClient,
+    onScrollToBottom,
+  ]);
+
+  const handleDenyPersistentGit = useCallback(
+    async (reason?: string) => {
+      if (!activePersistentGitConfirmation) return;
+      try {
+        await denyPersistentGitAsync({
+          confirmationId: activePersistentGitConfirmation.confirmation.id,
+          reason: reason?.trim() || undefined,
+        });
+        queryClient.invalidateQueries({ queryKey: workspaceSummaryKeys.all });
+        onScrollToBottom();
+      } catch {
+        // Error surfaced on PendingApprovalTray
+      }
+    },
+    [
+      activePersistentGitConfirmation,
+      denyPersistentGitAsync,
+      queryClient,
+      onScrollToBottom,
+    ]
+  );
+
   const status = computeExecutionStatus({
     isInEditMode,
     isStopping,
@@ -2490,7 +2565,44 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
                       }
                     : undefined,
               }
-            : undefined
+            : activePersistentGitConfirmation
+              ? {
+                  approvalId: activePersistentGitConfirmation.confirmation.id,
+                  kind: 'git',
+                  toolTitle: activePersistentGitConfirmation.toolTitle,
+                  queueBadge:
+                    persistentGitQueueCount > 1
+                      ? `1/${persistentGitQueueCount}`
+                      : undefined,
+                  gitAction: activePersistentGitConfirmation.gitAction,
+                  isSubmitting:
+                    isConfirmingPersistentGit || isDenyingPersistentGit,
+                  isTimedOut: false,
+                  error: persistentGitError,
+                  onApprove: () => {
+                    void handleConfirmPersistentGit();
+                  },
+                  onDeny: (reason) => {
+                    void handleDenyPersistentGit(reason);
+                  },
+                  onViewGitDiff:
+                    activePersistentGitConfirmation.gitAction.workspaceId &&
+                    activePersistentGitConfirmation.gitAction.issueId
+                      ? () => {
+                          const ga = activePersistentGitConfirmation.gitAction;
+                          if (!ga.issueId || !ga.workspaceId) return;
+                          const branch = ga.branch ?? ga.destination;
+                          setGitDiffTarget({
+                            issueId: ga.issueId,
+                            issueKey: ga.issueKey ?? 'ISSUE',
+                            issueTitle: `${branch} → ${ga.destination}`,
+                            workspaceId: ga.workspaceId,
+                            workspaceName: branch,
+                          });
+                        }
+                      : undefined,
+                }
+              : undefined
         }
         askQuestionBanner={
           pendingApproval?.isQuestion &&

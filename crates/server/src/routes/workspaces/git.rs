@@ -20,12 +20,9 @@ use db::models::{
 use deployment::Deployment;
 use git::{ConflictOp, GitCliError, GitServiceError};
 use serde::{Deserialize, Serialize};
-use services::services::{approvals::ApprovalDetails, container::ContainerService};
+use services::services::container::ContainerService;
 use ts_rs::TS;
-use utils::{
-    approvals::{APPROVAL_TIMEOUT_SECONDS, ApprovalOutcome, ApprovalRequest},
-    response::ApiResponse,
-};
+use utils::response::ApiResponse;
 use uuid::Uuid;
 
 use super::streams::{DiffStreamQuery, stream_workspace_diff_ws};
@@ -225,18 +222,16 @@ pub async fn stream_diff_ws(
 
 /// HIVE-85: a linked board issue must carry a `revision`-scoped approval
 /// whose SHA matches the current workspace head before merge/push is allowed.
-/// When called from MCP (`await_approval = true`) without a prior approval,
-/// parks an inline approval on the active Captain execution so the owner can
-/// confirm and execute in one click from chat.
-async fn ensure_revision_approval(
+/// Synchronous `ensure_revision_approval` validates existing approval state when
+/// `await_approval == false`; interactive confirmation requests from MCP go
+/// through `/api/git-confirmations/request` (`PendingGitConfirmation`).
+pub(crate) async fn ensure_revision_approval(
     deployment: &DeploymentImpl,
     workspace_id: Uuid,
-    branch_name: &str,
     head_oid: Option<&str>,
     action: &str,
     destination: &str,
     await_approval: bool,
-    push_after: bool,
 ) -> Result<(), ApiError> {
     let Some((issue_id, _)) =
         IssueWorkspace::find_issue_and_project_by_workspace(&deployment.db().pool, workspace_id)
@@ -246,7 +241,7 @@ async fn ensure_revision_approval(
             "merge/push requires a linked issue".into(),
         ));
     };
-    let Some(mut issue) = DbIssue::find_by_id(&deployment.db().pool, issue_id).await? else {
+    let Some(issue) = DbIssue::find_by_id(&deployment.db().pool, issue_id).await? else {
         return Err(ApiError::BadRequest("linked issue not found".into()));
     };
 
@@ -257,66 +252,9 @@ async fn ensure_revision_approval(
         if !await_approval {
             return validate_issue_revision_approval(&issue, head_oid);
         }
-        let Some(exec_id) = find_running_orchestrator_execution(&deployment.db().pool).await?
-        else {
-            return Err(ApiError::BadRequest(
-                "no active orchestrator execution to request approval".into(),
-            ));
-        };
-        let tool_name = if action == "merge" {
-            "merge_issue"
-        } else {
-            "push_issue"
-        };
-        let summary = serde_json::json!({
-            "action": action,
-            "issue_id": issue.id.to_string(),
-            "issue_key": issue.simple_id,
-            "project_id": issue.project_id.to_string(),
-            "workspace_id": workspace_id.to_string(),
-            "branch": branch_name,
-            "destination": destination,
-            "head_sha": head_oid,
-            "push_after": push_after,
-        })
-        .to_string();
-        let request = ApprovalRequest::new_with_timeout(
-            tool_name.to_string(),
-            exec_id,
-            APPROVAL_TIMEOUT_SECONDS - 60,
-        );
-        let outcome = deployment
-            .approvals()
-            .create_and_wait_with_details(request, ApprovalDetails::plan(None, Some(summary)))
-            .await
-            .map_err(|e| ApiError::BadRequest(format!("approval request failed: {e}")))?;
-
-        match outcome {
-            ApprovalOutcome::Approved { .. } => {
-                if let Some(updated) = DbIssue::set_approval(
-                    &deployment.db().pool,
-                    issue.id,
-                    "owner",
-                    head_oid,
-                    "revision",
-                )
-                .await?
-                {
-                    issue = updated;
-                }
-            }
-            ApprovalOutcome::Denied { reason } => {
-                return Err(ApiError::BadRequest(
-                    reason.unwrap_or_else(|| format!("{action} denied by owner")),
-                ));
-            }
-            ApprovalOutcome::TimedOut => {
-                return Err(ApiError::BadRequest(format!("{action} approval timed out")));
-            }
-            ApprovalOutcome::Answered { .. } => {
-                return Err(ApiError::BadRequest("unexpected approval outcome".into()));
-            }
-        }
+        return Err(ApiError::BadRequest(
+            "Use /api/git-confirmations/request for asynchronous owner confirmation".into(),
+        ));
     }
 
     let approved = issue.approval_revision.as_deref().unwrap_or("unborn");
@@ -335,26 +273,7 @@ async fn ensure_revision_approval(
     Ok(())
 }
 
-async fn find_running_orchestrator_execution(
-    pool: &sqlx::SqlitePool,
-) -> Result<Option<Uuid>, sqlx::Error> {
-    sqlx::query_scalar::<_, Uuid>(
-        r#"SELECT ep.id
-           FROM execution_processes ep
-           JOIN sessions s ON s.id = ep.session_id
-           JOIN workspaces w ON w.id = s.workspace_id
-           WHERE w.kind = 'orchestrator'
-             AND w.archived = FALSE
-             AND ep.status = 'running'
-             AND ep.run_reason = 'codingagent'
-           ORDER BY ep.started_at DESC
-           LIMIT 1"#,
-    )
-    .fetch_optional(pool)
-    .await
-}
-
-fn validate_issue_revision_approval(
+pub(crate) fn validate_issue_revision_approval(
     issue: &DbIssue,
     head_oid: Option<&str>,
 ) -> Result<(), ApiError> {
@@ -406,24 +325,29 @@ fn revision_approval_matches(
     scope == Some("revision") && revision.is_some() && revision == head_oid
 }
 
-#[axum::debug_handler]
-pub async fn merge_workspace(
-    Extension(workspace): Extension<Workspace>,
-    State(deployment): State<DeploymentImpl>,
-    Json(request): Json<MergeWorkspaceRequest>,
-) -> Result<ResponseJson<ApiResponse<()>>, ApiError> {
+pub(crate) struct MergeWorkspacePreflight {
+    pub workspace_repo: WorkspaceRepo,
+    pub repo: Repo,
+    pub worktree_path: PathBuf,
+    pub head_oid: Option<String>,
+}
+
+pub(crate) async fn preflight_merge_workspace(
+    deployment: &DeploymentImpl,
+    workspace: &Workspace,
+    repo_id: Uuid,
+) -> Result<MergeWorkspacePreflight, ApiError> {
     let pool = &deployment.db().pool;
 
-    let workspace_repo =
-        WorkspaceRepo::find_by_workspace_and_repo_id(pool, workspace.id, request.repo_id)
-            .await?
-            .ok_or(RepoError::NotFound)?;
+    let workspace_repo = WorkspaceRepo::find_by_workspace_and_repo_id(pool, workspace.id, repo_id)
+        .await?
+        .ok_or(RepoError::NotFound)?;
 
     let repo = Repo::find_by_id(pool, workspace_repo.repo_id)
         .await?
         .ok_or(RepoError::NotFound)?;
 
-    let merges = Merge::find_by_workspace_and_repo_id(pool, workspace.id, request.repo_id).await?;
+    let merges = Merge::find_by_workspace_and_repo_id(pool, workspace.id, repo_id).await?;
     let has_open_pr = merges
         .iter()
         .any(|m| matches!(m, Merge::Pr(pr) if matches!(pr.pr_info.status, MergeStatus::Open)));
@@ -445,45 +369,46 @@ pub async fn merge_workspace(
 
     let container_ref = deployment
         .container()
-        .ensure_container_exists(&workspace)
+        .ensure_container_exists(workspace)
         .await?;
-    let workspace_path = Path::new(&container_ref);
-    let worktree_path = workspace_path.join(repo.name);
-
+    let worktree_path = Path::new(&container_ref).join(&repo.name);
     let head_oid = deployment
         .git()
         .get_head_info(&worktree_path)
         .ok()
         .map(|h| h.oid);
-    ensure_revision_approval(
-        &deployment,
-        workspace.id,
-        &workspace.branch,
-        head_oid.as_deref(),
-        "merge",
-        &workspace_repo.target_branch,
-        request.await_approval,
-        false,
-    )
-    .await?;
 
+    Ok(MergeWorkspacePreflight {
+        workspace_repo,
+        repo,
+        worktree_path,
+        head_oid,
+    })
+}
+
+pub(crate) async fn execute_merge_workspace_authorized(
+    deployment: &DeploymentImpl,
+    workspace: &Workspace,
+    preflight: &MergeWorkspacePreflight,
+) -> Result<(), ApiError> {
+    let pool = &deployment.db().pool;
     let workspace_label = workspace.name.as_deref().unwrap_or(&workspace.branch);
-    let vk_id = resolve_hivekanban_identifier(&deployment, workspace.id).await;
+    let vk_id = resolve_hivekanban_identifier(deployment, workspace.id).await;
     let commit_message = format!("{} (hivekanban {})", workspace_label, vk_id);
 
     let merge_commit_id = deployment.git().merge_changes(
-        &repo.path,
-        &worktree_path,
+        &preflight.repo.path,
+        &preflight.worktree_path,
         &workspace.branch,
-        &workspace_repo.target_branch,
+        &preflight.workspace_repo.target_branch,
         &commit_message,
     )?;
 
     Merge::create_direct(
         pool,
         workspace.id,
-        workspace_repo.repo_id,
-        &workspace_repo.target_branch,
+        preflight.workspace_repo.repo_id,
+        &preflight.workspace_repo.target_branch,
         &merge_commit_id,
     )
     .await?;
@@ -499,6 +424,27 @@ pub async fn merge_workspace(
         .force_clean_workspace_nested_worktrees(workspace.id)
         .await;
 
+    Ok(())
+}
+
+#[axum::debug_handler]
+pub async fn merge_workspace(
+    Extension(workspace): Extension<Workspace>,
+    State(deployment): State<DeploymentImpl>,
+    Json(request): Json<MergeWorkspaceRequest>,
+) -> Result<ResponseJson<ApiResponse<()>>, ApiError> {
+    let preflight = preflight_merge_workspace(&deployment, &workspace, request.repo_id).await?;
+    ensure_revision_approval(
+        &deployment,
+        workspace.id,
+        preflight.head_oid.as_deref(),
+        "merge",
+        &preflight.workspace_repo.target_branch,
+        request.await_approval,
+    )
+    .await?;
+
+    execute_merge_workspace_authorized(&deployment, &workspace, &preflight).await?;
     Ok(ResponseJson(ApiResponse::success(())))
 }
 
@@ -611,11 +557,20 @@ pub fn plan_ship_steps(
     steps
 }
 
-pub async fn ship_issue_workspaces(
+pub(crate) struct ShipIssuePreflight {
+    pub lineage: Vec<super::lineage::WorkspaceLineageNode>,
+    pub selected_tips: Vec<Uuid>,
+    pub primary_ws: Workspace,
+    pub primary_head_oid: Option<String>,
+    pub root_label: String,
+    pub chain_label: String,
+}
+
+pub(crate) async fn preflight_ship_issue(
     deployment: &DeploymentImpl,
     issue_id: Uuid,
-    request: ShipIssueWorkspacesRequest,
-) -> Result<ApiResponse<ShipIssueWorkspacesResponse, GitOperationError>, ApiError> {
+    request: &ShipIssueWorkspacesRequest,
+) -> Result<ShipIssuePreflight, ApiError> {
     let pool = &deployment.db().pool;
     let git = deployment.git();
     let lineage = super::lineage::load_issue_lineage(pool, issue_id).await?;
@@ -671,7 +626,8 @@ pub async fn ship_issue_workspaces(
     let primary_node = lineage.iter().find(|n| n.workspace_id == primary_tip_id);
     let root_label = primary_node
         .and_then(|n| n.root_branch.as_deref().or(n.target_branch.as_deref()))
-        .unwrap_or("main");
+        .unwrap_or("main")
+        .to_string();
     let chain_label = if selected_tips.len() > 1 {
         format!("{} nhánh", selected_tips.len())
     } else if primary_node.is_some_and(|n| n.depth > 0) {
@@ -689,19 +645,25 @@ pub async fn ship_issue_workspaces(
     } else {
         primary_ws.branch.clone()
     };
-    ensure_revision_approval(
-        deployment,
-        primary_ws.id,
-        &chain_label,
-        primary_head_oid.as_deref(),
-        "merge",
-        root_label,
-        request.await_approval,
-        request.push,
-    )
-    .await?;
 
-    let steps = plan_ship_steps(&lineage, &selected_tips, request.mode);
+    Ok(ShipIssuePreflight {
+        lineage,
+        selected_tips,
+        primary_ws,
+        primary_head_oid,
+        root_label,
+        chain_label,
+    })
+}
+
+pub(crate) async fn execute_ship_issue_authorized(
+    deployment: &DeploymentImpl,
+    preflight: &ShipIssuePreflight,
+    request: &ShipIssueWorkspacesRequest,
+) -> Result<ApiResponse<ShipIssueWorkspacesResponse, GitOperationError>, ApiError> {
+    let pool = &deployment.db().pool;
+    let git = deployment.git();
+    let steps = plan_ship_steps(&preflight.lineage, &preflight.selected_tips, request.mode);
     let mut succeeded_workspace_ids = Vec::new();
     let mut to_push: Vec<(PathBuf, String)> = Vec::new();
     let mut merged_to_root = false;
@@ -807,7 +769,7 @@ pub async fn ship_issue_workspaces(
     if request.archive_unselected {
         let selected_set: std::collections::HashSet<Uuid> =
             succeeded_workspace_ids.iter().copied().collect();
-        for node in lineage.iter().rev() {
+        for node in preflight.lineage.iter().rev() {
             if !selected_set.contains(&node.workspace_id) {
                 let _ = Workspace::update(pool, node.workspace_id, Some(true), None, None).await;
             }
@@ -828,6 +790,25 @@ pub async fn ship_issue_workspaces(
         push_error,
         failed_at: None,
     }))
+}
+
+pub async fn ship_issue_workspaces(
+    deployment: &DeploymentImpl,
+    issue_id: Uuid,
+    request: ShipIssueWorkspacesRequest,
+) -> Result<ApiResponse<ShipIssueWorkspacesResponse, GitOperationError>, ApiError> {
+    let preflight = preflight_ship_issue(deployment, issue_id, &request).await?;
+    ensure_revision_approval(
+        deployment,
+        preflight.primary_ws.id,
+        preflight.primary_head_oid.as_deref(),
+        "merge",
+        &preflight.root_label,
+        request.await_approval,
+    )
+    .await?;
+
+    execute_ship_issue_authorized(deployment, &preflight, &request).await
 }
 
 pub async fn ship_workspace(
@@ -909,11 +890,9 @@ pub async fn ship_workspace(
         ensure_revision_approval(
             &deployment,
             workspace.id,
-            &workspace.branch,
             head_oid.as_deref(),
             "ship",
             &target,
-            false,
             false,
         )
         .await?;
@@ -1041,11 +1020,18 @@ pub async fn commit_workspace(
     )))
 }
 
-pub async fn push_workspace_branch(
-    Extension(workspace): Extension<Workspace>,
-    State(deployment): State<DeploymentImpl>,
-    Json(request): Json<PushWorkspaceRequest>,
-) -> Result<ResponseJson<ApiResponse<(), PushError>>, ApiError> {
+pub(crate) struct PushWorkspacePreflight {
+    pub push_path: PathBuf,
+    pub branch_to_push: String,
+    pub head_oid: Option<String>,
+}
+
+pub(crate) async fn preflight_push_workspace(
+    deployment: &DeploymentImpl,
+    workspace: &Workspace,
+    request: &PushWorkspaceRequest,
+    force: bool,
+) -> Result<PushWorkspacePreflight, ApiError> {
     let pool = &deployment.db().pool;
 
     let workspace_repo =
@@ -1059,10 +1045,23 @@ pub async fn push_workspace_branch(
 
     let container_ref = deployment
         .container()
-        .ensure_container_exists(&workspace)
+        .ensure_container_exists(workspace)
         .await?;
     let workspace_path = Path::new(&container_ref);
     let worktree_path = workspace_path.join(&repo.name);
+
+    if force {
+        let head_oid = deployment
+            .git()
+            .get_head_info(&worktree_path)
+            .ok()
+            .map(|h| h.oid);
+        return Ok(PushWorkspacePreflight {
+            push_path: worktree_path,
+            branch_to_push: workspace.branch.clone(),
+            head_oid,
+        });
+    }
 
     let root_target_branch: Option<String> = if request.target == PushTarget::TargetBranch {
         if let Some((issue_id, _)) =
@@ -1080,14 +1079,14 @@ pub async fn push_workspace_branch(
         None
     };
     let branch_to_push = match request.target {
-        PushTarget::Workspace => workspace.branch.as_str(),
-        PushTarget::TargetBranch => root_target_branch
-            .as_deref()
-            .unwrap_or(workspace_repo.target_branch.as_str()),
+        PushTarget::Workspace => workspace.branch.clone(),
+        PushTarget::TargetBranch => {
+            root_target_branch.unwrap_or_else(|| workspace_repo.target_branch.clone())
+        }
     };
     let push_path = match request.target {
-        PushTarget::Workspace => worktree_path.as_path(),
-        PushTarget::TargetBranch => repo.path.as_path(),
+        PushTarget::Workspace => worktree_path.clone(),
+        PushTarget::TargetBranch => repo.path.clone(),
     };
     let head_oid = match request.target {
         PushTarget::Workspace => deployment
@@ -1097,24 +1096,36 @@ pub async fn push_workspace_branch(
             .map(|h| h.oid),
         PushTarget::TargetBranch => deployment
             .git()
-            .get_branch_oid(&repo.path, branch_to_push)
+            .get_branch_oid(&repo.path, &branch_to_push)
             .ok(),
     };
+
+    Ok(PushWorkspacePreflight {
+        push_path,
+        branch_to_push,
+        head_oid,
+    })
+}
+
+pub async fn push_workspace_branch(
+    Extension(workspace): Extension<Workspace>,
+    State(deployment): State<DeploymentImpl>,
+    Json(request): Json<PushWorkspaceRequest>,
+) -> Result<ResponseJson<ApiResponse<(), PushError>>, ApiError> {
+    let preflight = preflight_push_workspace(&deployment, &workspace, &request, false).await?;
     ensure_revision_approval(
         &deployment,
         workspace.id,
-        &workspace.branch,
-        head_oid.as_deref(),
+        preflight.head_oid.as_deref(),
         "push",
-        branch_to_push,
+        &preflight.branch_to_push,
         request.await_approval,
-        false,
     )
     .await?;
 
     match deployment
         .git()
-        .push_to_remote(push_path, branch_to_push, false)
+        .push_to_remote(&preflight.push_path, &preflight.branch_to_push, false)
     {
         Ok(_) => Ok(ResponseJson(ApiResponse::success(()))),
         Err(GitServiceError::GitCLI(GitCliError::PushRejected(_))) => Ok(ResponseJson(
@@ -1129,44 +1140,20 @@ pub async fn force_push_workspace_branch(
     State(deployment): State<DeploymentImpl>,
     Json(request): Json<PushWorkspaceRequest>,
 ) -> Result<ResponseJson<ApiResponse<(), PushError>>, ApiError> {
-    let pool = &deployment.db().pool;
-
-    let workspace_repo =
-        WorkspaceRepo::find_by_workspace_and_repo_id(pool, workspace.id, request.repo_id)
-            .await?
-            .ok_or(RepoError::NotFound)?;
-
-    let repo = Repo::find_by_id(pool, workspace_repo.repo_id)
-        .await?
-        .ok_or(RepoError::NotFound)?;
-
-    let container_ref = deployment
-        .container()
-        .ensure_container_exists(&workspace)
-        .await?;
-    let workspace_path = Path::new(&container_ref);
-    let worktree_path = workspace_path.join(&repo.name);
-
-    let head_oid = deployment
-        .git()
-        .get_head_info(&worktree_path)
-        .ok()
-        .map(|h| h.oid);
+    let preflight = preflight_push_workspace(&deployment, &workspace, &request, true).await?;
     ensure_revision_approval(
         &deployment,
         workspace.id,
-        &workspace.branch,
-        head_oid.as_deref(),
+        preflight.head_oid.as_deref(),
         "push_force",
-        &workspace.branch,
+        &preflight.branch_to_push,
         request.await_approval,
-        false,
     )
     .await?;
 
     deployment
         .git()
-        .push_to_remote(&worktree_path, &workspace.branch, true)?;
+        .push_to_remote(&preflight.push_path, &preflight.branch_to_push, true)?;
 
     Ok(ResponseJson(ApiResponse::success(())))
 }

@@ -96,3 +96,28 @@ export function parseScheduledWakeupSummary(
     body,
   };
 }
+
+/**
+ * Notifications sent back to Captain after an owner confirms or denies a
+ * persistent git confirmation card (ADR-055). Rendered as a compact divider.
+ */
+export const GIT_CONFIRMATION_MARKER = '<!-- hivekanban:git-confirmation -->';
+
+export function isGitConfirmationMessage(content: string): boolean {
+  return content.trimStart().startsWith(GIT_CONFIRMATION_MARKER);
+}
+
+export interface GitConfirmationMessageSummary {
+  headline: string;
+  body: string;
+}
+
+export function parseGitConfirmationSummary(
+  content: string
+): GitConfirmationMessageSummary {
+  const body = content.replace(GIT_CONFIRMATION_MARKER, '').trim();
+  const firstLine = body.split(/\r?\n/)[0]?.trim() ?? '';
+  const headline =
+    firstLine.replace(/^\[Git Confirmation[^\]]*\]\s*/i, '').trim() || body;
+  return { headline, body };
+}

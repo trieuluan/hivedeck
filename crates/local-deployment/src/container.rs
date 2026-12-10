@@ -1425,8 +1425,10 @@ impl LocalContainerService {
                         tokio::time::sleep(Duration::from_secs(15)).await;
                         if let Some(store) = container_watch.get_msg_store_by_id(&exec_id).await {
                             let history = store.get_history();
-                            let (count, has_pending_approval, explicit_timeout) =
+                            let (count, has_pending_msg_approval, explicit_timeout) =
                                 inspect_progress_snapshot(&history);
+                            let has_pending_approval = has_pending_msg_approval
+                                || container_watch.approvals.has_pending_for_process(exec_id);
                             effective_timeout = explicit_timeout
                                 .map(|t| (t + Duration::from_secs(60)).min(max_stall_timeout))
                                 .map_or(timeout, |t| timeout.max(t));
@@ -1434,6 +1436,8 @@ impl LocalContainerService {
                                 prev_count = count;
                                 last_progress_at = Instant::now();
                             }
+                        } else if container_watch.approvals.has_pending_for_process(exec_id) {
+                            last_progress_at = Instant::now();
                         }
                         if last_progress_at.elapsed() >= effective_timeout {
                             return;

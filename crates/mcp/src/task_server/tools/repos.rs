@@ -267,7 +267,7 @@ impl McpServer {
     }
 
     #[tool(
-        description = "Create an annotated git tag on a repository's target branch (never HEAD), optionally push pending target-branch commits first, and push the tag to remote. Always opens an inline owner confirmation card in chat first."
+        description = "Create an annotated git tag on a repository's target branch (never HEAD), optionally push pending target-branch commits first, and push the tag to remote. Posts a persistent zero-timeout owner confirmation card in chat and returns `status: \"awaiting_owner_confirmation\"` immediately (do NOT retry or poll)."
     )]
     async fn create_release_tag(
         &self,
@@ -279,13 +279,15 @@ impl McpServer {
             project_id,
         }): Parameters<CreateReleaseTagRequest>,
     ) -> Result<CallToolResult, ErrorData> {
-        let url = self.url(&format!("/api/repos/{}/release-tag", repo_id));
+        let url = self.url("/api/git-confirmations/request");
         let payload = serde_json::json!({
+            "kind": "release_tag",
+            "repo_id": repo_id,
+            "project_id": project_id,
             "tag_name": tag_name,
             "message": message,
             "push_target_branch": push_target_branch.unwrap_or(true),
-            "await_approval": true,
-            "project_id": project_id,
+            "captain_workspace_id": self.default_workspace_id,
         });
         let result: serde_json::Value =
             match self.send_json(self.client.post(&url).json(&payload)).await {

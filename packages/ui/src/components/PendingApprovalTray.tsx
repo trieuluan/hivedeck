@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowUpRightIcon,
   CheckIcon,
@@ -8,9 +8,9 @@ import {
   SpinnerIcon,
   WarningIcon,
   XIcon,
-} from '@phosphor-icons/react';
-import { useTranslation } from 'react-i18next';
-import { cn } from '../lib/cn';
+} from "@phosphor-icons/react";
+import { useTranslation } from "react-i18next";
+import { cn } from "../lib/cn";
 
 export interface GitActionApprovalInfo {
   action: string;
@@ -31,9 +31,10 @@ export interface GitActionApprovalInfo {
 
 export interface PendingApprovalTrayProps {
   approvalId: string;
-  kind: 'tool' | 'plan' | 'git';
+  kind: "tool" | "plan" | "git";
   toolTitle: string;
   toolSubject?: string;
+  queueBadge?: string;
   gitAction?: GitActionApprovalInfo;
   isSubmitting: boolean;
   isTimedOut: boolean;
@@ -52,6 +53,7 @@ export function PendingApprovalTray({
   kind,
   toolTitle,
   toolSubject,
+  queueBadge,
   gitAction,
   isSubmitting,
   isTimedOut,
@@ -64,19 +66,19 @@ export function PendingApprovalTray({
   onOpenWorkbench,
   onViewGitDiff,
 }: PendingApprovalTrayProps) {
-  const { t, i18n } = useTranslation('tasks');
+  const { t, i18n } = useTranslation("tasks");
   const isVietnamese = (
     i18n.resolvedLanguage ??
     i18n.language ??
-    ''
-  ).startsWith('vi');
+    ""
+  ).startsWith("vi");
   const [isDenyOpen, setIsDenyOpen] = useState(false);
-  const [denyReason, setDenyReason] = useState('');
+  const [denyReason, setDenyReason] = useState("");
   const lastHandledNonceRef = useRef<number | null>(null);
 
   useEffect(() => {
     setIsDenyOpen(false);
-    setDenyReason('');
+    setDenyReason("");
   }, [approvalId]);
 
   useEffect(() => {
@@ -87,17 +89,17 @@ export function PendingApprovalTray({
     const snippet = externalFeedbackDraft.text.trim();
     if (!snippet) return;
     setDenyReason((prev) =>
-      prev.trim() ? `${prev.trimEnd()}\n${snippet}` : snippet
+      prev.trim() ? `${prev.trimEnd()}\n${snippet}` : snippet,
     );
   }, [externalFeedbackDraft]);
 
   const handleConfirmDeny = () => {
     if (isSubmitting || isTimedOut) return;
     const trimmed = denyReason.trim();
-    if (kind === 'plan') {
-      onDeny(trimmed || 'Please revise the plan and re-present.');
-    } else if (kind === 'git') {
-      onDeny(trimmed || 'Từ chối xác nhận trong chat');
+    if (kind === "plan") {
+      onDeny(trimmed || "Please revise the plan and re-present.");
+    } else if (kind === "git") {
+      onDeny(trimmed || "Từ chối xác nhận trong chat");
     } else {
       onDeny(trimmed || undefined);
     }
@@ -107,42 +109,42 @@ export function PendingApprovalTray({
     if (!isDenyOpen || isTimedOut) return null;
     const hasReason = denyReason.trim().length > 0;
     const placeholder =
-      kind === 'plan'
-        ? t('conversation.approvalTray.planFeedbackPlaceholder', {
+      kind === "plan"
+        ? t("conversation.approvalTray.planFeedbackPlaceholder", {
             defaultValue: isVietnamese
-              ? 'Nhập điểm cần chỉnh sửa trong kế hoạch (Enter để gửi)…'
-              : 'Describe what to revise in the plan (Enter to send)…',
+              ? "Nhập điểm cần chỉnh sửa trong kế hoạch (Enter để gửi)…"
+              : "Describe what to revise in the plan (Enter to send)…",
           })
-        : t('conversation.approvalTray.denyReasonPlaceholder', {
+        : t("conversation.approvalTray.denyReasonPlaceholder", {
             defaultValue: isVietnamese
-              ? 'Lý do từ chối hoặc chỉ dẫn hướng khác cho agent (Enter để gửi)…'
-              : 'Optional reason or new direction for the agent (Enter to send)…',
+              ? "Lý do từ chối hoặc chỉ dẫn hướng khác cho agent (Enter để gửi)…"
+              : "Optional reason or new direction for the agent (Enter to send)…",
           });
     const submitLabel =
-      kind === 'plan'
-        ? t('conversation.actions.submitFeedback')
+      kind === "plan"
+        ? t("conversation.actions.submitFeedback")
         : hasReason
-          ? t('conversation.approvalTray.denyAndSteerSubmit', {
-              defaultValue: isVietnamese ? 'Từ chối & Lái' : 'Deny & Steer',
+          ? t("conversation.approvalTray.denyAndSteerSubmit", {
+              defaultValue: isVietnamese ? "Từ chối & Lái" : "Deny & Steer",
             })
-          : t('conversation.approvalTray.denyNow', {
-              defaultValue: isVietnamese ? 'Từ chối ngay' : 'Deny now',
+          : t("conversation.approvalTray.denyNow", {
+              defaultValue: isVietnamese ? "Từ chối ngay" : "Deny now",
             });
 
     return (
       <div className="mt-2 flex items-start gap-1.5">
         <textarea
           autoFocus
-          rows={denyReason.includes('\n') ? 2 : 1}
+          rows={denyReason.includes("\n") ? 2 : 1}
           disabled={isSubmitting}
           value={denyReason}
           onChange={(e) => setDenyReason(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
+            if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
               e.stopPropagation();
               handleConfirmDeny();
-            } else if (e.key === 'Escape') {
+            } else if (e.key === "Escape") {
               e.preventDefault();
               e.stopPropagation();
               setIsDenyOpen(false);
@@ -157,7 +159,7 @@ export function PendingApprovalTray({
           onClick={() => setIsDenyOpen(false)}
           className="shrink-0 rounded border border-border bg-secondary px-2 py-1 text-xs text-low hover:text-high disabled:opacity-50"
         >
-          {t('conversation.actions.cancel')}
+          {t("conversation.actions.cancel")}
         </button>
         <button
           type="button"
@@ -172,17 +174,17 @@ export function PendingApprovalTray({
     );
   };
 
-  if (kind === 'git' && gitAction) {
+  if (kind === "git" && gitAction) {
     const ga = gitAction;
-    const isReleaseTag = ga.action === 'release_tag';
-    const isMerge = ga.action === 'merge';
+    const isReleaseTag = ga.action === "release_tag";
+    const isMerge = ga.action === "merge";
     const isTargetBranchPush =
       !isMerge &&
       !isReleaseTag &&
       Boolean(ga.destination) &&
       ga.destination !== ga.branch;
-    const isChainMerge = isMerge && Boolean(ga.branch?.includes('→'));
-    const isMultiMerge = isMerge && Boolean(ga.branch?.includes('nhánh'));
+    const isChainMerge = isMerge && Boolean(ga.branch?.includes("→"));
+    const isMultiMerge = isMerge && Boolean(ga.branch?.includes("nhánh"));
     const isChainOrMultiMerge = isChainMerge || isMultiMerge;
     const shortSha = ga.headSha ? ga.headSha.slice(0, 8) : null;
     const pushMainCount = ga.commitsAhead ?? 0;
@@ -201,24 +203,32 @@ export function PendingApprovalTray({
             />
             <span className="text-xs font-semibold text-high truncate">
               {isReleaseTag
-                ? `Xác nhận đóng & push release tag ${ga.tagName ?? ''}?`
+                ? `Xác nhận đóng & push release tag ${ga.tagName ?? ""}?`
                 : isChainMerge
                   ? `Xác nhận merge chuỗi vào ${ga.destination}?`
                   : isMultiMerge
-                    ? `Xác nhận merge ${ga.branch ?? ''} vào ${ga.destination}?`
+                    ? `Xác nhận merge ${ga.branch ?? ""} vào ${ga.destination}?`
                     : isMerge
-                      ? 'Xác nhận merge code vào base branch?'
+                      ? "Xác nhận merge code vào base branch?"
                       : isTargetBranchPush
                         ? `Xác nhận push ${ga.destination} lên remote?`
-                        : 'Xác nhận push nhánh lên remote?'}
+                        : "Xác nhận push nhánh lên remote?"}
             </span>
             <span className="rounded border border-brand/35 bg-brand/15 px-1.5 py-0.5 font-mono text-[10px] text-brand shrink-0">
               {isReleaseTag
-                ? 'create_release_tag'
+                ? "create_release_tag"
                 : isMerge
-                  ? 'merge_issue'
-                  : 'push_issue'}
+                  ? "merge_issue"
+                  : "push_issue"}
             </span>
+            {queueBadge && (
+              <span
+                data-testid="pending-git-queue-badge"
+                className="rounded border border-border bg-secondary px-1.5 py-0.5 font-mono text-[10px] text-normal shrink-0"
+              >
+                {queueBadge}
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             {onViewGitDiff && !isReleaseTag && (
@@ -236,26 +246,26 @@ export function PendingApprovalTray({
         <div className="flex flex-wrap items-center gap-1.5 pl-6 text-[11px]">
           <span className="rounded border border-border bg-secondary px-1.5 py-0.5 font-mono text-high">
             {isReleaseTag
-              ? (ga.repoName ?? 'repository')
-              : (ga.issueKey ?? 'ISSUE')}
+              ? (ga.repoName ?? "repository")
+              : (ga.issueKey ?? "ISSUE")}
           </span>
           <span
             className={cn(
-              'rounded border px-1.5 py-0.5 font-mono',
+              "rounded border px-1.5 py-0.5 font-mono",
               isChainOrMultiMerge
-                ? 'border-sky-500/35 bg-sky-500/10 text-sky-300'
+                ? "border-sky-500/35 bg-sky-500/10 text-sky-300"
                 : isTargetBranchPush || isReleaseTag
-                  ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
-                  : 'border-border bg-secondary text-normal'
+                  ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
+                  : "border-border bg-secondary text-normal",
             )}
           >
             {isReleaseTag
-              ? `${ga.destination} → origin (${ga.latestTag ? `${ga.latestTag} → ${ga.tagName ?? ''}` : (ga.tagName ?? '')})`
+              ? `${ga.destination} → origin (${ga.latestTag ? `${ga.latestTag} → ${ga.tagName ?? ""}` : (ga.tagName ?? "")})`
               : isMerge
-                ? `${ga.branch ?? ''} → ${ga.destination}`
+                ? `${ga.branch ?? ""} → ${ga.destination}`
                 : isTargetBranchPush
                   ? `target: ${ga.destination} → origin/${ga.destination}`
-                  : (ga.branch ?? '')}
+                  : (ga.branch ?? "")}
           </span>
           {shortSha && (
             <span className="rounded border border-border bg-secondary px-1.5 py-0.5 font-mono text-high">
@@ -283,17 +293,17 @@ export function PendingApprovalTray({
         <div className="flex flex-wrap items-center justify-between gap-2 pl-6">
           <span className="text-[11px] text-low">
             {isReleaseTag
-              ? `Bấm xác nhận sẽ ${ga.pushAfter && pushMainCount > 0 ? `đẩy ${ga.destination} và ` : ''}push tag ${ga.tagName ?? ''} lên remote.`
+              ? `Bấm xác nhận sẽ ${ga.pushAfter && pushMainCount > 0 ? `đẩy ${ga.destination} và ` : ""}push tag ${ga.tagName ?? ""} lên remote.`
               : shortSha
-                ? `Bấm xác nhận sẽ duyệt revision ${shortSha} và ${isMerge ? 'merge' : 'push'} ngay.`
-                : `Bấm xác nhận sẽ duyệt và ${isMerge ? 'merge' : 'push'} ngay.`}
+                ? `Bấm xác nhận sẽ duyệt revision ${shortSha} và ${isMerge ? "merge" : "push"} ngay.`
+                : `Bấm xác nhận sẽ duyệt và ${isMerge ? "merge" : "push"} ngay.`}
           </span>
           {isTimedOut ? (
             <span className="text-[11px] text-error">
-              {t('conversation.approvalTray.timedOut', {
+              {t("conversation.approvalTray.timedOut", {
                 defaultValue: isVietnamese
-                  ? 'Đã hết thời gian chờ duyệt'
-                  : 'Approval timed out',
+                  ? "Đã hết thời gian chờ duyệt"
+                  : "Approval timed out",
               })}
             </span>
           ) : (
@@ -304,8 +314,8 @@ export function PendingApprovalTray({
                 onClick={() => setIsDenyOpen((prev) => !prev)}
                 className="rounded-md border border-error/35 bg-error/10 px-2.5 py-1 text-xs font-medium text-error hover:bg-error/20 disabled:opacity-50 transition-colors"
               >
-                {t('conversation.approvalTray.denyToggle', {
-                  defaultValue: isVietnamese ? 'Từ chối…' : 'Deny…',
+                {t("conversation.approvalTray.denyToggle", {
+                  defaultValue: isVietnamese ? "Từ chối…" : "Deny…",
                 })}
               </button>
               <button
@@ -320,10 +330,10 @@ export function PendingApprovalTray({
                   <CheckIcon className="size-3.5" weight="bold" />
                 )}
                 {isReleaseTag
-                  ? 'Xác nhận & Push Tag'
+                  ? "Xác nhận & Push Tag"
                   : isMerge
-                    ? 'Xác nhận & Merge'
-                    : 'Xác nhận & Push'}
+                    ? "Xác nhận & Merge"
+                    : "Xác nhận & Push"}
               </button>
             </div>
           )}
@@ -334,7 +344,7 @@ export function PendingApprovalTray({
     );
   }
 
-  if (kind === 'plan') {
+  if (kind === "plan") {
     return (
       <div
         data-testid="pending-approval-tray"
@@ -365,8 +375,8 @@ export function PendingApprovalTray({
                 >
                   <ArrowUpRightIcon className="size-3" />
                   <span>
-                    {t('conversation.approvalTray.jumpTimeline', {
-                      defaultValue: 'Timeline',
+                    {t("conversation.approvalTray.jumpTimeline", {
+                      defaultValue: "Timeline",
                     })}
                   </span>
                 </button>
@@ -377,8 +387,8 @@ export function PendingApprovalTray({
                   onClick={onOpenWorkbench}
                   className="shrink-0 rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-200 transition-colors hover:bg-amber-500/25"
                 >
-                  {t('conversation.approvalTray.openWorkbench', {
-                    defaultValue: 'Workbench →',
+                  {t("conversation.approvalTray.openWorkbench", {
+                    defaultValue: "Workbench →",
                   })}
                 </button>
               )}
@@ -388,10 +398,10 @@ export function PendingApprovalTray({
         <div className="mt-2 flex flex-wrap items-center justify-end gap-1.5">
           {isTimedOut ? (
             <span className="text-[11px] text-error">
-              {t('conversation.approvalTray.timedOut', {
+              {t("conversation.approvalTray.timedOut", {
                 defaultValue: isVietnamese
-                  ? 'Đã hết thời gian chờ duyệt'
-                  : 'Approval timed out',
+                  ? "Đã hết thời gian chờ duyệt"
+                  : "Approval timed out",
               })}
             </span>
           ) : (
@@ -403,7 +413,7 @@ export function PendingApprovalTray({
                 className="inline-flex items-center gap-1 rounded border border-error/35 bg-error/10 px-2.5 py-1 text-xs font-medium text-error transition-colors hover:bg-error/20 disabled:opacity-50"
               >
                 <PencilSimpleIcon className="size-3" />
-                <span>{t('conversation.actions.requestChanges')}</span>
+                <span>{t("conversation.actions.requestChanges")}</span>
               </button>
               <button
                 type="button"
@@ -417,10 +427,10 @@ export function PendingApprovalTray({
                   <CheckIcon className="size-3.5" weight="bold" />
                 )}
                 <span>
-                  {t('conversation.approvalTray.approvePlan', {
+                  {t("conversation.approvalTray.approvePlan", {
                     defaultValue: isVietnamese
-                      ? 'Duyệt & Thực thi'
-                      : 'Approve & Execute',
+                      ? "Duyệt & Thực thi"
+                      : "Approve & Execute",
                   })}
                 </span>
               </button>
@@ -445,8 +455,8 @@ export function PendingApprovalTray({
             weight="fill"
           />
           <span className="shrink-0 font-medium text-normal">
-            {t('conversation.approvalTray.toolPrompt', {
-              defaultValue: isVietnamese ? 'Cho phép chạy' : 'Allow tool',
+            {t("conversation.approvalTray.toolPrompt", {
+              defaultValue: isVietnamese ? "Cho phép chạy" : "Allow tool",
             })}
           </span>
           <code className="truncate rounded border border-border bg-secondary px-1.5 py-0.5 font-mono text-[11px] font-semibold text-high">
@@ -461,8 +471,8 @@ export function PendingApprovalTray({
           >
             <ArrowUpRightIcon className="size-3" />
             <span>
-              {t('conversation.approvalTray.jumpTimeline', {
-                defaultValue: 'Timeline',
+              {t("conversation.approvalTray.jumpTimeline", {
+                defaultValue: "Timeline",
               })}
             </span>
           </button>
@@ -480,10 +490,10 @@ export function PendingApprovalTray({
       <div className="mt-2 flex flex-wrap items-center justify-end gap-1.5">
         {isTimedOut ? (
           <span className="text-[11px] text-error">
-            {t('conversation.approvalTray.timedOut', {
+            {t("conversation.approvalTray.timedOut", {
               defaultValue: isVietnamese
-                ? 'Đã hết thời gian chờ duyệt'
-                : 'Approval timed out',
+                ? "Đã hết thời gian chờ duyệt"
+                : "Approval timed out",
             })}
           </span>
         ) : (
@@ -496,10 +506,10 @@ export function PendingApprovalTray({
             >
               <XIcon className="size-3" weight="bold" />
               <span>
-                {t('conversation.approvalTray.denyAndSteerToggle', {
+                {t("conversation.approvalTray.denyAndSteerToggle", {
                   defaultValue: isVietnamese
-                    ? 'Từ chối / Lái lại…'
-                    : 'Deny / Steer…',
+                    ? "Từ chối / Lái lại…"
+                    : "Deny / Steer…",
                 })}
               </span>
             </button>
@@ -508,10 +518,10 @@ export function PendingApprovalTray({
                 type="button"
                 disabled={isSubmitting}
                 onClick={onApproveSession}
-                title={t('conversation.actions.approveSession')}
+                title={t("conversation.actions.approveSession")}
                 className="rounded border border-border bg-primary px-2 py-1 text-xs font-medium text-normal transition-colors hover:text-high disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {t('conversation.actions.approveSession')}
+                {t("conversation.actions.approveSession")}
               </button>
             )}
             <button
@@ -525,7 +535,7 @@ export function PendingApprovalTray({
               ) : (
                 <CheckIcon className="size-3.5" weight="bold" />
               )}
-              <span>{t('conversation.actions.approve')}</span>
+              <span>{t("conversation.actions.approve")}</span>
             </button>
           </>
         )}

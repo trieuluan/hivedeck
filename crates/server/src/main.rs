@@ -204,6 +204,17 @@ async fn main() -> Result<(), HiveKanbanError> {
         deployment.config().read().await.nine_router.clone(),
     );
 
+    // ADR-055: recover any persistent git confirmations interrupted while executing.
+    match db::models::pending_git_confirmation::PendingGitConfirmation::recover_interrupted_executing(
+        &deployment.db().pool,
+    )
+    .await
+    {
+        Ok(0) => {}
+        Ok(n) => tracing::warn!("Recovered {n} interrupted executing git confirmation(s)"),
+        Err(e) => tracing::warn!("Failed to recover interrupted git confirmations: {e}"),
+    }
+
     // ADR-050: start the backend session wake-up scheduler.
     server::wakeup_scheduler::spawn(deployment.clone(), shutdown_token.clone());
 

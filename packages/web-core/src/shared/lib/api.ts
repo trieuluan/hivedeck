@@ -137,6 +137,7 @@ import {
   ScheduleWakeupRequest,
   SessionWakeupsResponse,
   CancelWakeupsResponse,
+  PendingGitConfirmation,
 } from 'shared/types';
 import type { WorkspaceWithSession } from '@/shared/types/attempt';
 import type { Issue as RemoteIssue } from 'shared/remote-types';
@@ -2422,5 +2423,48 @@ export const wakeupsApi = {
       }
     );
     return handleApiResponse<CancelWakeupsResponse>(response);
+  },
+};
+
+export interface GitConfirmationActionResult {
+  confirmation_id: string;
+  status: string;
+  message: string;
+}
+
+export const gitConfirmationsApi = {
+  listByCaptain: async (
+    captainWorkspaceId: string
+  ): Promise<PendingGitConfirmation[]> => {
+    const response = await makeRequest(
+      `/api/git-confirmations?captain_workspace_id=${encodeURIComponent(captainWorkspaceId)}`
+    );
+    return handleApiResponse<PendingGitConfirmation[]>(response);
+  },
+
+  confirm: async (
+    confirmationId: string
+  ): Promise<GitConfirmationActionResult> => {
+    const response = await makeRequest(
+      `/api/git-confirmations/${encodeURIComponent(confirmationId)}/confirm`,
+      {
+        method: 'POST',
+      }
+    );
+    return handleApiResponse<GitConfirmationActionResult>(response);
+  },
+
+  deny: async (
+    confirmationId: string,
+    reason?: string
+  ): Promise<GitConfirmationActionResult> => {
+    const response = await makeRequest(
+      `/api/git-confirmations/${encodeURIComponent(confirmationId)}/deny`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ reason }),
+      }
+    );
+    return handleApiResponse<GitConfirmationActionResult>(response);
   },
 };

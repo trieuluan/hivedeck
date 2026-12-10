@@ -213,6 +213,11 @@ struct IssueDetails {
     )]
     #[serde(skip_serializing_if = "Option::is_none")]
     plan_workflow: Option<serde_json::Value>,
+    #[schemars(
+        description = "Pending persistent zero-timeout git confirmation awaiting owner approval in chat (`id`, `action_kind`, `expected_head_sha`, `status`, `created_at`), omitted when none"
+    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pending_git_confirmation: Option<serde_json::Value>,
     #[schemars(description = "When the issue was created")]
     created_at: String,
     #[schemars(description = "When the issue was last updated")]
@@ -417,21 +422,6 @@ struct McpIssueGitRequest {
     )]
     #[serde(default)]
     push_target: Option<bool>,
-}
-
-#[derive(Debug, Serialize, schemars::JsonSchema)]
-struct McpIssueGitResponse {
-    #[schemars(description = "The workspace ID that was acted on")]
-    workspace_id: String,
-    #[schemars(description = "The repository ID that was acted on")]
-    repo_id: String,
-    #[schemars(description = "Whether the action succeeded")]
-    success: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(
-        description = "For push_issue, which target was pushed ('workspace' or 'target_branch')"
-    )]
-    target: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -1210,7 +1200,7 @@ impl McpServer {
     }
 
     #[tool(
-        description = "Merge the linked workspace branch (or stacked chain) for an issue into its target branch. IMPORTANT: if the user asks to merge AND push main/target branch (e.g. 'merge and push main'), pass push_target=true in this single call instead of calling merge_issue followed by push_issue. Supports optional workspace_id, workspace_ids, and mode ('to_root' | 'to_parent')."
+        description = "Merge the linked workspace branch (or stacked chain) for an issue into its target branch. When unapproved or pushing, posts a persistent zero-timeout confirmation card in chat and returns `status: \"awaiting_owner_confirmation\"` immediately (do NOT retry or poll). IMPORTANT: if the user asks to merge AND push main/target branch (e.g. 'merge and push main'), pass push_target=true in this single call instead of calling merge_issue followed by push_issue. Supports optional workspace_id, workspace_ids, and mode ('to_root' | 'to_parent')."
     )]
     async fn merge_issue(
         &self,
@@ -1240,7 +1230,8 @@ impl McpServer {
             }
         }
 
-        if use_ship {
+        let url = self.url("/api/git-confirmations/request");
+        let payload = if use_ship {
             let ids = if let Some(list) = workspace_ids.filter(|v| !v.is_empty()) {
                 list
             } else {
@@ -1249,50 +1240,43 @@ impl McpServer {
                     Err(e) => return Ok(McpServer::tool_error(e)),
                 }
             };
-            let url = self.url(&format!("/api/issues/{issue_id}/ship"));
-            let payload = serde_json::json!({
-                "workspaceIds": ids,
-                "mode": mode.as_deref().unwrap_or("to_root"),
-                "push": push_target.unwrap_or(false),
-                "archiveUnselected": false,
-                "awaitApproval": true,
-            });
-            if let Err(e) = self
-                .send_empty_json(self.client.post(&url).json(&payload))
-                .await
-            {
-                return Ok(McpServer::tool_error(e));
-            }
-            return McpServer::success(&McpIssueGitResponse {
-                workspace_id: ids[0].to_string(),
-                repo_id: repo_id.to_string(),
-                success: true,
-                target: None,
-            });
-        }
-
-        let workspace_id = match self.linked_workspace_id(issue_id, workspace_id).await {
-            Ok(id) => id,
-            Err(e) => return Ok(McpServer::tool_error(e)),
+            serde_json::json!({
+                "kind": "ship_issue",
+                "issue_id": issue_id,
+                "repo_id": repo_id,
+                "captain_workspace_id": self.default_workspace_id,
+                "request": {
+                    "workspaceIds": ids,
+                    "mode": mode.as_deref().unwrap_or("to_root"),
+                    "push": push_target.unwrap_or(false),
+                    "archiveUnselected": false,
+                    "awaitApproval": false,
+                },
+            })
+        } else {
+            let workspace_id = match self.linked_workspace_id(issue_id, workspace_id).await {
+                Ok(id) => id,
+                Err(e) => return Ok(McpServer::tool_error(e)),
+            };
+            serde_json::json!({
+                "kind": "merge_workspace",
+                "issue_id": issue_id,
+                "workspace_id": workspace_id,
+                "repo_id": repo_id,
+                "captain_workspace_id": self.default_workspace_id,
+            })
         };
-        let url = self.url(&format!("/api/workspaces/{}/git/merge", workspace_id));
-        let payload = serde_json::json!({ "repo_id": repo_id, "await_approval": true });
-        if let Err(e) = self
-            .send_empty_json(self.client.post(&url).json(&payload))
-            .await
-        {
-            return Ok(McpServer::tool_error(e));
-        }
-        McpServer::success(&McpIssueGitResponse {
-            workspace_id: workspace_id.to_string(),
-            repo_id: repo_id.to_string(),
-            success: true,
-            target: None,
-        })
+
+        let result: serde_json::Value =
+            match self.send_json(self.client.post(&url).json(&payload)).await {
+                Ok(v) => v,
+                Err(e) => return Ok(McpServer::tool_error(e)),
+            };
+        McpServer::success(&result)
     }
 
     #[tool(
-        description = "Push a branch for an issue to its remote. IMPORTANT: pass target='target_branch' when the user asks to push main/master/base branch; target='workspace' (default) only pushes the workspace branch. Use force=true only when the remote has moved."
+        description = "Push a branch for an issue to its remote. Posts a persistent zero-timeout confirmation card in chat and returns `status: \"awaiting_owner_confirmation\"` immediately (do NOT retry or poll). IMPORTANT: pass target='target_branch' when the user asks to push main/master/base branch; target='workspace' (default) only pushes the workspace branch. Use force=true only when the remote has moved."
     )]
     async fn push_issue(
         &self,
@@ -1319,29 +1303,22 @@ impl McpServer {
             }
             _ => "workspace",
         };
-        let segment = if force.unwrap_or(false) {
-            "push/force"
-        } else {
-            "push"
-        };
-        let url = self.url(&format!("/api/workspaces/{}/git/{}", workspace_id, segment));
+        let url = self.url("/api/git-confirmations/request");
         let payload = serde_json::json!({
+            "kind": "push_workspace",
+            "issue_id": issue_id,
+            "workspace_id": workspace_id,
             "repo_id": repo_id,
-            "await_approval": true,
+            "force": force.unwrap_or(false),
             "target": normalized_target,
+            "captain_workspace_id": self.default_workspace_id,
         });
-        if let Err(e) = self
-            .send_empty_json(self.client.post(&url).json(&payload))
-            .await
-        {
-            return Ok(McpServer::tool_error(e));
-        }
-        McpServer::success(&McpIssueGitResponse {
-            workspace_id: workspace_id.to_string(),
-            repo_id: repo_id.to_string(),
-            success: true,
-            target: Some(normalized_target.to_string()),
-        })
+        let result: serde_json::Value =
+            match self.send_json(self.client.post(&url).json(&payload)).await {
+                Ok(v) => v,
+                Err(e) => return Ok(McpServer::tool_error(e)),
+            };
+        McpServer::success(&result)
     }
 
     #[tool(description = "List allowed issue priority values.")]
@@ -1450,6 +1427,7 @@ impl McpServer {
             .await;
 
         let sub_issues = self.fetch_sub_issues(issue.project_id, issue.id).await;
+        let pending_git_confirmation = self.fetch_pending_git_confirmation(issue.id).await;
 
         IssueDetails {
             id: issue.id.to_string(),
@@ -1474,6 +1452,7 @@ impl McpServer {
             approval_scope: issue.approval_scope.clone(),
             approval_at: issue.approval_at.map(|date| date.to_rfc3339()),
             plan_workflow: issue.extension_metadata.get("plan_workflow").cloned(),
+            pending_git_confirmation,
             created_at: issue.created_at.to_rfc3339(),
             updated_at: issue.updated_at.to_rfc3339(),
             pull_requests: pull_requests
@@ -1491,6 +1470,19 @@ impl McpServer {
             relationships,
             sub_issues,
         }
+    }
+
+    async fn fetch_pending_git_confirmation(&self, issue_id: Uuid) -> Option<serde_json::Value> {
+        let url = self.url(&format!("/api/git-confirmations/issue/{issue_id}"));
+        let value: serde_json::Value = self.send_json(self.client.get(&url)).await.ok()?;
+        let obj = value.as_object()?;
+        Some(serde_json::json!({
+            "id": obj.get("id").cloned(),
+            "action_kind": obj.get("action_kind").cloned(),
+            "expected_head_sha": obj.get("expected_head_sha").cloned(),
+            "status": obj.get("status").cloned(),
+            "created_at": obj.get("created_at").cloned(),
+        }))
     }
 
     async fn fetch_pull_requests(&self, issue_id: Uuid) -> ListPullRequestsResponse {
@@ -2275,6 +2267,7 @@ mod tests {
             approval_scope: None,
             approval_at: None,
             plan_workflow: None,
+            pending_git_confirmation: None,
             created_at: issue.created_at.to_rfc3339(),
             updated_at: issue.updated_at.to_rfc3339(),
             pull_requests: Vec::new(),

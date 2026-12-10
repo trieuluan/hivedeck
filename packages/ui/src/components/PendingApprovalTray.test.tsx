@@ -1,12 +1,12 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PendingApprovalTray } from './PendingApprovalTray';
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { PendingApprovalTray } from "./PendingApprovalTray";
 
-vi.mock('react-i18next', () => ({
+vi.mock("react-i18next", () => ({
   useTranslation: () => ({
     t: (key: string, opts?: { defaultValue?: string }) =>
       opts?.defaultValue ?? key,
-    i18n: { language: 'en', resolvedLanguage: 'en' },
+    i18n: { language: "en", resolvedLanguage: "en" },
   }),
 }));
 
@@ -14,8 +14,8 @@ afterEach(() => {
   cleanup();
 });
 
-describe('PendingApprovalTray', () => {
-  it('renders tool title, summary, jump-to-timeline, and approval actions', () => {
+describe("PendingApprovalTray", () => {
+  it("renders tool title, summary, jump-to-timeline, and approval actions", () => {
     const onApprove = vi.fn();
     const onApproveSession = vi.fn();
     const onJumpToTimeline = vi.fn();
@@ -33,27 +33,27 @@ describe('PendingApprovalTray', () => {
         onApproveSession={onApproveSession}
         onDeny={onDeny}
         onJumpToTimeline={onJumpToTimeline}
-      />
+      />,
     );
 
-    expect(screen.getByText('Bash')).toBeTruthy();
-    const subjectEl = screen.getByTestId('pending-approval-subject');
-    expect(subjectEl.textContent).toBe('cargo test -p server');
-    expect(subjectEl.className).toContain('block');
-    expect(subjectEl.className).toContain('w-full');
-    expect(subjectEl.className).toContain('truncate');
+    expect(screen.getByText("Bash")).toBeTruthy();
+    const subjectEl = screen.getByTestId("pending-approval-subject");
+    expect(subjectEl.textContent).toBe("cargo test -p server");
+    expect(subjectEl.className).toContain("block");
+    expect(subjectEl.className).toContain("w-full");
+    expect(subjectEl.className).toContain("truncate");
 
-    fireEvent.click(screen.getByText('Timeline'));
+    fireEvent.click(screen.getByText("Timeline"));
     expect(onJumpToTimeline).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByText('conversation.actions.approveSession'));
+    fireEvent.click(screen.getByText("conversation.actions.approveSession"));
     expect(onApproveSession).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByText('conversation.actions.approve'));
+    fireEvent.click(screen.getByText("conversation.actions.approve"));
     expect(onApprove).toHaveBeenCalledTimes(1);
   });
 
-  it('handles inline deny & steer flow with Enter, Escape, and empty Deny now', () => {
+  it("handles inline deny & steer flow with Enter, Escape, and empty Deny now", () => {
     const onDeny = vi.fn();
     render(
       <PendingApprovalTray
@@ -65,33 +65,33 @@ describe('PendingApprovalTray', () => {
         isTimedOut={false}
         onApprove={vi.fn()}
         onDeny={onDeny}
-      />
+      />,
     );
 
-    fireEvent.click(screen.getByText('Deny / Steer…'));
-    fireEvent.click(screen.getByText('Deny now'));
+    fireEvent.click(screen.getByText("Deny / Steer…"));
+    fireEvent.click(screen.getByText("Deny now"));
     expect(onDeny).toHaveBeenLastCalledWith(undefined);
 
     const textarea = screen.getByPlaceholderText(
-      'Optional reason or new direction for the agent (Enter to send)…'
+      "Optional reason or new direction for the agent (Enter to send)…",
     );
     fireEvent.change(textarea, {
-      target: { value: 'Run only services crate' },
+      target: { value: "Run only services crate" },
     });
-    expect(screen.getByText('Deny & Steer')).toBeTruthy();
+    expect(screen.getByText("Deny & Steer")).toBeTruthy();
 
-    fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: false });
-    expect(onDeny).toHaveBeenLastCalledWith('Run only services crate');
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    expect(onDeny).toHaveBeenLastCalledWith("Run only services crate");
 
-    fireEvent.keyDown(textarea, { key: 'Escape' });
+    fireEvent.keyDown(textarea, { key: "Escape" });
     expect(
       screen.queryByPlaceholderText(
-        'Optional reason or new direction for the agent (Enter to send)…'
-      )
+        "Optional reason or new direction for the agent (Enter to send)…",
+      ),
     ).toBeNull();
   });
 
-  it('opens and appends externalFeedbackDraft in plan approval mode', () => {
+  it("opens and appends externalFeedbackDraft in plan approval mode", () => {
     const onDeny = vi.fn();
     render(
       <PendingApprovalTray
@@ -108,17 +108,54 @@ describe('PendingApprovalTray', () => {
         onApprove={vi.fn()}
         onDeny={onDeny}
         onOpenWorkbench={vi.fn()}
-      />
+      />,
     );
 
     const textarea = screen.getByPlaceholderText(
-      'Describe what to revise in the plan (Enter to send)…'
+      "Describe what to revise in the plan (Enter to send)…",
     ) as HTMLTextAreaElement;
     expect(textarea.value).toContain('> Góp ý mục "Pha 2":');
 
-    fireEvent.click(screen.getByText('conversation.actions.submitFeedback'));
+    fireEvent.click(screen.getByText("conversation.actions.submitFeedback"));
     expect(onDeny).toHaveBeenCalledWith(
-      '> Góp ý mục "Pha 2":\nGiữ nguyên API cũ'
+      '> Góp ý mục "Pha 2":\nGiữ nguyên API cũ',
     );
+  });
+
+  it("renders persistent git confirmation with queueBadge and non-timeout actions", () => {
+    const onApprove = vi.fn();
+    const onViewGitDiff = vi.fn();
+    render(
+      <PendingApprovalTray
+        approvalId="git-1"
+        kind="git"
+        toolTitle="merge_issue"
+        queueBadge="1/3"
+        gitAction={{
+          action: "merge",
+          issueId: "iss-1",
+          issueKey: "HK-55",
+          workspaceId: "ws-1",
+          branch: "hk/55-branch",
+          destination: "main",
+          headSha: "abc123456789",
+          pushAfter: true,
+        }}
+        isSubmitting={false}
+        isTimedOut={false}
+        onApprove={onApprove}
+        onDeny={vi.fn()}
+        onViewGitDiff={onViewGitDiff}
+      />,
+    );
+
+    expect(screen.getByTestId("pending-git-queue-badge").textContent).toBe(
+      "1/3",
+    );
+    expect(screen.getByText("HK-55")).toBeTruthy();
+    fireEvent.click(screen.getByText("Xem diff"));
+    expect(onViewGitDiff).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByText("Xác nhận & Merge"));
+    expect(onApprove).toHaveBeenCalledTimes(1);
   });
 });

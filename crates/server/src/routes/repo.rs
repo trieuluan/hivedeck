@@ -13,15 +13,11 @@ use git::{GitBranch, GitCli, GitRemote, ReleaseBranchSnapshot};
 use git_host::{GitHostError, GitHostProvider, GitHostService, ProviderKind, PullRequestDetail};
 use serde::{Deserialize, Serialize};
 use services::services::{
-    approvals::ApprovalDetails,
     file_search::SearchQuery,
     repo::{InspectFolderResult, RegisterRepoMode},
 };
 use ts_rs::TS;
-use utils::{
-    approvals::{APPROVAL_TIMEOUT_SECONDS, ApprovalOutcome, ApprovalRequest},
-    response::ApiResponse,
-};
+use utils::response::ApiResponse;
 use uuid::Uuid;
 
 use crate::{DeploymentImpl, error::ApiError};
@@ -452,28 +448,6 @@ async fn find_unmerged_review_issues(
     .await
 }
 
-async fn find_running_orchestrator_execution_for_project(
-    pool: &sqlx::SqlitePool,
-    project_id: Option<Uuid>,
-) -> Result<Option<Uuid>, sqlx::Error> {
-    sqlx::query_scalar::<_, Uuid>(
-        r#"SELECT ep.id
-           FROM execution_processes ep
-           JOIN sessions s ON s.id = ep.session_id
-           JOIN workspaces w ON w.id = s.workspace_id
-           WHERE w.kind = 'orchestrator'
-             AND w.archived = FALSE
-             AND ep.status = 'running'
-             AND ep.run_reason = 'codingagent'
-           ORDER BY CASE WHEN w.captain_project_id = ? THEN 0 ELSE 1 END,
-                    ep.started_at DESC
-           LIMIT 1"#,
-    )
-    .bind(project_id)
-    .fetch_optional(pool)
-    .await
-}
-
 fn build_release_tag_warning(
     snapshot: &ReleaseBranchSnapshot,
     tag_name: &str,
@@ -585,11 +559,21 @@ pub async fn get_repo_release_preflight(
     })))
 }
 
-pub async fn create_repo_release_tag(
-    State(deployment): State<DeploymentImpl>,
-    Path(repo_id): Path<Uuid>,
-    ResponseJson(payload): ResponseJson<CreateReleaseTagRequest>,
-) -> Result<ResponseJson<ApiResponse<CreateReleaseTagResponse>>, ApiError> {
+pub(crate) struct ReleaseTagPreflightData {
+    pub repo: Repo,
+    pub repo_label: String,
+    pub tag_name: String,
+    pub annotation_msg: String,
+    pub snapshot: ReleaseBranchSnapshot,
+    pub warning: Option<String>,
+    pub push_after: bool,
+}
+
+pub(crate) async fn preflight_release_tag(
+    deployment: &DeploymentImpl,
+    repo_id: Uuid,
+    payload: &CreateReleaseTagRequest,
+) -> Result<ReleaseTagPreflightData, ApiError> {
     let repo = deployment
         .repo()
         .get_by_id(&deployment.db().pool, repo_id)
@@ -670,103 +654,88 @@ pub async fn create_repo_release_tag(
         repo.display_name.clone()
     };
 
-    if payload.await_approval {
-        let Some(exec_id) = find_running_orchestrator_execution_for_project(
-            &deployment.db().pool,
-            payload.project_id,
-        )
-        .await?
-        else {
-            return Err(ApiError::BadRequest(
-                "no active orchestrator execution to request approval".into(),
-            ));
-        };
+    let unmerged_review_issues =
+        find_unmerged_review_issues(&deployment.db().pool, payload.project_id).await?;
+    let warning = build_release_tag_warning(&snapshot, &tag_name, &unmerged_review_issues);
+    let push_after = payload.push_target_branch && snapshot.commits_ahead > 0;
 
-        let unmerged_review_issues =
-            find_unmerged_review_issues(&deployment.db().pool, payload.project_id).await?;
-        let warning = build_release_tag_warning(&snapshot, &tag_name, &unmerged_review_issues);
-        let push_after = payload.push_target_branch && snapshot.commits_ahead > 0;
+    Ok(ReleaseTagPreflightData {
+        repo,
+        repo_label,
+        tag_name,
+        annotation_msg,
+        snapshot,
+        warning,
+        push_after,
+    })
+}
 
-        let summary = serde_json::json!({
-            "action": "release_tag",
-            "repo_id": repo.id.to_string(),
-            "repo_name": repo_label,
-            "project_id": payload.project_id.map(|id| id.to_string()),
-            "destination": snapshot.target_branch,
-            "head_sha": snapshot.head_oid,
-            "latest_tag": snapshot.latest_tag,
-            "tag_name": tag_name,
-            "message": annotation_msg,
-            "push_after": push_after,
-            "commits_ahead": snapshot.commits_ahead,
-            "warning": warning,
-        })
-        .to_string();
-
-        let request = ApprovalRequest::new_with_timeout(
-            "create_release_tag".to_string(),
-            exec_id,
-            APPROVAL_TIMEOUT_SECONDS - 60,
-        );
-        let outcome = deployment
-            .approvals()
-            .create_and_wait_with_details(request, ApprovalDetails::plan(None, Some(summary)))
-            .await
-            .map_err(|e| ApiError::BadRequest(format!("approval request failed: {e}")))?;
-
-        match outcome {
-            ApprovalOutcome::Approved { .. } => {}
-            ApprovalOutcome::Denied { reason } => {
-                return Err(ApiError::BadRequest(
-                    reason.unwrap_or_else(|| "release_tag denied by owner".into()),
-                ));
-            }
-            ApprovalOutcome::TimedOut => {
-                return Err(ApiError::BadRequest(
-                    "release_tag approval timed out".into(),
-                ));
-            }
-            ApprovalOutcome::Answered { .. } => {
-                return Err(ApiError::BadRequest("unexpected approval outcome".into()));
-            }
-        }
-
-        let latest_snapshot = deployment
-            .git()
-            .inspect_release_branch(&repo.path, repo.default_target_branch.as_deref())?;
-        if latest_snapshot.head_oid != snapshot.head_oid {
-            return Err(ApiError::BadRequest(format!(
-                "Target branch '{}' moved while waiting for approval (expected {}, now {})",
-                snapshot.target_branch, snapshot.head_oid, latest_snapshot.head_oid
-            )));
-        }
+pub(crate) async fn execute_release_tag_authorized(
+    deployment: &DeploymentImpl,
+    repo: &Repo,
+    tag_name: &str,
+    annotation_msg: &str,
+    expected_head_oid: &str,
+    push_target_branch: bool,
+) -> Result<CreateReleaseTagResponse, ApiError> {
+    let latest_snapshot = deployment
+        .git()
+        .inspect_release_branch(&repo.path, repo.default_target_branch.as_deref())?;
+    if latest_snapshot.head_oid != expected_head_oid {
+        return Err(ApiError::BadRequest(format!(
+            "Nhánh '{}' đã có commit mới trong lúc chờ xác nhận (dự kiến {}, hiện tại {}). Hãy kiểm tra lại hoặc từ chối để Captain tạo tag mới.",
+            latest_snapshot.target_branch, expected_head_oid, latest_snapshot.head_oid
+        )));
     }
 
     let mut pushed_target_branch = false;
-    if payload.push_target_branch && snapshot.commits_ahead > 0 {
+    if push_target_branch && latest_snapshot.commits_ahead > 0 {
         deployment
             .git()
-            .push_branch_ref(&repo.path, &snapshot.target_branch)?;
+            .push_branch_ref(&repo.path, &latest_snapshot.target_branch)?;
         pushed_target_branch = true;
     }
 
     let remote_name = deployment.git().create_and_push_release_tag(
         &repo.path,
-        &tag_name,
-        &snapshot.head_oid,
-        &annotation_msg,
+        tag_name,
+        expected_head_oid,
+        annotation_msg,
     )?;
 
-    Ok(ResponseJson(ApiResponse::success(
-        CreateReleaseTagResponse {
-            repo_id: repo.id,
-            tag_name,
-            target_branch: snapshot.target_branch,
-            head_oid: snapshot.head_oid,
-            pushed_target_branch,
-            remote_name,
-        },
-    )))
+    Ok(CreateReleaseTagResponse {
+        repo_id: repo.id,
+        tag_name: tag_name.to_string(),
+        target_branch: latest_snapshot.target_branch,
+        head_oid: expected_head_oid.to_string(),
+        pushed_target_branch,
+        remote_name,
+    })
+}
+
+pub async fn create_repo_release_tag(
+    State(deployment): State<DeploymentImpl>,
+    Path(repo_id): Path<Uuid>,
+    ResponseJson(payload): ResponseJson<CreateReleaseTagRequest>,
+) -> Result<ResponseJson<ApiResponse<CreateReleaseTagResponse>>, ApiError> {
+    if payload.await_approval {
+        return Err(ApiError::BadRequest(
+            "Use /api/git-confirmations/request for asynchronous owner confirmation".into(),
+        ));
+    }
+
+    let preflight = preflight_release_tag(&deployment, repo_id, &payload).await?;
+    let response = execute_release_tag_authorized(
+        &deployment,
+        &preflight.repo,
+        &preflight.tag_name,
+        &preflight.annotation_msg,
+        &preflight.snapshot.head_oid,
+        payload.push_target_branch,
+    )
+    .await?;
+
+    Ok(ResponseJson(ApiResponse::success(response)))
 }
 
 pub async fn delete_repo(

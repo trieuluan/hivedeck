@@ -9,6 +9,7 @@ pub mod issue_relationship;
 pub mod issue_workspace;
 pub mod kanban_tag;
 pub mod merge;
+pub mod pending_git_confirmation;
 pub mod project;
 pub mod project_memory;
 pub mod project_repo;

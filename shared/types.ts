@@ -671,6 +671,12 @@ export type CreateFollowUpAttempt = { prompt: string, executor_config: ExecutorC
 
 export type ResetProcessRequest = { process_id: string, force_when_dirty: boolean | null, perform_git_reset: boolean | null, };
 
+export type PendingGitActionKind = "ship_issue" | "merge_workspace" | "push_workspace" | "force_push_workspace" | "release_tag";
+
+export type PendingGitConfirmationStatus = "pending" | "executing" | "approved" | "denied" | "superseded" | "failed";
+
+export type PendingGitConfirmation = { id: string, project_id: string | null, captain_workspace_id: string, captain_session_id: string | null, issue_id: string | null, workspace_id: string | null, repo_id: string | null, action_kind: PendingGitActionKind, request_payload_json: string, summary_json: string, expected_head_sha: string | null, status: PendingGitConfirmationStatus, error: string | null, created_at: string, resolved_at: string | null, };
+
 export type ChangeTargetBranchRequest = { repo_id: string, new_target_branch: string, };
 
 export type ChangeTargetBranchResponse = { repo_id: string, new_target_branch: string, status: [number, number], };

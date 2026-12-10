@@ -36,6 +36,7 @@ pub mod events;
 pub mod execution_processes;
 pub mod filesystem;
 pub mod frontend;
+pub mod git_confirmations;
 pub mod health;
 pub mod kanban;
 pub mod llm_proxy;
@@ -92,6 +93,7 @@ pub fn router(deployment: DeploymentImpl) -> IntoMakeService<Router> {
         .merge(speckit::router(&deployment))
         .merge(terminal::router())
         .merge(wakeups::router())
+        .merge(git_confirmations::router())
         .nest("/attachments", attachments::routes())
         .layer(ValidateRequestHeaderLayer::custom(
             middleware::validate_origin,

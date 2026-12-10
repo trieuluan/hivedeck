@@ -78,7 +78,7 @@ pub fn format_wakeup_prompt(wakeup: &SessionWakeup, now: DateTime<Utc>) -> Strin
     )
 }
 
-async fn resolve_session_executor_config(
+pub(crate) async fn resolve_session_executor_config(
     pool: &sqlx::SqlitePool,
     session: &Session,
     workspace: &Workspace,

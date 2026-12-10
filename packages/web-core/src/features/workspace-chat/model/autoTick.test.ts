@@ -1,14 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
   AUTO_TICK_MARKER,
+  GIT_CONFIRMATION_MARKER,
   LEGACY_AUTO_TICK_MARKER,
   LEGACY_STARTUP_MARKER,
   SCHEDULED_WAKEUP_MARKER,
   STARTUP_MARKER,
   autoTickBody,
   isAutoTickMessage,
+  isGitConfirmationMessage,
   isScheduledWakeupMessage,
   isStartupTick,
+  parseGitConfirmationSummary,
   parseScheduledWakeupSummary,
 } from './autoTick';
 
@@ -69,5 +72,19 @@ describe('isScheduledWakeupMessage', () => {
     expect(parsed.reason).toBe('Measure 07:30 candle cursor');
     expect(parsed.targetTime).toBeTruthy();
     expect(parsed.body).not.toContain(SCHEDULED_WAKEUP_MARKER);
+  });
+});
+
+describe('isGitConfirmationMessage', () => {
+  it('recognises persistent git confirmation system notifications', () => {
+    const msg = `${GIT_CONFIRMATION_MARKER}\n[Git Confirmation Executed] ✓ Owner confirmed and executed merge for HK-12.\nThe git action has already been completed.`;
+    expect(isGitConfirmationMessage(msg)).toBe(true);
+    expect(isGitConfirmationMessage('merge HK-12 now')).toBe(false);
+
+    const parsed = parseGitConfirmationSummary(msg);
+    expect(parsed.headline).toBe(
+      '✓ Owner confirmed and executed merge for HK-12.'
+    );
+    expect(parsed.body).not.toContain(GIT_CONFIRMATION_MARKER);
   });
 });

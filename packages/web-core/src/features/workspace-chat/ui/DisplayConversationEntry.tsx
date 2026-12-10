@@ -83,8 +83,10 @@ import {
 import {
   autoTickBody,
   isAutoTickMessage,
+  isGitConfirmationMessage,
   isScheduledWakeupMessage,
   isStartupTick,
+  parseGitConfirmationSummary,
   parseScheduledWakeupSummary,
 } from '../model/autoTick';
 import { useAppNavigation } from '@/shared/hooks/useAppNavigation';
@@ -1580,6 +1582,22 @@ function UserMessageEntry({
       <ChatSystemMessage
         content={
           tickExpanded ? `${summaryLabel}\n\n${parsed.body}` : summaryLabel
+        }
+        expanded={tickExpanded}
+        onToggle={toggleTick}
+      />
+    );
+  }
+
+  // Persistent git confirmation outcomes (ADR-055): compact system divider.
+  if (isGitConfirmationMessage(content)) {
+    const parsed = parseGitConfirmationSummary(content);
+    return (
+      <ChatSystemMessage
+        content={
+          tickExpanded
+            ? `${parsed.headline}\n\n${parsed.body}`
+            : parsed.headline
         }
         expanded={tickExpanded}
         onToggle={toggleTick}

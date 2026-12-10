@@ -453,6 +453,15 @@ impl Approvals {
             .filter(|info| info.execution_process_id == execution_process_id)
             .collect()
     }
+
+    /// Returns true if `execution_process_id` currently has at least one pending
+    /// approval parked in the store (including MCP or headed PreToolUse waits
+    /// that do not emit `ToolStatus::PendingApproval` in `MsgStore`).
+    pub fn has_pending_for_process(&self, execution_process_id: Uuid) -> bool {
+        self.pending
+            .iter()
+            .any(|entry| entry.value().execution_process_id == execution_process_id)
+    }
 }
 
 #[cfg(test)]
@@ -574,5 +583,50 @@ mod tests {
         let outcome = task.await.unwrap().unwrap();
         assert!(matches!(outcome, ApprovalOutcome::Denied { .. }));
         assert_eq!(approvals.pending_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn has_pending_for_process_tracks_pending_entries() {
+        let approvals = Approvals::new();
+        let exec = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        assert!(!approvals.has_pending_for_process(exec));
+
+        let request = ApprovalRequest::new("merge_issue".to_string(), exec);
+        let id = request.id.clone();
+
+        let task = {
+            let approvals = approvals.clone();
+            tokio::spawn(async move { approvals.create_and_wait(request, false).await })
+        };
+
+        wait_until_pending(&approvals).await;
+        assert!(approvals.has_pending_for_process(exec));
+        assert!(!approvals.has_pending_for_process(other));
+
+        approvals
+            .respond(
+                &id,
+                ApprovalResponse {
+                    execution_process_id: exec,
+                    status: ApprovalOutcome::approved(),
+                },
+            )
+            .await
+            .unwrap();
+        let _ = task.await.unwrap().unwrap();
+        assert!(!approvals.has_pending_for_process(exec));
+
+        // Also verifies cancel clears has_pending_for_process
+        let request2 = ApprovalRequest::new("Bash".to_string(), exec);
+        let task2 = {
+            let approvals = approvals.clone();
+            tokio::spawn(async move { approvals.create_and_wait(request2, false).await })
+        };
+        wait_until_pending(&approvals).await;
+        assert!(approvals.has_pending_for_process(exec));
+        approvals.cancel_for_execution_process(exec);
+        let _ = task2.await.unwrap().unwrap();
+        assert!(!approvals.has_pending_for_process(exec));
     }
 }
