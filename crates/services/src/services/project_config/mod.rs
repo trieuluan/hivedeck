@@ -210,6 +210,7 @@ async fn import_repo(pool: &SqlitePool, cfg: &RepoConfig) -> anyhow::Result<()> 
         dev_server_script: Some(cfg.dev_server_script.clone()),
         default_target_branch: Some(cfg.default_target_branch.clone()),
         default_working_dir: Some(cfg.default_working_dir.clone()),
+        ..Default::default()
     };
     Repo::update(pool, repo.id, &update)
         .await

@@ -182,6 +182,7 @@ pub(super) async fn execute_steer_for_session(
     session: &Session,
     data: DraftFollowUpData,
 ) -> Result<SteerDeliveryKind, ApiError> {
+    crate::captain_loop::record_prompt_turn_source(session.id, &data.message);
     let pool = &deployment.db().pool;
 
     if let Some(running_proc) =

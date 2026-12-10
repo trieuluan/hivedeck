@@ -620,6 +620,10 @@
           "noBranches": "No branches found",
           "loading": "Loading branches...",
           "useCurrent": "Use current branch"
+        },
+        "autoConfirmOwnerGitPush": {
+          "label": "Skip confirmation card for Captain push & release tags",
+          "helper": "When enabled, Captain executes push, merge+push, and release tag immediately during a direct owner chat turn instead of asking for confirmation again. Force-push and background auto-ticks still require confirmation."
         }
       },
       "scripts": {

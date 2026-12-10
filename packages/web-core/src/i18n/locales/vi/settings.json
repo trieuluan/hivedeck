@@ -620,6 +620,10 @@
           "noBranches": "Không tìm thấy branch",
           "loading": "Đang tải branch...",
           "useCurrent": "Dùng branch hiện tại"
+        },
+        "autoConfirmOwnerGitPush": {
+          "label": "Bỏ qua card xác nhận khi Captain push & gắn release tag",
+          "helper": "Khi bật, nếu bạn nhắn trực tiếp trong chat kêu Captain push, merge+push hoặc tạo release tag, thao tác sẽ chạy thẳng luôn thay vì hiện card hỏi lại. Force-push và các lượt chạy nền auto-tick vẫn bắt buộc xác nhận."
         }
       },
       "scripts": {

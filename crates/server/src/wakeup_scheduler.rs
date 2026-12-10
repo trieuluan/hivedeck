@@ -194,7 +194,8 @@ async fn try_fire_wakeup(
     let executor_config = resolve_session_executor_config(pool, &session, &workspace).await?;
     let prompt = format_wakeup_prompt(wakeup, now);
 
-    match run_follow_up(
+    let session_id = session.id;
+    let res = run_follow_up(
         deployment,
         session,
         workspace,
@@ -204,8 +205,9 @@ async fn try_fire_wakeup(
         None,
         None,
     )
-    .await
-    {
+    .await;
+    crate::captain_loop::clear_owner_chat_prompt(session_id);
+    match res {
         Ok(_) => {
             SessionWakeup::mark_fired(pool, wakeup.id, Utc::now()).await?;
             tracing::info!(

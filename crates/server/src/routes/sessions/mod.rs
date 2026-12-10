@@ -234,6 +234,8 @@ pub(crate) async fn run_follow_up(
 ) -> Result<ResponseJson<ApiResponse<FollowUpResponse>>, ApiError> {
     let pool = &deployment.db().pool;
 
+    crate::captain_loop::record_prompt_turn_source(session.id, &prompt);
+
     tracing::info!("{:?}", workspace);
 
     deployment

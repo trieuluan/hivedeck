@@ -51,6 +51,7 @@ interface RepoScriptsFormState {
   archive_script: string;
   copy_files: string;
   dev_server_script: string;
+  auto_confirm_owner_git_push: boolean;
 }
 
 function repoToFormState(repo: Repo): RepoScriptsFormState {
@@ -64,6 +65,7 @@ function repoToFormState(repo: Repo): RepoScriptsFormState {
     archive_script: repo.archive_script ?? '',
     copy_files: repo.copy_files ?? '',
     dev_server_script: repo.dev_server_script ?? '',
+    auto_confirm_owner_git_push: repo.auto_confirm_owner_git_push,
   };
 }
 
@@ -348,6 +350,7 @@ export function ReposSettingsSection({
         copy_files: draft.copy_files.trim() || null,
         parallel_setup_script: draft.parallel_setup_script,
         dev_server_script: draft.dev_server_script.trim() || null,
+        auto_confirm_owner_git_push: draft.auto_confirm_owner_git_push,
       };
 
       if (!machineClient) {
@@ -564,6 +567,18 @@ export function ReposSettingsSection({
                 }
               />
             </SettingsField>
+
+            <SettingsCheckbox
+              id="auto-confirm-owner-git-push"
+              label={t('settings.repos.general.autoConfirmOwnerGitPush.label')}
+              description={t(
+                'settings.repos.general.autoConfirmOwnerGitPush.helper'
+              )}
+              checked={draft.auto_confirm_owner_git_push}
+              onChange={(checked) =>
+                updateDraft({ auto_confirm_owner_git_push: checked })
+              }
+            />
 
             <div className="border-t border-primary pt-base mt-base">
               <div className="flex items-center justify-between">

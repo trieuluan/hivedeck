@@ -13,9 +13,11 @@ use db::models::{
         CreatePendingGitConfirmationInput, GIT_CONFIRMATION_MARKER, PendingGitActionKind,
         PendingGitConfirmation, PendingGitConfirmationStatus,
     },
+    repo::Repo,
     scratch::DraftFollowUpData,
     session::Session,
     workspace::Workspace,
+    workspace_repo::WorkspaceRepo,
 };
 use deployment::Deployment;
 use git::GitServiceError;
@@ -259,6 +261,29 @@ fn awaiting_owner_message() -> String {
     "Owner confirmation card posted in chat (no timeout). Do NOT retry or poll this tool, and do NOT move the card to Done yet. List it under Needs you and end your turn cleanly; HiveKanban will execute the git action directly and notify your session when the owner confirms or denies.".to_string()
 }
 
+async fn repo_auto_confirms_owner_git_push(
+    pool: &sqlx::SqlitePool,
+    repo_id: Option<Uuid>,
+    workspace_id: Option<Uuid>,
+) -> bool {
+    if let Some(id) = repo_id {
+        return Repo::find_by_id(pool, id)
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|r| r.auto_confirm_owner_git_push);
+    }
+    if let Some(ws_id) = workspace_id {
+        return WorkspaceRepo::find_repos_for_workspace(pool, ws_id)
+            .await
+            .ok()
+            .is_some_and(|repos| {
+                !repos.is_empty() && repos.iter().all(|r| r.auto_confirm_owner_git_push)
+            });
+    }
+    false
+}
+
 async fn request_git_confirmation(
     State(deployment): State<DeploymentImpl>,
     Json(payload): Json<RequestGitConfirmationPayload>,
@@ -280,10 +305,23 @@ async fn request_git_confirmation(
             let head_oid = preflight.primary_head_oid.clone();
             let ws_id = preflight.primary_ws.id;
 
-            // Fast-path: local-only ship whose HEAD already matches owner's revision approval.
-            if !request.push
-                && validate_issue_revision_approval(&issue, head_oid.as_deref()).is_ok()
-            {
+            // Fast-path: local-only ship whose HEAD already matches owner's revision approval
+            // OR when called during a direct owner chat turn (not background auto-tick).
+            let resolved_captain =
+                resolve_captain_target(pool, captain_workspace_id, Some(issue.project_id))
+                    .await
+                    .ok();
+            let revision_approved =
+                validate_issue_revision_approval(&issue, head_oid.as_deref()).is_ok();
+            let owner_chat_authorized = resolved_captain
+                .as_ref()
+                .and_then(|(_, sid)| *sid)
+                .is_some_and(crate::captain_loop::is_owner_chat_turn);
+            let can_fast_path_local = !request.push && (revision_approved || owner_chat_authorized);
+            let can_fast_path_push = request.push
+                && owner_chat_authorized
+                && repo_auto_confirms_owner_git_push(pool, repo_id, Some(ws_id)).await;
+            if can_fast_path_local || can_fast_path_push {
                 let api_resp =
                     execute_ship_issue_authorized(&deployment, &preflight, &request).await?;
                 if !api_resp.is_success() {
@@ -293,14 +331,28 @@ async fn request_git_confirmation(
                         .unwrap_or_else(|| "Ship workspace failed".to_string());
                     return Err(ApiError::BadRequest(err_msg));
                 }
-                if let Some(data) = api_resp.into_data()
-                    && let Some(failure) = &data.failed_at
-                {
-                    return Err(ApiError::BadRequest(format!(
-                        "Rebase conflict on {}: {}",
-                        failure.target_branch, failure.message
-                    )));
+                if let Some(data) = api_resp.into_data() {
+                    if let Some(failure) = &data.failed_at {
+                        return Err(ApiError::BadRequest(format!(
+                            "Rebase conflict on {}: {}",
+                            failure.target_branch, failure.message
+                        )));
+                    }
+                    if request.push && !data.pushed {
+                        let push_err = data
+                            .push_error
+                            .clone()
+                            .unwrap_or_else(|| "Push remote chưa hoàn tất".to_string());
+                        return Err(ApiError::BadRequest(push_err));
+                    }
                 }
+                let message = if request.push {
+                    "Ship/merge + push executed immediately (authorized by repo setting & owner's direct chat request)."
+                } else if revision_approved {
+                    "Ship/merge executed immediately using existing revision approval."
+                } else {
+                    "Ship/merge executed immediately (authorized by owner's direct chat request)."
+                };
                 return Ok(ResponseJson(ApiResponse::success(
                     RequestGitConfirmationResponse {
                         status: "executed".to_string(),
@@ -310,15 +362,18 @@ async fn request_git_confirmation(
                         workspace_id: Some(ws_id),
                         repo_id,
                         release_tag: None,
-                        message:
-                            "Ship/merge executed immediately using existing revision approval."
-                                .to_string(),
+                        message: message.to_string(),
                     },
                 )));
             }
 
-            let (cap_ws_id, cap_session_id) =
-                resolve_captain_target(pool, captain_workspace_id, Some(issue.project_id)).await?;
+            let (cap_ws_id, cap_session_id) = match resolved_captain {
+                Some(target) => target,
+                None => {
+                    resolve_captain_target(pool, captain_workspace_id, Some(issue.project_id))
+                        .await?
+                }
+            };
             let stored = StoredGitConfirmationPayload::ShipIssue {
                 issue_id,
                 repo_id,
@@ -386,8 +441,23 @@ async fn request_git_confirmation(
             let issue = resolve_issue_for_workspace(pool, workspace_id, issue_id).await?;
             let preflight = preflight_merge_workspace(&deployment, &workspace, repo_id).await?;
 
-            if validate_issue_revision_approval(&issue, preflight.head_oid.as_deref()).is_ok() {
+            let resolved_captain =
+                resolve_captain_target(pool, captain_workspace_id, Some(issue.project_id))
+                    .await
+                    .ok();
+            let revision_approved =
+                validate_issue_revision_approval(&issue, preflight.head_oid.as_deref()).is_ok();
+            let owner_chat_authorized = resolved_captain
+                .as_ref()
+                .and_then(|(_, sid)| *sid)
+                .is_some_and(crate::captain_loop::is_owner_chat_turn);
+            if revision_approved || owner_chat_authorized {
                 execute_merge_workspace_authorized(&deployment, &workspace, &preflight).await?;
+                let message = if revision_approved {
+                    "Merge executed immediately using existing revision approval."
+                } else {
+                    "Merge executed immediately (authorized by owner's direct chat request)."
+                };
                 return Ok(ResponseJson(ApiResponse::success(
                     RequestGitConfirmationResponse {
                         status: "executed".to_string(),
@@ -397,14 +467,18 @@ async fn request_git_confirmation(
                         workspace_id: Some(workspace.id),
                         repo_id: Some(repo_id),
                         release_tag: None,
-                        message: "Merge executed immediately using existing revision approval."
-                            .to_string(),
+                        message: message.to_string(),
                     },
                 )));
             }
 
-            let (cap_ws_id, cap_session_id) =
-                resolve_captain_target(pool, captain_workspace_id, Some(issue.project_id)).await?;
+            let (cap_ws_id, cap_session_id) = match resolved_captain {
+                Some(target) => target,
+                None => {
+                    resolve_captain_target(pool, captain_workspace_id, Some(issue.project_id))
+                        .await?
+                }
+            };
             let stored = StoredGitConfirmationPayload::MergeWorkspace {
                 workspace_id,
                 repo_id,
@@ -473,8 +547,55 @@ async fn request_git_confirmation(
             let preflight =
                 preflight_push_workspace(&deployment, &workspace, &push_req, force).await?;
 
-            let (cap_ws_id, cap_session_id) =
-                resolve_captain_target(pool, captain_workspace_id, Some(issue.project_id)).await?;
+            let resolved_captain =
+                resolve_captain_target(pool, captain_workspace_id, Some(issue.project_id))
+                    .await
+                    .ok();
+            let owner_chat_authorized = resolved_captain
+                .as_ref()
+                .and_then(|(_, sid)| *sid)
+                .is_some_and(crate::captain_loop::is_owner_chat_turn);
+            if !force
+                && owner_chat_authorized
+                && repo_auto_confirms_owner_git_push(pool, Some(repo_id), Some(workspace.id)).await
+            {
+                match deployment.git().push_to_remote(
+                    &preflight.push_path,
+                    &preflight.branch_to_push,
+                    false,
+                ) {
+                    Ok(_) => {
+                        return Ok(ResponseJson(ApiResponse::success(
+                            RequestGitConfirmationResponse {
+                                status: "executed".to_string(),
+                                confirmation_id: None,
+                                reused: false,
+                                action: "push".to_string(),
+                                workspace_id: Some(workspace.id),
+                                repo_id: Some(repo_id),
+                                release_tag: None,
+                                message: "Push executed immediately (authorized by repo setting & owner's direct chat request)."
+                                    .to_string(),
+                            },
+                        )));
+                    }
+                    Err(GitServiceError::GitCLI(git::GitCliError::PushRejected(_))) => {
+                        return Err(ApiError::BadRequest(
+                            "Push bị remote từ chối (non-fast-forward). Cần Force Push hoặc pull/rebase trước."
+                                .to_string(),
+                        ));
+                    }
+                    Err(e) => return Err(e.into()),
+                }
+            }
+
+            let (cap_ws_id, cap_session_id) = match resolved_captain {
+                Some(target) => target,
+                None => {
+                    resolve_captain_target(pool, captain_workspace_id, Some(issue.project_id))
+                        .await?
+                }
+            };
             let action = if force { "push_force" } else { "push" };
             let action_kind = if force {
                 PendingGitActionKind::ForcePushWorkspace
@@ -549,8 +670,41 @@ async fn request_git_confirmation(
                 expected_head_oid,
             };
             let preflight = preflight_release_tag(&deployment, repo_id, &release_req).await?;
-            let (cap_ws_id, cap_session_id) =
-                resolve_captain_target(pool, captain_workspace_id, project_id).await?;
+            let resolved_captain = resolve_captain_target(pool, captain_workspace_id, project_id)
+                .await
+                .ok();
+            let owner_chat_authorized = resolved_captain
+                .as_ref()
+                .and_then(|(_, sid)| *sid)
+                .is_some_and(crate::captain_loop::is_owner_chat_turn);
+            if owner_chat_authorized && preflight.repo.auto_confirm_owner_git_push {
+                let res = execute_release_tag_authorized(
+                    &deployment,
+                    &preflight.repo,
+                    &preflight.tag_name,
+                    &preflight.annotation_msg,
+                    &preflight.snapshot.head_oid,
+                    push_target_branch,
+                )
+                .await?;
+                return Ok(ResponseJson(ApiResponse::success(
+                    RequestGitConfirmationResponse {
+                        status: "executed".to_string(),
+                        confirmation_id: None,
+                        reused: false,
+                        action: "release_tag".to_string(),
+                        workspace_id: None,
+                        repo_id: Some(repo_id),
+                        release_tag: Some(res),
+                        message: "Release tag created/pushed immediately (authorized by repo setting & owner's direct chat request)."
+                            .to_string(),
+                    },
+                )));
+            }
+            let (cap_ws_id, cap_session_id) = match resolved_captain {
+                Some(target) => target,
+                None => resolve_captain_target(pool, captain_workspace_id, project_id).await?,
+            };
 
             let stored = StoredGitConfirmationPayload::ReleaseTag {
                 repo_id,
@@ -738,7 +892,8 @@ async fn deliver_git_confirmation_notification(
 
     let message_clone = message.clone();
     let config_clone = executor_config.clone();
-    if let Err(err) = run_follow_up(
+    let session_id = session.id;
+    let res = run_follow_up(
         &deployment,
         session.clone(),
         workspace,
@@ -748,8 +903,9 @@ async fn deliver_git_confirmation_notification(
         None,
         None,
     )
-    .await
-    {
+    .await;
+    crate::captain_loop::clear_owner_chat_prompt(session_id);
+    if let Err(err) = res {
         if matches!(
             err,
             ApiError::ExecutionProcess(ExecutionProcessError::AlreadyRunningCodingAgent { .. })

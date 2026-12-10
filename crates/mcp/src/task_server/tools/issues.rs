@@ -1200,7 +1200,7 @@ impl McpServer {
     }
 
     #[tool(
-        description = "Merge the linked workspace branch (or stacked chain) for an issue into its target branch. When unapproved or pushing, posts a persistent zero-timeout confirmation card in chat and returns `status: \"awaiting_owner_confirmation\"` immediately (do NOT retry or poll). IMPORTANT: if the user asks to merge AND push main/target branch (e.g. 'merge and push main'), pass push_target=true in this single call instead of calling merge_issue followed by push_issue. Supports optional workspace_id, workspace_ids, and mode ('to_root' | 'to_parent')."
+        description = "Merge the linked workspace branch (or stacked chain) for an issue into its target branch. Executes immediately when the issue already has revision approval OR when called during a direct owner chat turn without push (`push_target=false`/omitted). When pushing (`push_target=true`) or called during a background tick on an unapproved card, posts a persistent zero-timeout confirmation card in chat and returns `status: \"awaiting_owner_confirmation\"` immediately (do NOT retry or poll). IMPORTANT: if the user asks to merge AND push main/target branch (e.g. 'merge and push main'), pass push_target=true in this single call instead of calling merge_issue followed by push_issue. Supports optional workspace_id, workspace_ids, and mode ('to_root' | 'to_parent')."
     )]
     async fn merge_issue(
         &self,
@@ -1276,7 +1276,7 @@ impl McpServer {
     }
 
     #[tool(
-        description = "Push a branch for an issue to its remote. Posts a persistent zero-timeout confirmation card in chat and returns `status: \"awaiting_owner_confirmation\"` immediately (do NOT retry or poll). IMPORTANT: pass target='target_branch' when the user asks to push main/master/base branch; target='workspace' (default) only pushes the workspace branch. Use force=true only when the remote has moved."
+        description = "Push a branch for an issue to its remote. Executes immediately during a direct owner chat turn when the repo enables `auto_confirm_owner_git_push` (non-force only); otherwise posts a persistent zero-timeout confirmation card in chat and returns `status: \"awaiting_owner_confirmation\"` immediately (do NOT retry or poll). IMPORTANT: pass target='target_branch' when the user asks to push main/master/base branch; target='workspace' (default) only pushes the workspace branch. Use force=true only when the remote has moved."
     )]
     async fn push_issue(
         &self,

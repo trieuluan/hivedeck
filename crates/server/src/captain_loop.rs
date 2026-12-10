@@ -13,7 +13,11 @@
 //! one per project, ADR-032). Loops live in memory: a backend restart stops
 //! them, and spawning again restarts them.
 
-use std::{collections::HashMap, sync::Mutex, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{LazyLock, Mutex},
+    time::{Duration, Instant},
+};
 
 use chrono::Utc;
 use db::models::{
@@ -67,6 +71,56 @@ pub struct LoopInfo {
 type Slot = (LoopInfo, CancellationToken, Uuid);
 /// Running loops keyed by captain workspace id.
 static ACTIVE: Mutex<Option<HashMap<Uuid, Slot>>> = Mutex::new(None);
+
+/// Tracks sessions whose latest prompt came directly from an owner chat message
+/// (rather than an automatic tick or system wakeup) within a bounded window.
+const OWNER_CHAT_TURN_TTL: Duration = Duration::from_secs(10 * 60);
+static OWNER_CHAT_TURNS: LazyLock<Mutex<HashMap<Uuid, Instant>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Returns true for system-generated tick / wakeup / notification prompts that
+/// must never be treated as a direct owner chat command.
+pub fn is_system_or_tick_prompt(prompt: &str) -> bool {
+    let trimmed = prompt.trim_start();
+    trimmed.contains(TICK_MARKER)
+        || trimmed.contains("<!-- hivedeck:auto-tick -->")
+        || trimmed.contains(STARTUP_MARKER)
+        || trimmed.starts_with("<!-- hivekanban:")
+}
+
+/// Record whether an incoming prompt on `session_id` originated from direct
+/// owner chat vs a background tick/system notification.
+pub fn record_prompt_turn_source(session_id: Uuid, prompt: &str) {
+    if is_system_or_tick_prompt(prompt) {
+        clear_owner_chat_prompt(session_id);
+    } else if let Ok(mut guard) = OWNER_CHAT_TURNS.lock() {
+        guard.insert(session_id, Instant::now());
+    }
+}
+
+/// Explicitly clear any active direct owner-chat marker for `session_id`.
+pub fn clear_owner_chat_prompt(session_id: Uuid) {
+    if let Ok(mut guard) = OWNER_CHAT_TURNS.lock() {
+        guard.remove(&session_id);
+    }
+}
+
+/// True when `session_id` recently received a direct owner chat prompt (and no
+/// subsequent automatic tick or system notification has superseded it).
+pub fn is_owner_chat_turn(session_id: Uuid) -> bool {
+    let Ok(mut guard) = OWNER_CHAT_TURNS.lock() else {
+        return false;
+    };
+    let Some(at) = guard.get(&session_id).copied() else {
+        return false;
+    };
+    if at.elapsed() <= OWNER_CHAT_TURN_TTL {
+        true
+    } else {
+        guard.remove(&session_id);
+        false
+    }
+}
 
 /// Split a `/loop <interval> <body>` prompt into its interval and body.
 /// Prompts without the prefix (or with an unparseable interval) are returned
@@ -294,6 +348,7 @@ async fn step(
     let Some(session) = Session::find_by_id(pool, latest.session_id).await? else {
         return Ok(Step::Stop("captain session missing"));
     };
+    clear_owner_chat_prompt(session.id);
     if let Err(e) = run_follow_up(
         deployment,
         session,
@@ -496,7 +551,8 @@ mod tests {
     use uuid::Uuid;
 
     use super::{
-        STARTUP_MARKER, TICK_MARKER, split_loop_prompt, startup_message, summarize, tick_message,
+        STARTUP_MARKER, TICK_MARKER, clear_owner_chat_prompt, is_owner_chat_turn,
+        record_prompt_turn_source, split_loop_prompt, startup_message, summarize, tick_message,
     };
 
     fn summarize_board(rows: Vec<(Uuid, bool, bool, String)>) -> super::BoardState {
@@ -617,5 +673,22 @@ mod tests {
             split_loop_prompt("/loop soon do it"),
             (None, "soon do it".to_string())
         );
+    }
+
+    #[test]
+    fn owner_chat_turn_tracker_distinguishes_owner_prompts_from_ticks() {
+        let session_id = Uuid::new_v4();
+        assert!(!is_owner_chat_turn(session_id));
+
+        record_prompt_turn_source(session_id, "merge BOTT-83");
+        assert!(is_owner_chat_turn(session_id));
+
+        record_prompt_turn_source(session_id, &tick_message("Watch active work."));
+        assert!(!is_owner_chat_turn(session_id));
+
+        record_prompt_turn_source(session_id, "merge it now");
+        assert!(is_owner_chat_turn(session_id));
+        clear_owner_chat_prompt(session_id);
+        assert!(!is_owner_chat_turn(session_id));
     }
 }

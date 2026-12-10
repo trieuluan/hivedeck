@@ -956,6 +956,7 @@ mod tests {
             dev_server_script: None,
             default_target_branch: Some(DIRECT_FOLDER_TARGET_BRANCH.to_string()),
             default_working_dir: None,
+            auto_confirm_owner_git_push: false,
             created_at: Utc::now(),
             updated_at: Utc::now(),
         };
