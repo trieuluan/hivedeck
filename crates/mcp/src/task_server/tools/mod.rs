@@ -516,6 +516,7 @@ mod tests {
             "get_orchestrator_prompt".to_string(),
             "list_memories".to_string(),
             "list_sessions".to_string(),
+            "manage_session_queue".to_string(),
             // Approval-control tools so the orchestrator can read, unblock, and
             // stop the agents it drives (mirrors global mode).
             "list_pending_approvals".to_string(),
@@ -525,6 +526,7 @@ mod tests {
             "run_issue_in_workspace".to_string(),
             "run_session_prompt".to_string(),
             "schedule_wakeup".to_string(),
+            "steer_session".to_string(),
             "stop_execution".to_string(),
             "update_session".to_string(),
             "update_workspace".to_string(),
@@ -599,6 +601,7 @@ mod tests {
             "list_tags".to_string(),
             "list_wakeups".to_string(),
             "list_workspaces".to_string(),
+            "manage_session_queue".to_string(),
             "merge_issue".to_string(),
             "propose_revision_approval".to_string(),
             "read_artifact".to_string(),
@@ -609,6 +612,7 @@ mod tests {
             "run_session_prompt".to_string(),
             "schedule_wakeup".to_string(),
             "start_workspace".to_string(),
+            "steer_session".to_string(),
             "stop_execution".to_string(),
             "push_issue".to_string(),
             "update_cleanup_script".to_string(),

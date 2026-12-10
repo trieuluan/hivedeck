@@ -100,6 +100,98 @@ struct RunIssueInWorkspaceRequest {
     session_id: Option<Uuid>,
 }
 
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum ManageSessionQueueAction {
+    List,
+    Remove,
+    Clear,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct ManageSessionQueueRequest {
+    #[schemars(description = "Session ID whose follow-up queue to inspect or modify")]
+    session_id: Uuid,
+    #[schemars(
+        description = "Action: 'list' (inspect queued items), 'remove' (cancel one item by item_id), or 'clear' (remove all queued items)"
+    )]
+    action: ManageSessionQueueAction,
+    #[schemars(description = "Queued message item_id (required when action is 'remove')")]
+    item_id: Option<Uuid>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct SteerSessionRequest {
+    #[schemars(description = "Session ID to steer")]
+    session_id: Uuid,
+    #[schemars(
+        description = "Existing queued message item_id to promote immediately into a live mid-turn steer (or start immediately if idle). Provide either `item_id` or `prompt`, not both."
+    )]
+    item_id: Option<Uuid>,
+    #[schemars(
+        description = "Urgent steer prompt to inject directly into the running session without queueing first. Provide either `prompt` or `item_id`, not both."
+    )]
+    prompt: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct QueueMessagePayload {
+    message: String,
+    executor_config: ExecutorConfigPayload,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+enum BackendQueueStatus {
+    Empty,
+    Queued { messages: Vec<BackendQueuedMessage> },
+}
+
+#[derive(Debug, Deserialize)]
+struct BackendQueuedMessage {
+    id: Uuid,
+    data: BackendQueuedMessageData,
+    queued_at: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct BackendQueuedMessageData {
+    message: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct BackendSteerQueueResponse {
+    delivery: String,
+    queue: BackendQueueStatus,
+}
+
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+struct QueuedMessageSummary {
+    item_id: String,
+    message_preview: String,
+    queued_at: String,
+}
+
+#[derive(Debug, Default, Serialize, schemars::JsonSchema)]
+struct SessionQueueSummary {
+    queued_count: usize,
+    messages: Vec<QueuedMessageSummary>,
+}
+
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+struct SteerSessionResponse {
+    session_id: String,
+    delivery: String,
+    queue: SessionQueueSummary,
+}
+
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+struct ManageSessionQueueResponse {
+    session_id: String,
+    action: String,
+    queue: SessionQueueSummary,
+}
+
 #[derive(Debug, Serialize)]
 struct FollowUpPayload {
     prompt: String,
@@ -129,13 +221,15 @@ struct ExecutorConfigPayload {
 }
 
 /// Backend `POST /api/sessions/{id}/follow-up` response: the execution process
-/// fields are flattened in, plus `delivered_to_live_session`.
+/// fields are flattened in, plus `delivered_to_live_session` and `queued`.
 #[derive(Debug, Deserialize)]
 struct FollowUpResult {
     #[serde(flatten)]
     execution_process: ExecutionProcess,
     #[serde(default)]
     delivered_to_live_session: bool,
+    #[serde(default)]
+    queued: bool,
 }
 
 #[derive(Debug, Serialize, schemars::JsonSchema)]
@@ -147,6 +241,10 @@ struct RunCodingAgentInSessionResponse {
         description = "True when the prompt was injected into an already-live Claude Code Headed tmux session (execution_id is that existing live execution, not a new one). False when a fresh execution was started."
     )]
     delivered_to_live_session: bool,
+    #[schemars(
+        description = "True when the session was busy (headless) and the prompt was placed into the FIFO follow-up queue instead of starting immediately. Use `steer_session` to promote it immediately or `manage_session_queue` to inspect/cancel it."
+    )]
+    queued: bool,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -287,6 +385,10 @@ struct GetExecutionResponse {
         description = "Active scheduled wake-up for this session when the agent intentionally exited to wait until wake_at."
     )]
     pending_wakeup: Option<PendingWakeupInfo>,
+    #[schemars(
+        description = "FIFO follow-up queue status for this session (queued_count and ordered pending messages waiting for the current turn to finish or to be steered)."
+    )]
+    queue: SessionQueueSummary,
 }
 
 #[tool_router(router = session_tools_router, vis = "pub")]
@@ -464,6 +566,7 @@ impl McpServer {
             execution_id,
             execution,
             delivered_to_live_session: result.delivered_to_live_session,
+            queued: result.queued,
         })
     }
 
@@ -516,6 +619,7 @@ impl McpServer {
             execution_id,
             execution,
             delivered_to_live_session: result.delivered_to_live_session,
+            queued: result.queued,
         })
     }
 
@@ -593,6 +697,17 @@ impl McpServer {
             .and_then(|w| w.pending)
             .map(PendingWakeupInfo::from);
 
+        let queue_url = self.url(&format!(
+            "/api/sessions/{}/queue",
+            execution_process.session_id
+        ));
+        let queue = self
+            .send_json::<BackendQueueStatus>(self.client.get(&queue_url))
+            .await
+            .ok()
+            .map(Self::summarize_queue_status)
+            .unwrap_or_default();
+
         Self::success(&GetExecutionResponse {
             execution_id: execution_process.id.to_string(),
             session_id: execution_process.session_id.to_string(),
@@ -610,6 +725,126 @@ impl McpServer {
             claude_transcript_path: expose_headed.then_some(progress.transcript_path).flatten(),
             pending_approvals,
             pending_wakeup,
+            queue,
+        })
+    }
+
+    #[tool(
+        description = "Steer a running coding-agent session mid-turn (or start immediately if idle). Pass `item_id` to promote a queued message immediately (like clicking Steer Now), OR pass `prompt` to inject an urgent instruction directly without queueing first."
+    )]
+    async fn steer_session(
+        &self,
+        Parameters(SteerSessionRequest {
+            session_id,
+            item_id,
+            prompt,
+        }): Parameters<SteerSessionRequest>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let prompt = prompt
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty());
+        match (&item_id, &prompt) {
+            (Some(_), Some(_)) => {
+                return Self::err(
+                    "Provide either `item_id` or `prompt`, not both".to_string(),
+                    None,
+                );
+            }
+            (None, None) => {
+                return Self::err(
+                    "Either `item_id` or a non-empty `prompt` is required".to_string(),
+                    None,
+                );
+            }
+            _ => {}
+        }
+
+        let session = match self.authorize_non_orchestrator_session(session_id).await {
+            Ok(session) => session,
+            Err(error_result) => return Ok(Self::tool_error(error_result)),
+        };
+
+        let result: BackendSteerQueueResponse = if let Some(item_id) = item_id {
+            let url = self.url(&format!("/api/sessions/{session_id}/queue/{item_id}/steer"));
+            match self.send_json(self.client.post(&url)).await {
+                Ok(value) => value,
+                Err(error_result) => return Ok(Self::tool_error(error_result)),
+            }
+        } else {
+            let executor_config = match Self::executor_config_payload_for_session(&session) {
+                Ok(config) => config,
+                Err(error_result) => return Ok(Self::tool_error(error_result)),
+            };
+            let payload = QueueMessagePayload {
+                message: prompt.unwrap_or_default(),
+                executor_config,
+            };
+            let url = self.url(&format!("/api/sessions/{session_id}/steer"));
+            match self.send_json(self.client.post(&url).json(&payload)).await {
+                Ok(value) => value,
+                Err(error_result) => return Ok(Self::tool_error(error_result)),
+            }
+        };
+
+        Self::success(&SteerSessionResponse {
+            session_id: session_id.to_string(),
+            delivery: result.delivery,
+            queue: Self::summarize_queue_status(result.queue),
+        })
+    }
+
+    #[tool(
+        description = "Inspect or cancel messages in a session's FIFO follow-up queue. Supports `action: 'list'`, `'remove'` (requires `item_id`), or `'clear'`."
+    )]
+    async fn manage_session_queue(
+        &self,
+        Parameters(ManageSessionQueueRequest {
+            session_id,
+            action,
+            item_id,
+        }): Parameters<ManageSessionQueueRequest>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if let Err(error_result) = self.authorize_non_orchestrator_session(session_id).await {
+            return Ok(Self::tool_error(error_result));
+        }
+
+        let (action_label, status): (&str, BackendQueueStatus) = match action {
+            ManageSessionQueueAction::List => {
+                let url = self.url(&format!("/api/sessions/{session_id}/queue"));
+                let status = match self.send_json(self.client.get(&url)).await {
+                    Ok(value) => value,
+                    Err(error_result) => return Ok(Self::tool_error(error_result)),
+                };
+                ("list", status)
+            }
+            ManageSessionQueueAction::Remove => {
+                let Some(item_id) = item_id else {
+                    return Self::err(
+                        "`item_id` is required when `action` is 'remove'".to_string(),
+                        None,
+                    );
+                };
+                let url = self.url(&format!("/api/sessions/{session_id}/queue/{item_id}"));
+                let status = match self.send_json(self.client.delete(&url)).await {
+                    Ok(value) => value,
+                    Err(error_result) => return Ok(Self::tool_error(error_result)),
+                };
+                ("remove", status)
+            }
+            ManageSessionQueueAction::Clear => {
+                let url = self.url(&format!("/api/sessions/{session_id}/queue"));
+                let status = match self.send_json(self.client.delete(&url)).await {
+                    Ok(value) => value,
+                    Err(error_result) => return Ok(Self::tool_error(error_result)),
+                };
+                ("clear", status)
+            }
+        };
+
+        Self::success(&ManageSessionQueueResponse {
+            session_id: session_id.to_string(),
+            action: action_label.to_string(),
+            queue: Self::summarize_queue_status(status),
         })
     }
 }
@@ -664,6 +899,50 @@ fn truncate_prompt(s: &str) -> String {
 }
 
 impl McpServer {
+    async fn authorize_non_orchestrator_session(
+        &self,
+        session_id: Uuid,
+    ) -> Result<Session, super::ToolError> {
+        let session_url = self.url(&format!("/api/sessions/{session_id}"));
+        let session: Session = self.send_json(self.client.get(&session_url)).await?;
+        self.scope_allows_workspace(session.workspace_id)?;
+        if self.orchestrator_session_id() == Some(session_id) {
+            return Err(super::ToolError::new(
+                "Cannot steer or mutate the orchestrator session".to_string(),
+                Some(
+                    "Target a crew workspace session rather than the orchestrator session."
+                        .to_string(),
+                ),
+            ));
+        }
+        Ok(session)
+    }
+
+    fn summarize_queue_status(status: BackendQueueStatus) -> SessionQueueSummary {
+        let messages = match status {
+            BackendQueueStatus::Empty => Vec::new(),
+            BackendQueueStatus::Queued { messages } => messages
+                .into_iter()
+                .map(|msg| {
+                    let preview = if msg.data.message.chars().count() > MAX_PROMPT_HEAD_CHARS {
+                        truncate_prompt(&msg.data.message)
+                    } else {
+                        msg.data.message
+                    };
+                    QueuedMessageSummary {
+                        item_id: msg.id.to_string(),
+                        message_preview: preview,
+                        queued_at: msg.queued_at,
+                    }
+                })
+                .collect(),
+        };
+        SessionQueueSummary {
+            queued_count: messages.len(),
+            messages,
+        }
+    }
+
     fn executor_config_payload_for_session(
         session: &Session,
     ) -> Result<ExecutorConfigPayload, super::ToolError> {
@@ -1074,6 +1353,7 @@ mod tests {
             pending_approvals: vec![pending_approval],
             latest_session_execution_id: None,
             pending_wakeup: None,
+            queue: SessionQueueSummary::default(),
         };
 
         let value = serde_json::to_value(&headed).unwrap();
@@ -1108,6 +1388,7 @@ mod tests {
             pending_approvals: vec![],
             latest_session_execution_id: None,
             pending_wakeup: None,
+            queue: SessionQueueSummary::default(),
         };
         let value = serde_json::to_value(&unheaded).unwrap();
         let obj = value.as_object().unwrap();
@@ -1301,5 +1582,137 @@ mod tests {
             exec_json["latest_session_execution_id"],
             codingagent_id.to_string()
         );
+        assert_eq!(exec_json["queue"]["queued_count"], 0);
+    }
+
+    #[tokio::test]
+    async fn queue_and_steer_tools_surface_queue_and_delivery() {
+        use axum::{Json as AxumJson, Router, routing::get, serve};
+        use rmcp::handler::server::tool::ToolRouter;
+        use tokio::net::TcpListener;
+
+        use crate::task_server::{McpContext, McpMode};
+
+        crate::task_server::tools::tests::install_rustls_provider();
+
+        let workspace_id = Uuid::new_v4();
+        let session_id = Uuid::new_v4();
+        let item_id = Uuid::new_v4();
+        let now = "2026-01-01T00:00:00Z";
+
+        let session_body = json!({
+            "success": true,
+            "data": {
+                "id": session_id,
+                "workspace_id": workspace_id,
+                "name": null,
+                "executor": "CLAUDE_CODE",
+                "agent_working_dir": null,
+                "created_at": now,
+                "updated_at": now,
+                "latest_execution_id": null,
+                "latest_execution_status": null,
+                "latest_execution_run_reason": null,
+            }
+        });
+        let queue_body = json!({
+            "success": true,
+            "data": {
+                "status": "queued",
+                "messages": [{
+                    "id": item_id,
+                    "session_id": session_id,
+                    "data": {
+                        "message": "Read captain guidance now",
+                        "executor_config": { "executor": "CLAUDE_CODE" }
+                    },
+                    "queued_at": now
+                }]
+            }
+        });
+        let steer_body = json!({
+            "success": true,
+            "data": {
+                "delivery": "live_mid_turn",
+                "queue": { "status": "empty" }
+            }
+        });
+
+        let router = Router::new()
+            .route(
+                &format!("/api/sessions/{session_id}"),
+                get({
+                    let body = session_body.clone();
+                    move || async move { AxumJson(body) }
+                }),
+            )
+            .route(
+                &format!("/api/sessions/{session_id}/queue"),
+                get({
+                    let body = queue_body.clone();
+                    move || async move { AxumJson(body) }
+                }),
+            )
+            .route(
+                &format!("/api/sessions/{session_id}/queue/{item_id}/steer"),
+                axum::routing::post({
+                    let body = steer_body.clone();
+                    move || async move { AxumJson(body) }
+                }),
+            );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            serve(listener, router).await.unwrap();
+        });
+
+        let server = McpServer {
+            client: reqwest::Client::new(),
+            base_url: format!("http://{addr}"),
+            tool_router: ToolRouter::default(),
+            context: Some(McpContext {
+                project_id: None,
+                issue_id: None,
+                orchestrator_session_id: None,
+                workspace_id,
+                workspace_branch: "main".to_string(),
+                workspace_repos: vec![],
+            }),
+            mode: McpMode::Global,
+            default_workspace_id: None,
+            headed_local_control: false,
+        };
+
+        let list_res = server
+            .manage_session_queue(Parameters(ManageSessionQueueRequest {
+                session_id,
+                action: ManageSessionQueueAction::List,
+                item_id: None,
+            }))
+            .await
+            .unwrap();
+        assert_ne!(list_res.is_error, Some(true));
+        let list_json: serde_json::Value =
+            serde_json::from_str(&list_res.content[0].as_text().unwrap().text).unwrap();
+        assert_eq!(list_json["queue"]["queued_count"], 1);
+        assert_eq!(
+            list_json["queue"]["messages"][0]["item_id"],
+            item_id.to_string()
+        );
+
+        let steer_res = server
+            .steer_session(Parameters(SteerSessionRequest {
+                session_id,
+                item_id: Some(item_id),
+                prompt: None,
+            }))
+            .await
+            .unwrap();
+        assert_ne!(steer_res.is_error, Some(true));
+        let steer_json: serde_json::Value =
+            serde_json::from_str(&steer_res.content[0].as_text().unwrap().text).unwrap();
+        assert_eq!(steer_json["delivery"], "live_mid_turn");
+        assert_eq!(steer_json["queue"]["queued_count"], 0);
     }
 }

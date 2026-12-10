@@ -135,6 +135,8 @@ mod tests {
             "get_orchestrator_prompt",
             "start_workspace",
             "run_session_prompt",
+            "steer_session",
+            "manage_session_queue",
             "get_execution",
             "list_pending_approvals",
             "respond_to_approval",
