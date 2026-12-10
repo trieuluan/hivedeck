@@ -204,11 +204,11 @@ async fn headed_approval_request(
         "ExitPlanMode" => {
             let artifacts_dir =
                 resolve_execution_artifacts_dir(&deployment.db().pool, execution_process_id).await;
-            executors::logs::mirror_plan_from_tool_input(artifacts_dir.as_deref(), &tool_input);
-            let plan = tool_input
-                .get("plan")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string());
+            let plan = executors::logs::resolve_and_mirror_exit_plan(
+                artifacts_dir.as_deref(),
+                &tool_input,
+                None,
+            );
             ApprovalDetails::plan(payload.tool_use_id.clone(), plan)
         }
         _ => ApprovalDetails::tool(payload.tool_use_id.clone()),

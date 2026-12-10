@@ -1261,6 +1261,8 @@ pub struct ClaudeLogProcessor {
     todo_task_active_forms: std::collections::BTreeMap<usize, String>,
     next_todo_task_id: usize,
     heartbeat: crate::logs::utils::HeartbeatTracker,
+    last_plan_file_path: Option<String>,
+    last_plan_markdown: Option<String>,
 }
 
 impl ClaudeLogProcessor {
@@ -1426,6 +1428,67 @@ impl ClaudeLogProcessor {
             todo_task_active_forms: std::collections::BTreeMap::new(),
             next_todo_task_id: 1,
             heartbeat: crate::logs::utils::HeartbeatTracker::default(),
+            last_plan_file_path: None,
+            last_plan_markdown: None,
+        }
+    }
+
+    fn is_tracked_plan_path(raw_path: &str) -> bool {
+        let normalized = raw_path.trim().replace('\\', "/");
+        crate::logs::is_claude_plans_markdown_path(&normalized)
+            || normalized.ends_with("/plan.md")
+            || normalized == "plan.md"
+    }
+
+    fn enrich_tool_data_for_plan(&mut self, tool_data: &ClaudeToolData) -> ClaudeToolData {
+        match tool_data {
+            ClaudeToolData::Write { file_path, content }
+                if Self::is_tracked_plan_path(file_path) =>
+            {
+                self.last_plan_file_path = Some(file_path.clone());
+                if !content.trim().is_empty() {
+                    self.last_plan_markdown = Some(content.clone());
+                }
+                tool_data.clone()
+            }
+            ClaudeToolData::Edit { file_path, .. }
+            | ClaudeToolData::MultiEdit { file_path, .. }
+                if Self::is_tracked_plan_path(file_path) =>
+            {
+                self.last_plan_file_path = Some(file_path.clone());
+                if let Ok(contents) = std::fs::read_to_string(file_path)
+                    && !contents.trim().is_empty()
+                {
+                    self.last_plan_markdown = Some(contents);
+                }
+                tool_data.clone()
+            }
+            ClaudeToolData::ExitPlanMode { plan } if plan.trim().is_empty() => {
+                let resolved = self
+                    .last_plan_file_path
+                    .as_deref()
+                    .and_then(|p| std::fs::read_to_string(p).ok())
+                    .filter(|s| !s.trim().is_empty())
+                    .or_else(|| {
+                        self.last_plan_markdown
+                            .clone()
+                            .filter(|s| !s.trim().is_empty())
+                    })
+                    .or_else(|| {
+                        crate::logs::read_recent_claude_plan_file(std::time::Duration::from_secs(
+                            1800,
+                        ))
+                        .map(|(_, c)| c)
+                    });
+                if let Some(resolved_plan) = resolved {
+                    ClaudeToolData::ExitPlanMode {
+                        plan: resolved_plan,
+                    }
+                } else {
+                    tool_data.clone()
+                }
+            }
+            _ => tool_data.clone(),
         }
     }
 
@@ -2464,9 +2527,10 @@ impl ClaudeLogProcessor {
 
                     match item {
                         ClaudeContentItem::ToolUse { id, tool_data } => {
+                            let enriched_tool_data = self.enrich_tool_data_for_plan(tool_data);
                             let (entry, tool_name, content_text) = self
                                 .build_tool_use_entry_stateful(
-                                    tool_data,
+                                    &enriched_tool_data,
                                     worktree_path,
                                     ToolStatus::Created,
                                 );
@@ -2480,7 +2544,7 @@ impl ClaudeLogProcessor {
                                 ClaudeToolCallInfo {
                                     entry_index: id_num,
                                     tool_name: tool_name.clone(),
-                                    tool_data: tool_data.clone(),
+                                    tool_data: enriched_tool_data,
                                     content: content_text,
                                 },
                             );
@@ -2835,6 +2899,49 @@ impl ClaudeLogProcessor {
                             let entry =
                                 Self::tool_use_entry(label, action_type, status, entry_content);
                             patches.push(ConversationPatch::replace(info.entry_index, entry));
+                        } else if let ClaudeToolData::Write { file_path, .. }
+                        | ClaudeToolData::Edit { file_path, .. }
+                        | ClaudeToolData::MultiEdit { file_path, .. } = &info.tool_data
+                        {
+                            if Self::is_tracked_plan_path(file_path)
+                                && let Ok(contents) = std::fs::read_to_string(file_path)
+                                && !contents.trim().is_empty()
+                            {
+                                self.last_plan_file_path = Some(file_path.clone());
+                                self.last_plan_markdown = Some(contents);
+                            }
+                        } else if let ClaudeToolData::ExitPlanMode { plan } = &info.tool_data
+                            && !is_error.unwrap_or(false)
+                        {
+                            let mut final_plan = plan.clone();
+                            if final_plan.trim().is_empty() {
+                                let (_, res_val) =
+                                    Self::normalize_claude_tool_result_value(content);
+                                if let Some(text) = res_val.as_str()
+                                    && let Some((_, after)) = text.split_once("## Approved Plan:\n")
+                                    && !after.trim().is_empty()
+                                {
+                                    final_plan = after.trim().to_string();
+                                }
+                            }
+                            if final_plan.trim().is_empty()
+                                && let Some(cached) = self.last_plan_markdown.clone()
+                            {
+                                final_plan = cached;
+                            }
+                            let updated_data = ClaudeToolData::ExitPlanMode {
+                                plan: final_plan.clone(),
+                            };
+                            let (entry, _, updated_content) = self.build_tool_use_entry_stateful(
+                                &updated_data,
+                                worktree_path,
+                                ToolStatus::Success,
+                            );
+                            if let Some(stored) = self.tool_map.get_mut(tool_use_id) {
+                                stored.tool_data = updated_data;
+                                stored.content = updated_content;
+                            }
+                            patches.push(ConversationPatch::replace(info.entry_index, entry));
                         }
                         // Note: With control protocol, denials are handled via protocol messages
                         // rather than error content parsing
@@ -2848,8 +2955,9 @@ impl ClaudeLogProcessor {
                 }
             }
             ClaudeJson::ToolUse { tool_data, id, .. } => {
+                let enriched_tool_data = self.enrich_tool_data_for_plan(tool_data);
                 let (entry, tool_name_value, content_text) = self.build_tool_use_entry_stateful(
-                    tool_data,
+                    &enriched_tool_data,
                     worktree_path,
                     ToolStatus::Created,
                 );
@@ -2871,7 +2979,7 @@ impl ClaudeLogProcessor {
                     ClaudeToolCallInfo {
                         entry_index: idx,
                         tool_name: tool_name_value,
-                        tool_data: tool_data.clone(),
+                        tool_data: enriched_tool_data,
                         content: content_text,
                     },
                 );
@@ -3921,9 +4029,7 @@ pub struct ClaudeModelUsage {
 #[serde(tag = "name", content = "input")]
 pub enum ClaudeToolData {
     #[serde(rename = "TodoWrite", alias = "todo_write")]
-    TodoWrite {
-        todos: Vec<ClaudeTodoItem>,
-    },
+    TodoWrite { todos: Vec<ClaudeTodoItem> },
     #[serde(rename = "Task", alias = "task", alias = "Agent")]
     Task {
         subagent_type: Option<String>,
@@ -3942,9 +4048,7 @@ pub enum ClaudeToolData {
         limit: Option<u32>,
     },
     #[serde(rename = "LS", alias = "list_directory", alias = "ls")]
-    LS {
-        path: String,
-    },
+    LS { path: String },
     #[serde(rename = "Read", alias = "read")]
     Read {
         #[serde(alias = "path")]
@@ -3970,6 +4074,7 @@ pub enum ClaudeToolData {
         path: Option<String>,
     },
     ExitPlanMode {
+        #[serde(default)]
         plan: String,
     },
     #[serde(rename = "Edit", alias = "edit_file")]
@@ -4024,9 +4129,7 @@ pub enum ClaudeToolData {
         context: Option<String>,
     },
     #[serde(rename = "Mermaid", alias = "mermaid")]
-    Mermaid {
-        code: String,
-    },
+    Mermaid { code: String },
     #[serde(rename = "CodebaseSearchAgent", alias = "codebase_search_agent")]
     CodebaseSearchAgent {
         #[serde(default)]
@@ -5591,6 +5694,56 @@ mod tests {
                 ..
             } if description == "Focus: Inspecting token store"
         ));
+    }
+
+    #[test]
+    fn empty_exit_plan_mode_backfills_from_claude_plan_write() {
+        let mut processor = ClaudeLogProcessor::new();
+        let msg_store = MsgStore::new();
+        let index = EntryIndexProvider::start_from(&msg_store);
+
+        let write_json: ClaudeJson = serde_json::from_value(serde_json::json!({
+            "type": "assistant",
+            "message": {
+                "role": "assistant",
+                "content": [{
+                    "type": "tool_use",
+                    "id": "tu_write",
+                    "name": "Write",
+                    "input": {
+                        "file_path": "/Users/dev/.claude/plans/lbl3-plan.md",
+                        "content": "# LBL3 Plan\n\n## Steps\n- Step 1"
+                    }
+                }]
+            }
+        }))
+        .unwrap();
+        let _ = processor.normalize_entries(&write_json, "/repo", &index);
+
+        // Claude Code v2.1+ emits ExitPlanMode with empty `{}` input
+        let exit_json: ClaudeJson = serde_json::from_value(serde_json::json!({
+            "type": "assistant",
+            "message": {
+                "role": "assistant",
+                "content": [{
+                    "type": "tool_use",
+                    "id": "tu_exit",
+                    "name": "ExitPlanMode",
+                    "input": {}
+                }]
+            }
+        }))
+        .unwrap();
+        let exit_patches = processor.normalize_entries(&exit_json, "/repo", &index);
+        assert!(!exit_patches.is_empty());
+
+        let stored = processor.tool_map.get("tu_exit").unwrap();
+        match &stored.tool_data {
+            ClaudeToolData::ExitPlanMode { plan } => {
+                assert!(plan.contains("# LBL3 Plan"));
+            }
+            other => panic!("Expected ExitPlanMode, got {other:?}"),
+        }
     }
 }
 

@@ -61,10 +61,10 @@ function parsePlanHeadingAndSummary(planContent: string | undefined): {
   subject?: string;
 } {
   if (!planContent || !planContent.trim()) {
-    return { title: 'plan.md' };
+    return { title: 'Duyệt kế hoạch (ExitPlanMode)' };
   }
   const headingMatch = planContent.match(/^#\s+(.+)$/m);
-  const title = headingMatch?.[1]?.trim() || 'plan.md';
+  const title = headingMatch?.[1]?.trim() || 'Duyệt kế hoạch (ExitPlanMode)';
   const sectionCount = (planContent.match(/^#{2,3}\s+/gm) ?? []).length;
   const lineCount = planContent.trim().split('\n').length;
   const subject =

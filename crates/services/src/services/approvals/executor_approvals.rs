@@ -40,17 +40,14 @@ impl ExecutorApprovalBridge {
     async fn create_internal(
         &self,
         tool_name: &str,
-        is_question: bool,
+        details: crate::services::approvals::ApprovalDetails,
         question_count: Option<usize>,
     ) -> Result<String, ExecutorApprovalError> {
         let request = ApprovalRequest::new(tool_name.to_string(), self.execution_process_id);
 
         let (request, waiter) = self
             .approvals
-            .create_with_waiter(
-                request,
-                crate::services::approvals::ApprovalDetails::from_is_question(is_question),
-            )
+            .create_with_waiter(request, details)
             .await
             .map_err(ExecutorApprovalError::request_failed)?;
 
@@ -133,7 +130,25 @@ impl ExecutorApprovalBridge {
 #[async_trait]
 impl ExecutorApprovalService for ExecutorApprovalBridge {
     async fn create_tool_approval(&self, tool_name: &str) -> Result<String, ExecutorApprovalError> {
-        self.create_internal(tool_name, false, None).await
+        self.create_internal(
+            tool_name,
+            crate::services::approvals::ApprovalDetails::tool(None),
+            None,
+        )
+        .await
+    }
+
+    async fn create_plan_approval(
+        &self,
+        tool_name: &str,
+        plan_content: Option<String>,
+    ) -> Result<String, ExecutorApprovalError> {
+        self.create_internal(
+            tool_name,
+            crate::services::approvals::ApprovalDetails::plan(None, plan_content),
+            None,
+        )
+        .await
     }
 
     async fn create_question_approval(
@@ -141,8 +156,12 @@ impl ExecutorApprovalService for ExecutorApprovalBridge {
         tool_name: &str,
         question_count: usize,
     ) -> Result<String, ExecutorApprovalError> {
-        self.create_internal(tool_name, true, Some(question_count))
-            .await
+        self.create_internal(
+            tool_name,
+            crate::services::approvals::ApprovalDetails::from_is_question(true),
+            Some(question_count),
+        )
+        .await
     }
 
     async fn wait_tool_approval(

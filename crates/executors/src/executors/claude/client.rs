@@ -38,6 +38,7 @@ pub struct ClaudeAgentClient {
     plan_mode: bool,
     exited_plan_mode: AtomicBool,
     artifacts_dir: Option<PathBuf>,
+    last_claude_plan_file: Mutex<Option<PathBuf>>,
     approved_tools: Mutex<HashSet<String>>,
     repo_context: RepoContext,
     commit_reminder_prompt: String,
@@ -65,6 +66,7 @@ impl ClaudeAgentClient {
             plan_mode,
             exited_plan_mode: AtomicBool::new(false),
             artifacts_dir,
+            last_claude_plan_file: Mutex::new(None),
             approved_tools: Mutex::new(HashSet::new()),
             repo_context,
             commit_reminder_prompt,
@@ -82,13 +84,20 @@ impl ClaudeAgentClient {
         tool_name: String,
         tool_input: serde_json::Value,
         permission_suggestions: Option<Vec<PermissionUpdate>>,
+        plan_content: Option<String>,
     ) -> Result<PermissionResult, ExecutorError> {
         let approval_service = self
             .approvals
             .as_ref()
             .ok_or(ExecutorApprovalError::ServiceUnavailable)?;
 
-        let approval_id = match approval_service.create_tool_approval(&tool_name).await {
+        let approval_id = match if tool_name == EXIT_PLAN_MODE_NAME {
+            approval_service
+                .create_plan_approval(&tool_name, plan_content)
+                .await
+        } else {
+            approval_service.create_tool_approval(&tool_name).await
+        } {
             Ok(id) => id,
             Err(err) => {
                 self.handle_approval_error(&tool_name, &tool_use_id, &err)
@@ -342,8 +351,14 @@ impl ClaudeAgentClient {
                 });
             }
         }
+        let mut resolved_plan_content: Option<String> = None;
         if tool_name == EXIT_PLAN_MODE_NAME {
-            crate::logs::mirror_plan_from_tool_input(self.artifacts_dir.as_deref(), &input);
+            let hint = self.last_claude_plan_file.lock().await.clone();
+            resolved_plan_content = crate::logs::resolve_and_mirror_exit_plan(
+                self.artifacts_dir.as_deref(),
+                &input,
+                hint.as_deref(),
+            );
         }
         if self.auto_approve {
             return Ok(PermissionResult::Allow {
@@ -366,9 +381,21 @@ impl ClaudeAgentClient {
                         .or_else(|| input.get("notebook_path"))
                         .or_else(|| input.get("path"))
                         .and_then(|v| v.as_str());
-                    if target_path.is_some_and(|p| {
-                        is_path_inside_plan_outputs(p, self.artifacts_dir.as_deref())
-                    }) {
+                    if let Some(p) = target_path
+                        && is_path_inside_plan_outputs(p, self.artifacts_dir.as_deref())
+                    {
+                        if crate::logs::is_claude_plans_markdown_path(p) {
+                            *self.last_claude_plan_file.lock().await =
+                                Some(PathBuf::from(p.trim()));
+                            if tool_name == "Write"
+                                && let Some(content) = input.get("content").and_then(|v| v.as_str())
+                            {
+                                crate::logs::mirror_plan_to_artifacts_dir(
+                                    self.artifacts_dir.as_deref(),
+                                    content,
+                                );
+                            }
+                        }
                         return Ok(PermissionResult::Allow {
                             updated_input: input,
                             updated_permissions: None,
@@ -413,8 +440,14 @@ impl ClaudeAgentClient {
             }
         }
         if let Some(latest_tool_use_id) = tool_use_id {
-            self.handle_approval(latest_tool_use_id, tool_name, input, permission_suggestions)
-                .await
+            self.handle_approval(
+                latest_tool_use_id,
+                tool_name,
+                input,
+                permission_suggestions,
+                resolved_plan_content,
+            )
+            .await
         } else {
             // Auto approve tools with no matching tool_use_id
             // tool_use_id is undocumented so this may not be possible

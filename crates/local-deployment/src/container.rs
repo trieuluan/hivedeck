@@ -3886,29 +3886,38 @@ impl ContainerService for LocalContainerService {
             };
             if let Some((cfg, prompt)) = plan_target
                 && cfg.permission_policy == Some(executors::model_selector::PermissionPolicy::Plan)
-                && !matches!(
+                && !prompt.trim_start().starts_with('/')
+            {
+                if matches!(
+                    cfg.executor,
+                    BaseCodingAgent::ClaudeCode | BaseCodingAgent::ClaudeCodeHeaded
+                ) && !prompt.contains("HiveKanban automatically mirrors your Claude plan file")
+                {
+                    prompt.push_str(
+                        "\nNote (Native Plan Mode): HiveKanban automatically mirrors your Claude plan file (`~/.claude/plans/*.md`) and `ExitPlanMode` output into `$HIVEKANBAN_ARTIFACTS_DIR/plan.md` for owner review in the Right Workbench — do NOT stop after `ExitPlanMode` just to copy `plan.md`. Calling `ExitPlanMode` pauses for owner approval; once `ExitPlanMode` is approved, proceed directly to implement and verify the plan.",
+                    );
+                } else if !matches!(
                     cfg.executor,
                     BaseCodingAgent::ClaudeCode
                         | BaseCodingAgent::ClaudeCodeHeaded
                         | BaseCodingAgent::Codex
-                )
-                && !prompt.trim_start().starts_with('/')
-                && !prompt.contains("<!-- vk:plan-mode:start -->")
-            {
-                let block = [
-                    "<!-- vk:plan-mode:start -->",
-                    "## Chế độ Lên Plan (Read-Only trước khi Code)",
-                    "- CHỈ đọc và khảo sát codebase để thiết kế kế hoạch kỹ thuật. **TUYỆT ĐỐI KHÔNG sửa, tạo mới hoặc xoá bất kỳ file mã nguồn nào trong git repository, và không chạy lệnh thay đổi code/migration.**",
-                    "- Ghi bản kế hoạch chi tiết chuẩn Markdown (chia mục `## ...`, nêu rõ các file liên quan kèm dòng tham chiếu, luồng dữ liệu, và danh sách kiểm thử xác minh) vào `$HIVEKANBAN_ARTIFACTS_DIR/plan.md`.",
-                    "- Nếu yêu cầu có liên quan đến giao diện UI/UX hoặc màn hình, hãy tạo thêm mockup HTML/CSS tương tác tự chạy được vào `$HIVEKANBAN_ARTIFACTS_DIR/mockup.html` để người dùng xem trực tiếp trên Browser tab.",
-                    "- Tóm tắt ngắn gọn các ý chính trong Chat và DỪNG LẠI chờ người dùng duyệt trên Right Workbench trước khi bắt đầu code.",
-                    "<!-- vk:plan-mode:end -->",
-                ]
-                .join("\n");
-                if prompt.trim().is_empty() {
-                    *prompt = block;
-                } else {
-                    *prompt = format!("{block}\n\n{prompt}");
+                ) && !prompt.contains("<!-- vk:plan-mode:start -->")
+                {
+                    let block = [
+                        "<!-- vk:plan-mode:start -->",
+                        "## Chế độ Lên Plan (Read-Only trước khi Code)",
+                        "- CHỈ đọc và khảo sát codebase để thiết kế kế hoạch kỹ thuật. **TUYỆT ĐỐI KHÔNG sửa, tạo mới hoặc xoá bất kỳ file mã nguồn nào trong git repository, và không chạy lệnh thay đổi code/migration.**",
+                        "- Ghi bản kế hoạch chi tiết chuẩn Markdown (chia mục `## ...`, nêu rõ các file liên quan kèm dòng tham chiếu, luồng dữ liệu, và danh sách kiểm thử xác minh) vào `$HIVEKANBAN_ARTIFACTS_DIR/plan.md`.",
+                        "- Nếu yêu cầu có liên quan đến giao diện UI/UX hoặc màn hình, hãy tạo thêm mockup HTML/CSS tương tác tự chạy được vào `$HIVEKANBAN_ARTIFACTS_DIR/mockup.html` để người dùng xem trực tiếp trên Browser tab.",
+                        "- Tóm tắt ngắn gọn các ý chính trong Chat và DỪNG LẠI chờ người dùng duyệt trên Right Workbench trước khi bắt đầu code.",
+                        "<!-- vk:plan-mode:end -->",
+                    ]
+                    .join("\n");
+                    if prompt.trim().is_empty() {
+                        *prompt = block;
+                    } else {
+                        *prompt = format!("{block}\n\n{prompt}");
+                    }
                 }
             }
         }

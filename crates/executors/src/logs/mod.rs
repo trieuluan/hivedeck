@@ -605,6 +605,116 @@ pub fn mirror_plan_to_artifacts_dir(
     true
 }
 
+/// Returns `true` when `raw_path` points to a Claude Code internal plan file
+/// (`~/.claude/plans/*.md`).
+pub fn is_claude_plans_markdown_path(raw_path: &str) -> bool {
+    let normalized = raw_path.trim().replace('\\', "/");
+    (normalized.contains("/.claude/plans/") || normalized.starts_with(".claude/plans/"))
+        && normalized.ends_with(".md")
+}
+
+/// Scans `~/.claude/plans/*.md` for the most recently modified non-empty plan
+/// file within `max_age`. Used as a fallback when Claude Code v2.1+ invokes
+/// `ExitPlanMode` with an empty `{}` input payload.
+pub fn read_recent_claude_plan_file(
+    max_age: std::time::Duration,
+) -> Option<(std::path::PathBuf, String)> {
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+    let plans_dir = std::path::PathBuf::from(home).join(".claude").join("plans");
+    read_recent_claude_plan_file_in_dir(&plans_dir, max_age)
+}
+
+fn read_recent_claude_plan_file_in_dir(
+    plans_dir: &std::path::Path,
+    max_age: std::time::Duration,
+) -> Option<(std::path::PathBuf, String)> {
+    let entries = std::fs::read_dir(plans_dir).ok()?;
+    let mut newest: Option<(std::time::SystemTime, std::path::PathBuf)> = None;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("md") {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let Ok(modified) = meta.modified() else {
+            continue;
+        };
+        if let Ok(elapsed) = modified.elapsed()
+            && elapsed > max_age
+        {
+            continue;
+        }
+        if newest
+            .as_ref()
+            .is_none_or(|(prev_time, _)| modified > *prev_time)
+        {
+            newest = Some((modified, path));
+        }
+    }
+    let (_, path) = newest?;
+    let contents = std::fs::read_to_string(&path).ok()?;
+    if contents.trim().is_empty() {
+        return None;
+    }
+    Some((path, contents))
+}
+
+/// Resolves plan markdown for an `ExitPlanMode` request and mirrors it into
+/// `<artifacts_dir>/plan.md` when missing or updated.
+pub fn resolve_and_mirror_exit_plan(
+    artifacts_dir: Option<&std::path::Path>,
+    input: &serde_json::Value,
+    hint_plan_file: Option<&std::path::Path>,
+) -> Option<String> {
+    if let Some((ActionType::PlanPresentation { plan }, _)) =
+        try_plan_action_from_tool("ExitPlanMode", Some(input), None)
+        && !plan.trim().is_empty()
+    {
+        mirror_plan_to_artifacts_dir(artifacts_dir, &plan);
+        return Some(plan);
+    }
+
+    let objects = collect_arg_objects(Some(input));
+    if let Some(raw_path) = extract_str_from_objects(
+        &objects,
+        &["planFilePath", "plan_file_path", "file_path", "path"],
+    ) && is_claude_plans_markdown_path(&raw_path)
+        && let Ok(contents) = std::fs::read_to_string(&raw_path)
+        && !contents.trim().is_empty()
+    {
+        mirror_plan_to_artifacts_dir(artifacts_dir, &contents);
+        return Some(contents);
+    }
+
+    if let Some(hint) = hint_plan_file
+        && let Ok(contents) = std::fs::read_to_string(hint)
+        && !contents.trim().is_empty()
+    {
+        mirror_plan_to_artifacts_dir(artifacts_dir, &contents);
+        return Some(contents);
+    }
+
+    if let Some((_, contents)) = read_recent_claude_plan_file(std::time::Duration::from_secs(1800))
+    {
+        mirror_plan_to_artifacts_dir(artifacts_dir, &contents);
+        return Some(contents);
+    }
+
+    if let Some(dir) = artifacts_dir
+        && let Ok(existing) = std::fs::read_to_string(dir.join("plan.md"))
+        && !existing.trim().is_empty()
+    {
+        return Some(existing);
+    }
+
+    None
+}
+
 /// Extracts plan markdown (or `.claude/plans/*.md` file contents) from an
 /// `ExitPlanMode`-style tool input payload and mirrors it into
 /// `<artifacts_dir>/plan.md`.
@@ -612,28 +722,7 @@ pub fn mirror_plan_from_tool_input(
     artifacts_dir: Option<&std::path::Path>,
     input: &serde_json::Value,
 ) -> bool {
-    if let Some((ActionType::PlanPresentation { plan }, _)) =
-        try_plan_action_from_tool("ExitPlanMode", Some(input), None)
-        && !plan.trim().is_empty()
-    {
-        return mirror_plan_to_artifacts_dir(artifacts_dir, &plan);
-    }
-
-    let objects = collect_arg_objects(Some(input));
-    if let Some(raw_path) = extract_str_from_objects(
-        &objects,
-        &["planFilePath", "plan_file_path", "file_path", "path"],
-    ) {
-        let normalized = raw_path.replace('\\', "/");
-        if (normalized.contains("/.claude/plans/") || normalized.starts_with(".claude/plans/"))
-            && normalized.ends_with(".md")
-            && let Ok(contents) = std::fs::read_to_string(&raw_path)
-        {
-            return mirror_plan_to_artifacts_dir(artifacts_dir, &contents);
-        }
-    }
-
-    false
+    resolve_and_mirror_exit_plan(artifacts_dir, input, None).is_some()
 }
 
 /// Maps checklist / todo update tools across CLIs into `ActionType::TodoManagement`.
@@ -1606,5 +1695,33 @@ mod tests {
             std::fs::read_to_string(temp.path().join("plan.md")).unwrap(),
             "# Title\n\n## Steps\n- A\n"
         );
+    }
+
+    #[test]
+    fn test_resolve_and_mirror_exit_plan_uses_hint_file_on_empty_input() {
+        let artifacts_dir = tempfile::tempdir().unwrap();
+        let claude_plans_dir = tempfile::tempdir().unwrap();
+        let hint_file = claude_plans_dir.path().join("lbl3-plan.md");
+        std::fs::write(&hint_file, "# LBL3 Plan\n\n## Steps\n- Replay candles\n").unwrap();
+
+        let empty_input = serde_json::json!({});
+        let resolved = resolve_and_mirror_exit_plan(
+            Some(artifacts_dir.path()),
+            &empty_input,
+            Some(&hint_file),
+        )
+        .expect("should resolve plan from hint file");
+        assert!(resolved.contains("# LBL3 Plan"));
+        assert_eq!(
+            std::fs::read_to_string(artifacts_dir.path().join("plan.md")).unwrap(),
+            "# LBL3 Plan\n\n## Steps\n- Replay candles\n"
+        );
+
+        let recent = read_recent_claude_plan_file_in_dir(
+            claude_plans_dir.path(),
+            std::time::Duration::from_secs(60),
+        )
+        .expect("should find recent plan markdown in dir");
+        assert_eq!(recent.0, hint_file);
     }
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useWorkspacesContext } from '@/shared/hooks/useWorkspacesContext';
 import { kanbanApi } from '@/shared/lib/api';
@@ -13,7 +13,10 @@ import {
   openInWorkbench,
   useWorkbenchInspectorStore,
 } from '@/shared/stores/useWorkbenchInspectorStore';
-import { useUniversalPlanStore } from '@/shared/stores/useUniversalPlanStore';
+import {
+  isCanonicalPrimaryPlanKey,
+  useUniversalPlanStore,
+} from '@/shared/stores/useUniversalPlanStore';
 import type { Artifact } from '@/pages/kanban/IssueArtifacts';
 import type { PatchTypeWithKey } from '@/shared/hooks/useConversationHistory/types';
 
@@ -44,10 +47,24 @@ export function usePlanWorkbenchSync({
 }: UsePlanWorkbenchSyncOptions): void {
   const queryClient = useQueryClient();
   const { workspaces: remoteWorkspaces } = useWorkspacesContext();
-  const isPlanApprovedFn = useUniversalPlanStore((s) => s.isPlanApproved);
+  const approvedPlanKeys = useUniversalPlanStore((s) =>
+    workspaceId ? s.approvedPlanKeysByWorkspace[workspaceId] : undefined
+  );
   const lastOpenedPlanSigRef = useRef<string | null>(null);
   const lastOpenedArtifactSigRef = useRef<string | null>(null);
   const markedAwaitingIssueIdRef = useRef<string | null>(null);
+
+  const hasLocalPlanApproval = useCallback(
+    (planKey: string): boolean => {
+      const keys = approvedPlanKeys ?? [];
+      if (keys.includes(planKey)) return true;
+      return (
+        isCanonicalPrimaryPlanKey(planKey) &&
+        keys.some(isCanonicalPrimaryPlanKey)
+      );
+    },
+    [approvedPlanKeys]
+  );
 
   const linkedIssueId = useMemo(() => {
     if (!workspaceId) return null;
@@ -114,10 +131,7 @@ export function usePlanWorkbenchSync({
     const planWorkflow = getPlanWorkflowMeta(linkedIssue?.extension_metadata);
     const isApprovedAnywhere =
       planWorkflow?.status === 'approved' ||
-      isPlanApprovedFn(
-        workspaceId,
-        `artifact:${effectiveIssueId}:${planArtifact.path}`
-      );
+      hasLocalPlanApproval(`artifact:${effectiveIssueId}:${planArtifact.path}`);
     const shouldAutoOpenOnMount =
       planWorkflow?.status === 'awaiting_approval' ||
       (!isApprovedAnywhere && !executionSummary.hasExecutionWorkAfterPlan);
@@ -144,7 +158,7 @@ export function usePlanWorkbenchSync({
   }, [
     effectiveIssueId,
     executionSummary.hasExecutionWorkAfterPlan,
-    isPlanApprovedFn,
+    hasLocalPlanApproval,
     linkedIssue?.extension_metadata,
     planArtifact,
     queryClient,
@@ -154,7 +168,7 @@ export function usePlanWorkbenchSync({
   // 2. Sync open inline plan tabs & auto-open inline `plan_presentation` ONLY when awaiting approval
   const inlinePlanKey = `artifact:${effectiveIssueId ?? ''}:plan.md`;
   const isInlineApprovedLocally = workspaceId
-    ? isPlanApprovedFn(workspaceId, inlinePlanKey)
+    ? hasLocalPlanApproval(inlinePlanKey)
     : false;
   const milestones = useMemo(
     () => extractPlanMilestones(entries, isInlineApprovedLocally),
@@ -194,9 +208,10 @@ export function usePlanWorkbenchSync({
 
       const prevLast = tab.planMilestones?.[tab.planMilestones.length - 1];
       const nextLast = latestMilestone;
-      const nextApprovalId = approvalId ?? tab.planApprovalId;
-      const nextExecutionProcessId =
-        executionProcessId ?? tab.planExecutionProcessId;
+      const nextApprovalId = approvalId ?? undefined;
+      const nextExecutionProcessId = approvalId
+        ? executionProcessId
+        : undefined;
       const needsSync =
         tab.planStatus !== resolvedPlanStatus ||
         tab.planApprovalId !== nextApprovalId ||
@@ -263,7 +278,7 @@ export function usePlanWorkbenchSync({
 
   // 3. Flip single-card Plan-First metadata from `planning` -> `awaiting_approval`
   useEffect(() => {
-    if (!linkedIssue) return;
+    if (!linkedIssue || isInlineApprovedLocally) return;
     const wf = getPlanWorkflowMeta(linkedIssue.extension_metadata);
     if (!wf || wf.status !== 'planning') return;
     const readyToPromote =
@@ -297,6 +312,7 @@ export function usePlanWorkbenchSync({
       });
   }, [
     isAttemptRunning,
+    isInlineApprovedLocally,
     latestMilestone,
     linkedIssue,
     pendingApproval,

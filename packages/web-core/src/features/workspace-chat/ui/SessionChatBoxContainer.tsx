@@ -30,6 +30,7 @@ import { usePlanWorkbenchSync } from '@/pages/workspaces/usePlanWorkbenchSync';
 import {
   canonicalPlanTabId,
   openInWorkbench,
+  useWorkbenchInspectorStore,
 } from '@/shared/stores/useWorkbenchInspectorStore';
 import {
   buildInterruptedPlanContinuationPrompt,
@@ -38,7 +39,10 @@ import {
   executorSupportsNativePlanPolicy,
   stripPlanModeBlock,
 } from '@/shared/lib/universalPlanPrompt';
-import { getPlanWorkflowMeta } from '@/shared/lib/planWorkflow';
+import {
+  getPlanWorkflowMeta,
+  isPlanArtifactPath,
+} from '@/shared/lib/planWorkflow';
 import { useUniversalPlanStore } from '@/shared/stores/useUniversalPlanStore';
 import { useTranslation } from 'react-i18next';
 import {
@@ -855,7 +859,7 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     entries,
     processes,
     isAttemptRunning,
-    pendingApproval,
+    pendingApproval: pendingApproval?.isPlanApproval ? pendingApproval : null,
   });
 
   const { workspaces: remoteWorkspaces } = useWorkspacesContext();
@@ -1532,10 +1536,12 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
   const handleApproveFromTray = useCallback(() => {
     if (!pendingApproval) return;
     if (pendingApproval.isPlanApproval && workspaceId && !isCaptain) {
+      const targetId = linkedIssueId ?? workspaceId;
       window.dispatchEvent(
         new CustomEvent('hivekanban:approve-and-execute-plan', {
           detail: {
             workspaceId,
+            planKey: `artifact:${targetId}:plan.md`,
             planPath: 'plan.md',
             isInlinePlan: true,
             approvalId: pendingApproval.approvalId,
@@ -1546,7 +1552,7 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
       return;
     }
     void handleApprove();
-  }, [pendingApproval, workspaceId, isCaptain, handleApprove]);
+  }, [pendingApproval, workspaceId, isCaptain, linkedIssueId, handleApprove]);
 
   // Approve and immediately execute the reviewed plan from Right Workbench / Chat
   useEffect(() => {
@@ -1568,10 +1574,44 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
       if (!detail || detail.workspaceId !== workspaceId) return;
 
       const store = useUniversalPlanStore.getState();
+      const effectivePlanPath = detail.planPath?.trim() || 'plan.md';
       if (detail.planKey) {
         store.markPlanApproved(workspaceId, detail.planKey);
       }
+      store.markPlanApproved(
+        workspaceId,
+        `artifact:${workspaceId}:${effectivePlanPath}`
+      );
+      store.markPlanApproved(workspaceId, `artifact:${workspaceId}:plan.md`);
+      if (linkedIssueId) {
+        store.markPlanApproved(
+          workspaceId,
+          `artifact:${linkedIssueId}:${effectivePlanPath}`
+        );
+        store.markPlanApproved(
+          workspaceId,
+          `artifact:${linkedIssueId}:plan.md`
+        );
+      }
       store.setPlanMode(workspaceId, false);
+
+      // Immediately clear any stale `planApprovalId` latch on open plan tabs so
+      // a subsequent Turn 2 run cannot revert Right Workbench to `Chờ duyệt Plan`.
+      const wbStore = useWorkbenchInspectorStore.getState();
+      const canonicalId = canonicalPlanTabId(workspaceId);
+      for (const tab of wbStore.tabsByWorkspace[workspaceId] ?? []) {
+        if (
+          tab.id === canonicalId ||
+          tab.isPlanDoc ||
+          isPlanArtifactPath(tab.path)
+        ) {
+          wbStore.updateInspectorTab(workspaceId, tab.id, {
+            planStatus: 'approved',
+            planApprovalId: undefined,
+            planExecutionProcessId: undefined,
+          });
+        }
+      }
 
       const nextPermissionPolicy =
         executorConfig?.permission_policy === PermissionPolicy.PLAN
@@ -1612,14 +1652,18 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
           try {
             const issue = await kanbanApi.getIssue(linkedIssueId);
             const existingWf = getPlanWorkflowMeta(issue.extension_metadata);
-            if (existingWf?.enabled) {
+            if (
+              existingWf?.enabled ||
+              executorConfig?.permission_policy === PermissionPolicy.PLAN ||
+              detail.mode === 'approve'
+            ) {
               await kanbanApi.updateIssue(linkedIssueId, {
                 extension_metadata: {
                   plan_workflow: {
                     enabled: true,
                     status: 'approved',
                     plan_path:
-                      detail.planPath ?? existingWf.plan_path ?? 'plan.md',
+                      detail.planPath ?? existingWf?.plan_path ?? 'plan.md',
                     approved_at: new Date().toISOString(),
                   },
                 },

@@ -57,7 +57,10 @@ import {
 } from '@/shared/lib/universalPlanPrompt';
 import { ExecutionProcessesContext } from '@/shared/hooks/useExecutionProcessesContext';
 import { executorConfigFromAction } from '@/shared/lib/executor';
-import { useUniversalPlanStore } from '@/shared/stores/useUniversalPlanStore';
+import {
+  isCanonicalPrimaryPlanKey,
+  useUniversalPlanStore,
+} from '@/shared/stores/useUniversalPlanStore';
 import { hasSteerMetadata } from '../model/deriveConversationSemanticTimeline';
 import { cn } from '@/shared/lib/utils';
 import {
@@ -1069,9 +1072,17 @@ function PlanEntry({
     false
   );
   const planKey = `artifact:${workspaceId ?? ''}:plan.md`;
-  const isApprovedLocally = useUniversalPlanStore((s) =>
-    workspaceId ? s.isPlanApproved(workspaceId, planKey) : false
+  const approvedPlanKeys = useUniversalPlanStore((s) =>
+    workspaceId ? s.approvedPlanKeysByWorkspace[workspaceId] : undefined
   );
+  const isApprovedLocally = useMemo(() => {
+    if (!workspaceId) return false;
+    const keys = approvedPlanKeys ?? [];
+    if (keys.includes(planKey)) return true;
+    return (
+      isCanonicalPrimaryPlanKey(planKey) && keys.some(isCanonicalPrimaryPlanKey)
+    );
+  }, [approvedPlanKeys, planKey, workspaceId]);
   const entriesCtx = useEntriesOptional();
   const milestones = useMemo(
     () =>
@@ -1138,7 +1149,7 @@ function PlanEntry({
         inlineContent: plan,
         planStatus: resolvedPlanStatus,
         planMilestones: allMilestones,
-        ...(pendingApproval ? { planApprovalId: status.approval_id } : {}),
+        planApprovalId: pendingApproval ? status.approval_id : undefined,
       });
   }, [
     allMilestones,

@@ -75,7 +75,11 @@ import {
   resolveInlineCodeFileTarget,
   useWorkspaceFileIndex,
 } from '@/shared/hooks/useWorkspaceFileIndex';
-import { useUniversalPlanStore } from '@/shared/stores/useUniversalPlanStore';
+import {
+  isCanonicalPrimaryPlanKey,
+  useUniversalPlanStore,
+} from '@/shared/stores/useUniversalPlanStore';
+import { useApprovals } from '@/shared/hooks/useApprovals';
 import {
   getPlanWorkflowMeta,
   isPlanArtifactPath,
@@ -580,9 +584,22 @@ function InlineArtifactDocViewer({
       null);
 
   const planKey = `artifact:${issueId}:${effectiveArtifactPath}`;
-  const isPlanApprovedLocally = useUniversalPlanStore((s) =>
-    s.isPlanApproved(workspaceId, planKey)
+  const workspacePlanKey = `artifact:${workspaceId}:${effectiveArtifactPath}`;
+  const approvedPlanKeys = useUniversalPlanStore(
+    (s) => s.approvedPlanKeysByWorkspace[workspaceId]
   );
+  const isPlanApprovedLocally = useMemo(() => {
+    const keys = approvedPlanKeys ?? [];
+    if (keys.includes(planKey) || keys.includes(workspacePlanKey)) {
+      return true;
+    }
+    return (
+      (isCanonicalPrimaryPlanKey(planKey) ||
+        isCanonicalPrimaryPlanKey(workspacePlanKey)) &&
+      keys.some(isCanonicalPrimaryPlanKey)
+    );
+  }, [approvedPlanKeys, planKey, workspacePlanKey]);
+  const { getPendingById } = useApprovals();
   const isStoredWorkspacePlanMode = useUniversalPlanStore((s) =>
     Boolean(s.planModeByWorkspace[workspaceId])
   );
@@ -603,7 +620,7 @@ function InlineArtifactDocViewer({
   const isHandedOff = isInternalHandoff && !isPlanApprovedLocally;
   const isPendingToolApproval =
     activeMilestone?.status.status === 'pending_approval' ||
-    Boolean(tab.planApprovalId && isAttemptRunning);
+    Boolean(tab.planApprovalId && getPendingById(tab.planApprovalId));
   const isPlanApproved =
     planWorkflow?.status === 'approved' ||
     tab.planStatus === 'approved' ||

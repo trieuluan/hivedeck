@@ -31,6 +31,16 @@ pub trait ExecutorApprovalService: Send + Sync {
     /// Creates a tool approval request. Returns the approval_id immediately.
     async fn create_tool_approval(&self, tool_name: &str) -> Result<String, ExecutorApprovalError>;
 
+    /// Creates a plan approval request carrying optional inline plan markdown.
+    /// Defaults to [`Self::create_tool_approval`] for simple/noop bridges.
+    async fn create_plan_approval(
+        &self,
+        tool_name: &str,
+        _plan_content: Option<String>,
+    ) -> Result<String, ExecutorApprovalError> {
+        self.create_tool_approval(tool_name).await
+    }
+
     /// Creates a question approval request. Returns the approval_id immediately.
     async fn create_question_approval(
         &self,

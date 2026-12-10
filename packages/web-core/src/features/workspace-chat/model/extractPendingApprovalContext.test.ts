@@ -135,6 +135,19 @@ describe('extractPendingApprovalContext', () => {
     expect(res.planContent).toBe(planText);
   });
 
+  it('uses clear fallback title when ExitPlanMode has no inline content yet', () => {
+    const info = makeApprovalInfo({
+      approval_id: 'appr-plan-empty',
+      tool_name: 'ExitPlanMode',
+      kind: 'plan_approval',
+    });
+
+    const res = extractPendingApprovalContext(info, []);
+    expect(res.isPlanApproval).toBe(true);
+    expect(res.toolTitle).toBe('Duyệt kế hoạch (ExitPlanMode)');
+    expect(res.toolSubject).toBeUndefined();
+  });
+
   it('parses merge_issue git action metadata without marking it as plan approval', () => {
     const info = makeApprovalInfo({
       approval_id: 'appr-git',
