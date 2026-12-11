@@ -1,14 +1,14 @@
-import { type ReactNode } from 'react';
-import { ImageIcon } from '@phosphor-icons/react';
-import { useTranslation } from 'react-i18next';
-import { cn } from '../lib/cn';
-import { Toolbar } from './Toolbar';
+import { type ReactNode } from "react";
+import { ImageIcon } from "@phosphor-icons/react";
+import { useTranslation } from "react-i18next";
+import { cn } from "../lib/cn";
+import { Toolbar } from "./Toolbar";
 
 export enum VisualVariant {
-  NORMAL = 'NORMAL',
-  FEEDBACK = 'FEEDBACK',
-  EDIT = 'EDIT',
-  PLAN = 'PLAN',
+  NORMAL = "NORMAL",
+  FEEDBACK = "FEEDBACK",
+  EDIT = "EDIT",
+  PLAN = "PLAN",
 }
 
 export interface DropzoneProps {
@@ -72,7 +72,7 @@ export function ChatBoxBase({
   dropzone,
   className,
 }: ChatBoxBaseProps) {
-  const { t } = useTranslation(['common', 'tasks']);
+  const { t } = useTranslation(["common", "tasks"]);
 
   const isDragActive = dropzone?.isDragActive ?? false;
 
@@ -81,13 +81,13 @@ export function ChatBoxBase({
       <div
         {...(dropzone?.getRootProps() ?? {})}
         className={cn(
-          'relative flex flex-col rounded-xl border border-border/90 bg-secondary/95 shadow-sm transition-colors focus-within:border-brand/50',
+          "relative flex flex-col rounded-xl border border-border/90 bg-secondary/95 shadow-sm transition-colors focus-within:border-brand/50",
           className,
           (visualVariant === VisualVariant.FEEDBACK ||
             visualVariant === VisualVariant.EDIT ||
             visualVariant === VisualVariant.PLAN) &&
-            'border-brand bg-brand/10',
-          isRunning && 'chat-box-running'
+            "border-brand bg-brand/10",
+          isRunning && "chat-box-running",
         )}
       >
         {/* Status strip integrated cleanly at top of the composer card */}
@@ -109,10 +109,10 @@ export function ChatBoxBase({
                 <ImageIcon className="h-5 w-5 text-brand" />
               </div>
               <p className="text-sm font-medium text-high">
-                {t('tasks:dropzone.dropImagesHere')}
+                {t("tasks:dropzone.dropImagesHere")}
               </p>
               <p className="text-xs text-low mt-0.5">
-                {t('tasks:dropzone.supportedFormats')}
+                {t("tasks:dropzone.supportedFormats")}
               </p>
             </div>
           </div>
@@ -129,10 +129,10 @@ export function ChatBoxBase({
         <div className="flex flex-col gap-base px-base pt-base pb-half">
           {editor}
 
-          {/* Tools and model on the left (they wrap when narrow); send
+          {/* Tools and model on the left (model label truncates cleanly); send
               stays pinned bottom-right. */}
-          <div className="flex items-end justify-between gap-base">
-            <Toolbar className="min-w-0 flex-1 flex-wrap !gap-half">
+          <div className="flex items-center justify-between gap-base">
+            <Toolbar className="min-w-0 flex-1 flex-nowrap items-center !gap-half">
               {footerLeft}
               {modelSelector}
             </Toolbar>

@@ -1144,7 +1144,7 @@ export function SessionChatBox<TExecutor extends string = string>({
             className="hidden"
             onChange={handleFileInputChange}
           />
-          {(onPrCommentClick || toolbarActions?.items.length) && (
+          {Boolean(onPrCommentClick || toolbarActions?.items.length) && (
             <DropdownMenu>
               <DropdownMenuTriggerButton
                 size="sm"
