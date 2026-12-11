@@ -261,6 +261,11 @@ pub struct WorkspaceMcpItem {
     pub summary: String,
     pub injection_mode: executors::plugins::McpInjectionMode,
     pub selected: bool,
+    pub is_project_scoped: bool,
+}
+
+fn matches_workspace_board(boards: &[String], board: Option<&str>) -> bool {
+    boards.is_empty() || board.is_some_and(|b| boards.iter().any(|item| item == b))
 }
 
 #[derive(Debug, Serialize)]
@@ -280,6 +285,9 @@ pub async fn get_workspace_mcp_servers(
 ) -> Result<ResponseJson<ApiResponse<WorkspaceMcpResponse>>, ApiError> {
     let pool = &deployment.db().pool;
     let selected = Workspace::get_selected_mcp_servers(pool, workspace.id).await?;
+    let board = IssueWorkspace::find_issue_and_project_by_workspace(pool, workspace.id)
+        .await?
+        .map(|(_, project_id)| project_id.to_string());
     let dir = utils::assets::asset_dir();
     let plugins = executors::plugins::read_plugins(&dir).unwrap_or_default();
 
@@ -293,6 +301,7 @@ pub async fn get_workspace_mcp_servers(
             if !entry.enabled
                 || entry.name == "hivekanban"
                 || !entry.roles.iter().any(|r| r == "crew")
+                || !matches_workspace_board(&entry.boards, board.as_deref())
                 || !seen.insert(entry.name.clone())
             {
                 continue;
@@ -316,6 +325,7 @@ pub async fn get_workspace_mcp_servers(
                 summary,
                 injection_mode: entry.injection_mode,
                 selected: is_selected,
+                is_project_scoped: !entry.boards.is_empty(),
             });
         }
     }
@@ -342,6 +352,7 @@ pub struct WorkspaceSkillItem {
     pub plugin_name: String,
     pub injection_mode: executors::plugins::McpInjectionMode,
     pub selected: bool,
+    pub is_project_scoped: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -361,6 +372,9 @@ pub async fn get_workspace_skills(
 ) -> Result<ResponseJson<ApiResponse<WorkspaceSkillResponse>>, ApiError> {
     let pool = &deployment.db().pool;
     let selected = Workspace::get_selected_skills(pool, workspace.id).await?;
+    let board = IssueWorkspace::find_issue_and_project_by_workspace(pool, workspace.id)
+        .await?
+        .map(|(_, project_id)| project_id.to_string());
     let dir = utils::assets::asset_dir();
     let plugins = executors::plugins::read_plugins(&dir).unwrap_or_default();
 
@@ -373,6 +387,7 @@ pub async fn get_workspace_skills(
         for skill in plugin.skills {
             if !skill.enabled
                 || !skill.roles.iter().any(|r| r == "crew")
+                || !matches_workspace_board(&skill.boards, board.as_deref())
                 || !seen.insert(skill.name.clone())
             {
                 continue;
@@ -384,6 +399,7 @@ pub async fn get_workspace_skills(
                 plugin_name: plugin.name.clone(),
                 injection_mode: skill.injection_mode,
                 selected: is_selected,
+                is_project_scoped: !skill.boards.is_empty(),
             });
         }
     }
