@@ -4,7 +4,7 @@ import {
   useEffect,
   useRef,
   useState,
-} from 'react';
+} from "react";
 import {
   type Icon,
   PaperclipIcon,
@@ -24,15 +24,15 @@ import {
   DotsThreeIcon,
   LightningIcon,
   PlayIcon,
-} from '@phosphor-icons/react';
-import { useTranslation } from 'react-i18next';
-import type { SendMessageShortcut } from 'shared/types';
-import { getModifierKey } from '../lib/platform';
-import { cn } from '../lib/cn';
-import { ChatBoxBase, VisualVariant, type DropzoneProps } from './ChatBoxBase';
-import { PulsingDot } from './PulsingDot';
-import { type EditorProps, type ExecutorProps } from './CreateChatBox';
-import type { AskUserQuestionItem, QuestionAnswer } from 'shared/types';
+} from "@phosphor-icons/react";
+import { useTranslation } from "react-i18next";
+import type { SendMessageShortcut } from "shared/types";
+import { getModifierKey } from "../lib/platform";
+import { cn } from "../lib/cn";
+import { ChatBoxBase, VisualVariant, type DropzoneProps } from "./ChatBoxBase";
+import { PulsingDot } from "./PulsingDot";
+import { type EditorProps, type ExecutorProps } from "./CreateChatBox";
+import type { AskUserQuestionItem, QuestionAnswer } from "shared/types";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -40,38 +40,38 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTriggerButton,
-} from './Dropdown';
-import { PrimaryButton } from './PrimaryButton';
-import type { LocalAttachmentMetadata } from './WorkspaceContext';
-import { ToolbarDropdown, ToolbarIconButton } from './Toolbar';
-import { ContextUsageGauge, type ContextUsageInfo } from './ContextUsageGauge';
-import { MiniHexBeacon } from './ChatTodoList';
-import { TodoProgressPopup, type TodoProgressItem } from './TodoProgressPopup';
-import { AskUserQuestionBanner } from './AskUserQuestionBanner';
+} from "./Dropdown";
+import { PrimaryButton } from "./PrimaryButton";
+import type { LocalAttachmentMetadata } from "./WorkspaceContext";
+import { ToolbarDropdown, ToolbarIconButton } from "./Toolbar";
+import { ContextUsageGauge, type ContextUsageInfo } from "./ContextUsageGauge";
+import { MiniHexBeacon } from "./ChatTodoList";
+import { TodoProgressPopup, type TodoProgressItem } from "./TodoProgressPopup";
+import { AskUserQuestionBanner } from "./AskUserQuestionBanner";
 import {
   PendingApprovalTray,
   type PendingApprovalTrayProps,
-} from './PendingApprovalTray';
-export type { GitActionApprovalInfo } from './PendingApprovalTray';
+} from "./PendingApprovalTray";
+export type { GitActionApprovalInfo } from "./PendingApprovalTray";
 import {
   TurnNavigationPopup,
   type TurnNavigationItem,
-} from './TurnNavigationPopup';
-import { ChatSettingsPopover } from './ChatSettingsPopover';
-import { type AgentActivity } from './AgentActivityIndicator';
+} from "./TurnNavigationPopup";
+import { ChatSettingsPopover } from "./ChatSettingsPopover";
+import { type AgentActivity } from "./AgentActivityIndicator";
 
 // Status enum - single source of truth for execution state
 export type ExecutionStatus =
-  | 'idle'
-  | 'sending'
-  | 'running'
-  | 'queued'
-  | 'stopping'
-  | 'queue-loading'
-  | 'edit'
+  | "idle"
+  | "sending"
+  | "running"
+  | "queued"
+  | "stopping"
+  | "queue-loading"
+  | "edit"
   // Headed mid-turn: compose is unlocked to queue; Stop uses the existing execution stop.
   // Headed-idle reuses 'idle' with onSend routed to live send-input.
-  | 'headed-busy';
+  | "headed-busy";
 
 interface QueueTrayItem {
   id: string;
@@ -80,7 +80,7 @@ interface QueueTrayItem {
 
 export interface QueueTrayProps {
   items: QueueTrayItem[];
-  steerMode?: 'native_mid_turn' | 'soft_interrupt_resume';
+  steerMode?: "native_mid_turn" | "soft_interrupt_resume";
   steeringItemId?: string | null;
   onSteerItem: (itemId: string) => void;
   onEditItem: (itemId: string) => void;
@@ -176,7 +176,7 @@ interface SessionChatBoxProps<TExecutor extends string = string> {
   status: ExecutionStatus;
   editor: EditorProps;
   renderEditor: (
-    props: SessionChatBoxEditorRenderProps<TExecutor>
+    props: SessionChatBoxEditorRenderProps<TExecutor>,
   ) => ReactNode;
   actions: ActionsProps;
   session: SessionProps<TExecutor>;
@@ -197,7 +197,7 @@ interface SessionChatBoxProps<TExecutor extends string = string> {
   emptyExecutorLabel?: string;
   renderAgentIcon?: (
     executor: TExecutor | string | null | undefined,
-    className?: string
+    className?: string,
   ) => ReactNode;
   formatSessionDate?: (createdAt: string | Date) => string;
   /** Run timing of the active agent process; drives elapsed/stale display. */
@@ -250,7 +250,7 @@ interface SessionChatBoxProps<TExecutor extends string = string> {
 
 function defaultExecutorLabel(executor: string) {
   return executor
-    .replace(/[_-]+/g, ' ')
+    .replace(/[_-]+/g, " ")
     .toLowerCase()
     .replace(/\b\w/g, (char) => char.toUpperCase());
 }
@@ -262,10 +262,10 @@ function defaultFormatSessionDate(createdAt: string | Date) {
   }
 
   return date.toLocaleString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
   });
 }
 
@@ -291,7 +291,7 @@ export function SessionChatBox<TExecutor extends string = string>({
   agent,
   executor,
   formatExecutorLabel = defaultExecutorLabel,
-  emptyExecutorLabel = 'Select Executor',
+  emptyExecutorLabel = "Select Executor",
   renderAgentIcon,
   formatSessionDate = defaultFormatSessionDate,
   activity: _activity,
@@ -313,7 +313,7 @@ export function SessionChatBox<TExecutor extends string = string>({
   workspaceMcpControl,
   isCompacting = false,
   contextPercent,
-  sendShortcut = 'ModifierEnter',
+  sendShortcut = "ModifierEnter",
   dropzone,
   composerLocked = false,
   composerLockBanner,
@@ -324,18 +324,18 @@ export function SessionChatBox<TExecutor extends string = string>({
   isCaptain = false,
   chatSettingsSummary,
 }: SessionChatBoxProps<TExecutor>) {
-  const { t, i18n } = useTranslation('tasks');
+  const { t, i18n } = useTranslation("tasks");
   const isVietnamese = (i18n.resolvedLanguage ?? i18n.language).startsWith(
-    'vi'
+    "vi",
   );
-  const sendIconLabel = t('conversation.actions.send');
+  const sendIconLabel = t("conversation.actions.send");
   const sendKeys =
-    sendShortcut === 'Enter' ? 'Enter' : `${getModifierKey()}+Enter`;
-  const sendTitle = `${sendIconLabel} · ${t('conversation.composer.sendHint', {
+    sendShortcut === "Enter" ? "Enter" : `${getModifierKey()}+Enter`;
+  const sendTitle = `${sendIconLabel} · ${t("conversation.composer.sendHint", {
     shortcut: sendKeys,
     defaultValue: isVietnamese
-      ? '{{shortcut}} để gửi · Shift+Enter xuống dòng'
-      : '{{shortcut}} to send · Shift+Enter for a new line',
+      ? "{{shortcut}} để gửi · Shift+Enter xuống dòng"
+      : "{{shortcut}} to send · Shift+Enter for a new line",
   })}`;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [todoPopupOpen, setTodoPopupOpen] = useState(false);
@@ -375,40 +375,40 @@ export function SessionChatBox<TExecutor extends string = string>({
   const formatCompactElapsed = (totalSec: number) => {
     const mins = Math.floor(totalSec / 60);
     const secs = totalSec % 60;
-    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
   };
 
   // Only edit mode swaps composer focusKey / action buttons; approvals and
   // AskUserQuestion stay self-contained in their own trays above the composer.
   const isInEditMode = editMode?.isActive ?? false;
-  const focusKey = isInEditMode ? 'edit' : 'normal';
+  const focusKey = isInEditMode ? "edit" : "normal";
 
   const isDisabled = Boolean(
     composerLocked ||
-      status === 'sending' ||
-      status === 'stopping' ||
-      editMode?.isSubmitting
+      status === "sending" ||
+      status === "stopping" ||
+      editMode?.isSubmitting,
   );
-  const isQueued = status === 'queued';
+  const isQueued = status === "queued";
   const isRunning =
-    status === 'running' ||
+    status === "running" ||
     isQueued ||
-    status === 'queue-loading' ||
-    status === 'headed-busy';
+    status === "queue-loading" ||
+    status === "headed-busy";
   // Keep the composer unlocked while Captain or Crew is running so the owner
   // can draft & enqueue follow-up messages at any time without interruption.
   const isComposerDisabled = isDisabled;
   const hasContent =
     editor.value.trim().length > 0 || (reviewComments?.count ?? 0) > 0;
-  const canSend = hasContent && !isDisabled && status !== 'queue-loading';
+  const canSend = hasContent && !isDisabled && status !== "queue-loading";
   const areContentInsertActionsDisabled = isDisabled || disableContentInsert;
   const isActivelyWorking =
-    status === 'running' ||
-    status === 'queued' ||
-    status === 'queue-loading' ||
-    status === 'sending';
+    status === "running" ||
+    status === "queued" ||
+    status === "queue-loading" ||
+    status === "sending";
   const showRunningAnimation =
-    (isActivelyWorking || status === 'headed-busy') &&
+    (isActivelyWorking || status === "headed-busy") &&
     editor.value.trim().length === 0;
   const showRunningOutline =
     isActivelyWorking &&
@@ -416,27 +416,27 @@ export function SessionChatBox<TExecutor extends string = string>({
     animateRunningOutline;
 
   const placeholder = isInEditMode
-    ? 'Edit your message...'
+    ? "Edit your message..."
     : isRunning
       ? isCaptain
-        ? t('conversation.composer.runningCaptainPlaceholder', {
+        ? t("conversation.composer.runningCaptainPlaceholder", {
             defaultValue: isVietnamese
-              ? 'Nhắn thuyền trưởng (xếp hàng)…'
-              : 'Queue a message for the captain…',
+              ? "Nhắn thuyền trưởng (xếp hàng)…"
+              : "Queue a message for the captain…",
           })
-        : t('conversation.composer.runningAgentPlaceholder', {
+        : t("conversation.composer.runningAgentPlaceholder", {
             defaultValue: isVietnamese
-              ? 'Nhắn agent (xếp hàng)…'
-              : 'Queue a message…',
+              ? "Nhắn agent (xếp hàng)…"
+              : "Queue a message…",
           })
       : isCaptain
-        ? t('conversation.composer.placeholder', {
+        ? t("conversation.composer.placeholder", {
             defaultValue: isVietnamese
-              ? 'Nhắn thuyền trưởng…'
-              : 'Message the captain…',
+              ? "Nhắn thuyền trưởng…"
+              : "Message the captain…",
           })
-        : t('conversation.composer.agentPlaceholder', {
-            defaultValue: isVietnamese ? 'Nhắn agent…' : 'Message the agent…',
+        : t("conversation.composer.agentPlaceholder", {
+            defaultValue: isVietnamese ? "Nhắn agent…" : "Message the agent…",
           });
 
   // Cmd+Enter / Enter handler (never hijacked by pending approvals/questions)
@@ -446,7 +446,7 @@ export function SessionChatBox<TExecutor extends string = string>({
       editMode?.onSubmitEdit();
     } else if (isRunning && canSend) {
       actions.onQueue();
-    } else if (status === 'idle' && canSend) {
+    } else if (status === "idle" && canSend) {
       actions.onSend();
     }
   };
@@ -457,7 +457,7 @@ export function SessionChatBox<TExecutor extends string = string>({
     if (files.length > 0) {
       actions.onPasteFiles(files);
     }
-    e.target.value = '';
+    e.target.value = "";
   };
 
   const handleAttachClick = () => {
@@ -476,12 +476,12 @@ export function SessionChatBox<TExecutor extends string = string>({
     sessions.length > 0 && selectedSessionId === sessions[0].id;
   const selectedSessionObj = sessions.find((s) => s.id === selectedSessionId);
   const sessionLabel = isNewSessionMode
-    ? t('conversation.sessions.newSession')
+    ? t("conversation.sessions.newSession")
     : selectedSessionObj?.name
       ? selectedSessionObj.name
       : isLatestSelected
-        ? t('conversation.sessions.latest')
-        : t('conversation.sessions.previous');
+        ? t("conversation.sessions.latest")
+        : t("conversation.sessions.previous");
 
   // Stats
   const filesChanged = stats?.filesChanged ?? 0;
@@ -493,9 +493,9 @@ export function SessionChatBox<TExecutor extends string = string>({
     <button
       type="button"
       onClick={actions.onStop}
-      disabled={status === 'stopping'}
-      aria-label={t('conversation.actions.stop')}
-      title={t('conversation.actions.stop')}
+      disabled={status === "stopping"}
+      aria-label={t("conversation.actions.stop")}
+      title={t("conversation.actions.stop")}
       className="ship-stop flex size-8 items-center justify-center rounded-full border border-border bg-primary text-high hover:border-error hover:text-error focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand disabled:opacity-50 disabled:cursor-not-allowed"
     >
       <SquareIcon aria-hidden="true" className="size-3" weight="fill" />
@@ -522,23 +522,23 @@ export function SessionChatBox<TExecutor extends string = string>({
           <PrimaryButton
             variant="secondary"
             onClick={editMode?.onCancel}
-            value={t('conversation.actions.cancel')}
+            value={t("conversation.actions.cancel")}
           />
           <PrimaryButton
             onClick={editMode?.onSubmitEdit}
             disabled={!canSend || editMode?.isSubmitting}
-            actionIcon={editMode?.isSubmitting ? 'spinner' : undefined}
-            value={t('conversation.retry')}
+            actionIcon={editMode?.isSubmitting ? "spinner" : undefined}
+            value={t("conversation.retry")}
           />
         </>
       );
     }
 
     switch (status) {
-      case 'idle':
+      case "idle":
         return sendButton(!canSend);
 
-      case 'sending':
+      case "sending":
         return (
           <>
             {stopButton}
@@ -546,45 +546,42 @@ export function SessionChatBox<TExecutor extends string = string>({
           </>
         );
 
-      case 'running':
-      case 'queued':
-      case 'queue-loading':
-      case 'headed-busy':
-        // Queue-first while running: Enter/click enqueues FIFO; users click ⚡
-        // inside the Queue Tray to steer mid-turn.
-        return (
-          <>
-            {hasContent && (
-              <button
-                type="button"
-                onClick={actions.onQueue}
-                disabled={!canSend}
-                aria-label={t('conversation.actions.queue')}
-                title={t('conversation.actions.queue')}
-                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-brand px-3 text-xs font-medium text-on-brand hover:bg-brand-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {status === 'queue-loading' ? (
-                  <SpinnerIcon
-                    aria-hidden="true"
-                    className="size-3.5 animate-spin"
-                  />
-                ) : (
-                  <ClockIcon
-                    aria-hidden="true"
-                    className="size-3.5"
-                    weight="bold"
-                  />
-                )}
-                <span>{t('conversation.actions.queue')}</span>
-              </button>
-            )}
-            {stopButton}
-          </>
-        );
-
-      case 'stopping':
+      case "running":
+      case "queued":
+      case "queue-loading":
+      case "headed-busy":
+        // Queue-first while running: typing swaps the Stop button for the Send
+        // button (enqueues FIFO; users click ⚡ inside the Queue Tray to steer).
+        if (hasContent) {
+          return (
+            <button
+              type="button"
+              onClick={actions.onQueue}
+              disabled={!canSend}
+              aria-label={t("conversation.actions.queue")}
+              title={`${t("conversation.actions.queue")} · ${sendKeys}`}
+              className="ship-send flex size-8 items-center justify-center rounded-full bg-brand text-on-brand hover:bg-brand-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {status === "queue-loading" ? (
+                <SpinnerIcon
+                  aria-hidden="true"
+                  className="size-4 animate-spin"
+                />
+              ) : (
+                <ArrowUpIcon
+                  aria-hidden="true"
+                  className="size-4"
+                  weight="bold"
+                />
+              )}
+            </button>
+          );
+        }
         return stopButton;
-      case 'edit':
+
+      case "stopping":
+        return stopButton;
+      case "edit":
         return null;
     }
   };
@@ -612,18 +609,18 @@ export function SessionChatBox<TExecutor extends string = string>({
         >
           <ChatCircleIcon className="h-4 w-4 text-brand flex-shrink-0" />
           <span className="text-sm text-normal flex-1">
-            {t('conversation.reviewComments.count', {
+            {t("conversation.reviewComments.count", {
               count: reviewComments.count,
             })}
           </span>
           <button
             onClick={reviewComments.onClear}
             className="text-low hover:text-normal transition-colors p-1 -m-1"
-            title={t('conversation.actions.clearReviewComments')}
+            title={t("conversation.actions.clearReviewComments")}
           >
             <TrashIcon className="h-4 w-4" />
           </button>
-        </div>
+        </div>,
       );
     }
 
@@ -639,7 +636,7 @@ export function SessionChatBox<TExecutor extends string = string>({
           <span className="text-xs font-medium text-brand whitespace-nowrap">
             Đang thu gọn context…
           </span>
-          {typeof prePct === 'number' && (
+          {typeof prePct === "number" && (
             <span className="text-xs text-brand/75 whitespace-nowrap">
               ({prePct}% → đang tóm tắt)
             </span>
@@ -650,12 +647,12 @@ export function SessionChatBox<TExecutor extends string = string>({
           <span className="text-xs font-mono text-brand/90 tabular-nums shrink-0">
             {formatCompactElapsed(compactElapsedSec)}
           </span>
-        </div>
+        </div>,
       );
     } else if (compactDoneFrom !== null) {
       const hasDrop =
         compactDoneFrom >= 0 &&
-        typeof contextPercent === 'number' &&
+        typeof contextPercent === "number" &&
         contextPercent < compactDoneFrom;
       banners.push(
         <div
@@ -669,16 +666,16 @@ export function SessionChatBox<TExecutor extends string = string>({
           <span className="text-xs font-mono text-success/90 tabular-nums shrink-0">
             {hasDrop
               ? `${compactDoneFrom}% → ${contextPercent}% (−${compactDoneFrom - contextPercent!}%)`
-              : 'Hoàn tất'}
+              : "Hoàn tất"}
           </span>
-        </div>
+        </div>,
       );
     }
 
     // Multi-message FIFO Queue Tray (also preserved on idle after Stop/Fail)
     if (queueTray && queueTray.items.length > 0) {
       const count = queueTray.items.length;
-      const isSoftInterrupt = queueTray.steerMode === 'soft_interrupt_resume';
+      const isSoftInterrupt = queueTray.steerMode === "soft_interrupt_resume";
       banners.push(
         <div
           key="queued-tray"
@@ -689,17 +686,17 @@ export function SessionChatBox<TExecutor extends string = string>({
               <ClockIcon className="size-3.5 shrink-0" />
               <span className="truncate">
                 {isRunning
-                  ? t('conversation.queueTray.runningSummary', {
+                  ? t("conversation.queueTray.runningSummary", {
                       count,
                       defaultValue: isVietnamese
-                        ? 'Hàng đợi ({{count}}) — tự chạy FIFO khi hết lượt, hoặc bấm ⚡ để lái ngay'
-                        : 'Queue ({{count}}) — runs FIFO when turn finishes, or click ⚡ to steer now',
+                        ? "Hàng đợi ({{count}}) — tự chạy FIFO khi hết lượt, hoặc bấm ⚡ để lái ngay"
+                        : "Queue ({{count}}) — runs FIFO when turn finishes, or click ⚡ to steer now",
                     })
-                  : t('conversation.queueTray.idleSummary', {
+                  : t("conversation.queueTray.idleSummary", {
                       count,
                       defaultValue: isVietnamese
-                        ? 'Hàng đợi được giữ lại ({{count}}) — bấm Chạy ngay để tiếp tục'
-                        : 'Preserved queue ({{count}}) — click Run now to continue',
+                        ? "Hàng đợi được giữ lại ({{count}}) — bấm Chạy ngay để tiếp tục"
+                        : "Preserved queue ({{count}}) — click Run now to continue",
                     })}
               </span>
             </span>
@@ -708,7 +705,7 @@ export function SessionChatBox<TExecutor extends string = string>({
               onClick={queueTray.onClearAll}
               className="shrink-0 text-[11px] text-low transition-colors hover:text-error"
             >
-              {t('conversation.actions.cancelQueue')}
+              {t("conversation.actions.cancelQueue")}
             </button>
           </div>
           <div className="max-h-36 divide-y divide-border/50 overflow-y-auto border-t border-border/50">
@@ -717,8 +714,8 @@ export function SessionChatBox<TExecutor extends string = string>({
               const isAnySteering = Boolean(queueTray.steeringItemId);
               const preview =
                 item.message
-                  .replace(/<!--[\s\S]*?-->/g, '')
-                  .replace(/!\[[^\]]*\]\([^)]*\)/g, '[ảnh]')
+                  .replace(/<!--[\s\S]*?-->/g, "")
+                  .replace(/!\[[^\]]*\]\([^)]*\)/g, "[ảnh]")
                   .trim() || item.message.trim();
               return (
                 <div
@@ -742,29 +739,29 @@ export function SessionChatBox<TExecutor extends string = string>({
                         isRunning
                           ? isSoftInterrupt
                             ? t(
-                                'conversation.queueTray.interruptAndSteerHint',
+                                "conversation.queueTray.interruptAndSteerHint",
                                 {
                                   defaultValue: isVietnamese
-                                    ? 'Ngắt nhẹ bước hiện tại và chạy ngay chỉ dẫn này'
-                                    : 'Soft-interrupt current step and resume immediately with this message',
-                                }
+                                    ? "Ngắt nhẹ bước hiện tại và chạy ngay chỉ dẫn này"
+                                    : "Soft-interrupt current step and resume immediately with this message",
+                                },
                               )
-                            : t('conversation.queueTray.steerNowHint', {
+                            : t("conversation.queueTray.steerNowHint", {
                                 defaultValue: isVietnamese
-                                  ? 'Bơm thẳng vào lượt đang chạy ngay lập tức'
-                                  : 'Inject directly into the active turn now',
+                                  ? "Bơm thẳng vào lượt đang chạy ngay lập tức"
+                                  : "Inject directly into the active turn now",
                               })
-                          : t('conversation.queueTray.runNowHint', {
+                          : t("conversation.queueTray.runNowHint", {
                               defaultValue: isVietnamese
-                                ? 'Chạy ngay tin nhắn này'
-                                : 'Run this queued message now',
+                                ? "Chạy ngay tin nhắn này"
+                                : "Run this queued message now",
                             })
                       }
                       className={cn(
-                        'inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+                        "inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50",
                         isRunning
-                          ? 'border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
-                          : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
+                          ? "border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20"
+                          : "border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20",
                       )}
                     >
                       {isSteeringThis ? (
@@ -777,20 +774,20 @@ export function SessionChatBox<TExecutor extends string = string>({
                       <span>
                         {isRunning
                           ? isSoftInterrupt
-                            ? t('conversation.queueTray.interruptAndSteer', {
+                            ? t("conversation.queueTray.interruptAndSteer", {
                                 defaultValue: isVietnamese
-                                  ? 'Ngắt & Lái'
-                                  : 'Interrupt & Steer',
+                                  ? "Ngắt & Lái"
+                                  : "Interrupt & Steer",
                               })
-                            : t('conversation.queueTray.steerNow', {
+                            : t("conversation.queueTray.steerNow", {
                                 defaultValue: isVietnamese
-                                  ? 'Lái ngay'
-                                  : 'Steer now',
+                                  ? "Lái ngay"
+                                  : "Steer now",
                               })
-                          : t('conversation.queueTray.runNow', {
+                          : t("conversation.queueTray.runNow", {
                               defaultValue: isVietnamese
-                                ? 'Chạy ngay'
-                                : 'Run now',
+                                ? "Chạy ngay"
+                                : "Run now",
                             })}
                       </span>
                     </button>
@@ -798,8 +795,8 @@ export function SessionChatBox<TExecutor extends string = string>({
                       type="button"
                       disabled={isAnySteering}
                       onClick={() => queueTray.onEditItem(item.id)}
-                      aria-label={t('conversation.actions.edit')}
-                      title={t('conversation.actions.edit')}
+                      aria-label={t("conversation.actions.edit")}
+                      title={t("conversation.actions.edit")}
                       className="inline-flex size-6 items-center justify-center rounded border border-border/70 bg-primary text-low transition-colors hover:text-high disabled:opacity-50"
                     >
                       <PencilSimpleIcon className="size-3" />
@@ -808,8 +805,8 @@ export function SessionChatBox<TExecutor extends string = string>({
                       type="button"
                       disabled={isAnySteering}
                       onClick={() => queueTray.onRemoveItem(item.id)}
-                      aria-label={t('conversation.actions.cancel')}
-                      title={t('conversation.actions.cancel')}
+                      aria-label={t("conversation.actions.cancel")}
+                      title={t("conversation.actions.cancel")}
                       className="inline-flex size-6 items-center justify-center rounded border border-border/70 bg-primary text-low transition-colors hover:border-error/40 hover:text-error disabled:opacity-50"
                     >
                       <XIcon className="size-3" />
@@ -819,7 +816,7 @@ export function SessionChatBox<TExecutor extends string = string>({
               );
             })}
           </div>
-        </div>
+        </div>,
       );
     }
 
@@ -829,7 +826,7 @@ export function SessionChatBox<TExecutor extends string = string>({
         <PendingApprovalTray
           key="pending-approval-tray"
           {...pendingApprovalTray}
-        />
+        />,
       );
     }
 
@@ -843,7 +840,7 @@ export function SessionChatBox<TExecutor extends string = string>({
           isSubmitting={askQuestionBanner.isSubmitting}
           isTimedOut={askQuestionBanner.isTimedOut}
           error={askQuestionBanner.error ?? null}
-        />
+        />,
       );
     }
 
@@ -899,12 +896,12 @@ export function SessionChatBox<TExecutor extends string = string>({
                     <button
                       type="button"
                       className="flex items-center gap-1 text-warning text-sm min-w-0 cursor-pointer hover:underline"
-                      title={t('conversation.approval.conflictWarning')}
+                      title={t("conversation.approval.conflictWarning")}
                       onClick={stats.onResolveConflicts}
                     >
                       <WarningIcon className="size-icon-sm flex-shrink-0" />
                       <span className="truncate">
-                        {t('conversation.approval.conflicts', {
+                        {t("conversation.approval.conflicts", {
                           count: stats.conflictedFilesCount,
                         })}
                       </span>
@@ -918,7 +915,7 @@ export function SessionChatBox<TExecutor extends string = string>({
                     >
                       <ArrowsOutIcon className="size-icon-xs shrink-0 text-brand" />
                       <span className="truncate">
-                        {t('common:ui.openWorkspace')}
+                        {t("common:ui.openWorkspace")}
                       </span>
                     </button>
                   ) : onViewCode ? (
@@ -934,7 +931,7 @@ export function SessionChatBox<TExecutor extends string = string>({
                       ) : (
                         <span className="text-sm space-x-half whitespace-nowrap truncate">
                           <span>
-                            {t('diff.filesChanged', { count: filesChanged })}
+                            {t("diff.filesChanged", { count: filesChanged })}
                           </span>
                           {(linesAdded !== undefined ||
                             linesRemoved !== undefined) && (
@@ -961,7 +958,7 @@ export function SessionChatBox<TExecutor extends string = string>({
                   ) : (
                     <span className="text-sm text-low space-x-half whitespace-nowrap truncate min-w-0">
                       <span>
-                        {t('diff.filesChanged', { count: filesChanged })}
+                        {t("diff.filesChanged", { count: filesChanged })}
                       </span>
                       {(linesAdded !== undefined ||
                         linesRemoved !== undefined) && (
@@ -995,15 +992,15 @@ export function SessionChatBox<TExecutor extends string = string>({
                 >
                   <ToolbarIconButton
                     icon={ArrowUpIcon}
-                    title={t('conversation.actions.scrollToPreviousMessage')}
+                    title={t("conversation.actions.scrollToPreviousMessage")}
                     aria-label={t(
-                      'conversation.actions.scrollToPreviousMessage'
+                      "conversation.actions.scrollToPreviousMessage",
                     )}
                     onClick={onScrollToPreviousMessage}
                   />
                 </TurnNavigationPopup>
               )}
-              {renderAgentIcon?.(agent, 'size-icon-xl')}
+              {renderAgentIcon?.(agent, "size-icon-xl")}
             </>
           )}
           {/* Todo progress popup - always rendered, disabled when no todos */}
@@ -1018,7 +1015,7 @@ export function SessionChatBox<TExecutor extends string = string>({
               tokenUsageInfo={tokenUsageInfo}
               sessionId={selectedSessionId}
               fallbackModel={fallbackModel}
-              onCompact={() => editor.onChange('/compact')}
+              onCompact={() => editor.onChange("/compact")}
             />
           )}
           {workspaceMcpControl}
@@ -1032,13 +1029,13 @@ export function SessionChatBox<TExecutor extends string = string>({
               icon={isNewSessionMode ? CheckIcon : PlusIcon}
               onClick={() => onNewSession?.()}
             >
-              {t('conversation.sessions.newSession')}
+              {t("conversation.sessions.newSession")}
             </DropdownMenuItem>
             {sessions.length > 0 && <DropdownMenuSeparator />}
             {sessions.length > 0 ? (
               <>
                 <DropdownMenuLabel>
-                  {t('conversation.sessions.label')}
+                  {t("conversation.sessions.label")}
                 </DropdownMenuLabel>
                 {sessions.map((s, index) => (
                   <DropdownMenuItem
@@ -1053,13 +1050,13 @@ export function SessionChatBox<TExecutor extends string = string>({
                     <span className="flex items-center gap-1.5 max-w-[200px]">
                       {renderAgentIcon?.(
                         s.executor ?? null,
-                        'size-icon shrink-0'
+                        "size-icon shrink-0",
                       )}
                       <span className="truncate">
                         {s.name
                           ? s.name
                           : index === 0
-                            ? t('conversation.sessions.latest')
+                            ? t("conversation.sessions.latest")
                             : formatSessionDate(s.created_at)}
                       </span>
                     </span>
@@ -1068,7 +1065,7 @@ export function SessionChatBox<TExecutor extends string = string>({
               </>
             ) : (
               <DropdownMenuItem disabled>
-                {t('conversation.sessions.noPreviousSessions')}
+                {t("conversation.sessions.noPreviousSessions")}
               </DropdownMenuItem>
             )}
             {onRenameSession && selectedSessionId && !isNewSessionMode && (
@@ -1079,11 +1076,11 @@ export function SessionChatBox<TExecutor extends string = string>({
                   onClick={() =>
                     onRenameSession(
                       selectedSessionId,
-                      selectedSessionObj?.name ?? ''
+                      selectedSessionObj?.name ?? "",
                     )
                   }
                 >
-                  {t('conversation.sessions.rename')}
+                  {t("conversation.sessions.rename")}
                 </DropdownMenuItem>
               </>
             )}
@@ -1101,7 +1098,7 @@ export function SessionChatBox<TExecutor extends string = string>({
             executorHeader={
               isNewSessionMode && (renderAgentIcon || executor) ? (
                 <div className="flex items-center gap-1.5 min-w-0">
-                  {renderAgentIcon?.(agent, 'size-icon-sm')}
+                  {renderAgentIcon?.(agent, "size-icon-sm")}
                   {executor && (
                     <ToolbarDropdown
                       label={
@@ -1112,7 +1109,7 @@ export function SessionChatBox<TExecutor extends string = string>({
                       disabled={isComposerDisabled || isRunning}
                     >
                       <DropdownMenuLabel>
-                        {t('conversation.executors')}
+                        {t("conversation.executors")}
                       </DropdownMenuLabel>
                       {executor.options.map((exec) => (
                         <DropdownMenuItem
@@ -1135,8 +1132,8 @@ export function SessionChatBox<TExecutor extends string = string>({
           </ChatSettingsPopover>
           <ToolbarIconButton
             icon={PaperclipIcon}
-            aria-label={t('tasks:taskFormDialog.attachFile')}
-            title={t('tasks:taskFormDialog.attachFile')}
+            aria-label={t("tasks:taskFormDialog.attachFile")}
+            title={t("tasks:taskFormDialog.attachFile")}
             onClick={handleAttachClick}
             disabled={areContentInsertActionsDisabled}
           />
@@ -1152,8 +1149,8 @@ export function SessionChatBox<TExecutor extends string = string>({
               <DropdownMenuTriggerButton
                 size="sm"
                 icon={DotsThreeIcon}
-                aria-label={t('common:ui.moreActions')}
-                title={t('common:ui.moreActions')}
+                aria-label={t("common:ui.moreActions")}
+                title={t("common:ui.moreActions")}
                 showCaret={false}
                 className="size-8 justify-center px-0"
               />
@@ -1164,7 +1161,7 @@ export function SessionChatBox<TExecutor extends string = string>({
                     disabled={areContentInsertActionsDisabled}
                     onClick={onPrCommentClick}
                   >
-                    {t('common:ui.addPrComments')}
+                    {t("common:ui.addPrComments")}
                   </DropdownMenuItem>
                 )}
                 {toolbarActions?.items.map((item) => (
