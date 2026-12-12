@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { InteractiveImageViewer } from '@vibe/ui/components/InteractiveImageViewer';
 import {
   ArrowsClockwiseIcon,
   ArrowsLeftRightIcon,
@@ -17,8 +18,6 @@ import {
   GlobeIcon,
   ListChecksIcon,
   MagnifyingGlassIcon,
-  MagnifyingGlassMinusIcon,
-  MagnifyingGlassPlusIcon,
   PaperclipIcon,
   PencilSimpleIcon,
   SpinnerIcon,
@@ -136,23 +135,11 @@ function InlineImageViewer({
   workspaceId: string;
   tab: WorkbenchInspectorTab;
 }) {
-  const [zoomMode, setZoomMode] = useState<'fit' | 'actual'>('fit');
-  const [zoomScale, setZoomScale] = useState(1);
   const [dimensions, setDimensions] = useState<{ w: number; h: number } | null>(
     null
   );
-  const [loadError, setLoadError] = useState(false);
   const [attaching, setAttaching] = useState(false);
   const [attachedOk, setAttachedOk] = useState(false);
-  const [isPanning, setIsPanning] = useState(false);
-  const viewportRef = useRef<HTMLDivElement | null>(null);
-  const panStateRef = useRef<{
-    startX: number;
-    startY: number;
-    scrollLeft: number;
-    scrollTop: number;
-  } | null>(null);
-  const didDragRef = useRef(false);
 
   const src =
     tab.imageUrl ??
@@ -163,23 +150,9 @@ function InlineImageViewer({
         : '');
 
   useEffect(() => {
-    setZoomMode('fit');
-    setZoomScale(1);
     setDimensions(null);
-    setLoadError(false);
     setAttachedOk(false);
-    setIsPanning(false);
-    panStateRef.current = null;
-    didDragRef.current = false;
   }, [src, tab.id]);
-
-  useEffect(() => {
-    if (zoomMode !== 'actual') {
-      setIsPanning(false);
-      panStateRef.current = null;
-      didDragRef.current = false;
-    }
-  }, [zoomMode]);
 
   const handleAttachToChat = async () => {
     if (!src || attaching) return;
@@ -224,227 +197,73 @@ function InlineImageViewer({
 
   return (
     <div className="flex h-full min-w-0 flex-col overflow-hidden bg-primary">
-      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border bg-secondary/30 px-3 text-xs">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate font-ibm-plex-mono font-medium text-high">
-            {tab.title}
-          </span>
-          {(dimensions || tab.sizeBytes != null) && (
-            <span className="hidden sm:inline-flex shrink-0 rounded border border-border bg-primary/70 px-1.5 py-0.5 text-[11px] text-low tabular-nums">
-              {dimensions ? `${dimensions.w} × ${dimensions.h}` : ''}
-              {dimensions && tab.sizeBytes ? ' · ' : ''}
-              {tab.sizeBytes ? formatBytes(tab.sizeBytes) : ''}
+      <InteractiveImageViewer
+        src={src}
+        alt={tab.title}
+        toolbarLayout="top"
+        onDimensionsChange={setDimensions}
+        leftControls={
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="max-w-[180px] truncate font-ibm-plex-mono font-medium text-high">
+              {tab.title}
             </span>
-          )}
-        </div>
+            {(dimensions || tab.sizeBytes != null) && (
+              <span className="hidden sm:inline-flex shrink-0 rounded border border-border bg-primary/70 px-1.5 py-0.5 text-[11px] text-low tabular-nums">
+                {dimensions ? `${dimensions.w} × ${dimensions.h}` : ''}
+                {dimensions && tab.sizeBytes ? ' · ' : ''}
+                {tab.sizeBytes ? formatBytes(tab.sizeBytes) : ''}
+              </span>
+            )}
+          </div>
+        }
+        rightControls={
+          <div className="flex items-center gap-1">
+            {src && (
+              <button
+                type="button"
+                disabled={attaching}
+                onClick={() => void handleAttachToChat()}
+                title="Đính ảnh này vào ô nhập Chat cho Agent"
+                className="inline-flex h-6 items-center gap-1 rounded-sm border border-sky-500/35 bg-sky-500/10 px-2 text-xs font-medium text-sky-300 transition-colors hover:bg-sky-500/20 disabled:opacity-50"
+              >
+                {attaching ? (
+                  <SpinnerIcon className="size-3.5 animate-spin" />
+                ) : attachedOk ? (
+                  <CheckIcon
+                    className="size-3.5 text-emerald-400"
+                    weight="bold"
+                  />
+                ) : (
+                  <PaperclipIcon className="size-3.5" />
+                )}
+                <span>{attachedOk ? 'Đã đính kèm' : 'Đính vào Chat'}</span>
+              </button>
+            )}
 
-        <div className="flex shrink-0 items-center gap-1">
-          <div className="inline-flex items-center rounded-sm border border-border bg-primary p-0.5">
+            {src && (
+              <a
+                href={src}
+                download={tab.title}
+                aria-label="Tải xuống"
+                title="Tải xuống"
+                className="inline-flex h-6 w-6 items-center justify-center rounded-sm border border-border bg-primary text-low hover:text-normal transition-colors"
+              >
+                <DownloadSimpleIcon className="size-3.5" />
+              </a>
+            )}
+
             <button
               type="button"
-              onClick={() => {
-                setZoomMode('fit');
-                setZoomScale(1);
-              }}
-              className={cn(
-                'rounded-sm px-2 py-0.5 text-xs font-medium transition-colors',
-                zoomMode === 'fit'
-                  ? 'bg-brand text-white'
-                  : 'text-low hover:text-normal'
-              )}
+              onClick={handleOpenFullscreen}
+              title="Phóng toàn màn hình"
+              aria-label="Phóng toàn màn hình"
+              className="inline-flex h-6 items-center gap-1 rounded-sm border border-border bg-primary px-1.5 text-xs text-low hover:text-normal transition-colors"
             >
-              Vừa khung
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setZoomMode('actual');
-                setZoomScale(1);
-              }}
-              className={cn(
-                'rounded-sm px-2 py-0.5 text-xs font-medium transition-colors',
-                zoomMode === 'actual' && zoomScale === 1
-                  ? 'bg-brand text-white'
-                  : 'text-low hover:text-normal'
-              )}
-            >
-              1:1
+              <ArrowsOutSimpleIcon className="size-3.5" />
             </button>
           </div>
-
-          <div className="hidden sm:inline-flex items-center gap-0.5 rounded-sm border border-border bg-primary p-0.5">
-            <button
-              type="button"
-              onClick={() => {
-                setZoomMode('actual');
-                setZoomScale((s) =>
-                  Math.max(0.25, Number((s - 0.25).toFixed(2)))
-                );
-              }}
-              aria-label="Thu nhỏ"
-              title="Thu nhỏ"
-              className="rounded-sm p-1 text-low hover:bg-secondary hover:text-normal"
-            >
-              <MagnifyingGlassMinusIcon className="size-3.5" />
-            </button>
-            <span className="min-w-[42px] text-center font-ibm-plex-mono text-[11px] text-normal tabular-nums">
-              {zoomMode === 'fit' ? 'Fit' : `${Math.round(zoomScale * 100)}%`}
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                setZoomMode('actual');
-                setZoomScale((s) => Math.min(3, Number((s + 0.25).toFixed(2))));
-              }}
-              aria-label="Phóng to"
-              title="Phóng to"
-              className="rounded-sm p-1 text-low hover:bg-secondary hover:text-normal"
-            >
-              <MagnifyingGlassPlusIcon className="size-3.5" />
-            </button>
-          </div>
-
-          {src && (
-            <button
-              type="button"
-              disabled={attaching}
-              onClick={() => void handleAttachToChat()}
-              title="Đính ảnh này vào ô nhập Chat cho Agent"
-              className="inline-flex h-7 items-center gap-1 rounded-sm border border-sky-500/35 bg-sky-500/10 px-2 text-xs font-medium text-sky-300 transition-colors hover:bg-sky-500/20 disabled:opacity-50"
-            >
-              {attaching ? (
-                <SpinnerIcon className="size-3.5 animate-spin" />
-              ) : attachedOk ? (
-                <CheckIcon
-                  className="size-3.5 text-emerald-400"
-                  weight="bold"
-                />
-              ) : (
-                <PaperclipIcon className="size-3.5" />
-              )}
-              <span>{attachedOk ? 'Đã đính kèm' : 'Đính vào Chat'}</span>
-            </button>
-          )}
-
-          {src && (
-            <a
-              href={src}
-              download={tab.title}
-              aria-label="Tải xuống"
-              title="Tải xuống"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-sm border border-border bg-primary text-low hover:text-normal transition-colors"
-            >
-              <DownloadSimpleIcon className="size-3.5" />
-            </a>
-          )}
-
-          <button
-            type="button"
-            onClick={handleOpenFullscreen}
-            title="Phóng toàn màn hình"
-            aria-label="Phóng toàn màn hình"
-            className="inline-flex h-7 items-center gap-1 rounded-sm border border-border bg-primary px-2 text-xs text-low hover:text-normal transition-colors"
-          >
-            <ArrowsOutSimpleIcon className="size-3.5" />
-          </button>
-        </div>
-      </div>
-
-      <div
-        ref={viewportRef}
-        onMouseDown={(e) => {
-          if (zoomMode !== 'actual' || e.button !== 0 || loadError || !src)
-            return;
-          const viewport = viewportRef.current;
-          if (!viewport) return;
-          didDragRef.current = false;
-          panStateRef.current = {
-            startX: e.clientX,
-            startY: e.clientY,
-            scrollLeft: viewport.scrollLeft,
-            scrollTop: viewport.scrollTop,
-          };
-        }}
-        onMouseMove={(e) => {
-          const pan = panStateRef.current;
-          const viewport = viewportRef.current;
-          if (!pan || !viewport) return;
-          const dx = e.clientX - pan.startX;
-          const dy = e.clientY - pan.startY;
-          if (!didDragRef.current && Math.hypot(dx, dy) > 4) {
-            didDragRef.current = true;
-            setIsPanning(true);
-          }
-          if (didDragRef.current) {
-            viewport.scrollLeft = pan.scrollLeft - dx;
-            viewport.scrollTop = pan.scrollTop - dy;
-          }
-        }}
-        onMouseUp={() => {
-          panStateRef.current = null;
-          setIsPanning(false);
-        }}
-        onMouseLeave={() => {
-          panStateRef.current = null;
-          setIsPanning(false);
-        }}
-        className={cn(
-          'flex flex-1 min-h-0 min-w-0 overflow-auto bg-secondary/20',
-          zoomMode === 'actual' &&
-            (isPanning ? 'cursor-grabbing select-none' : 'cursor-grab')
-        )}
-      >
-        <div
-          className={cn(
-            'm-auto flex items-center justify-center p-4',
-            zoomMode === 'fit' ? 'h-full w-full' : 'shrink-0'
-          )}
-        >
-          {loadError || !src ? (
-            <div className="text-xs text-error">
-              Không thể tải ảnh xem trước.
-            </div>
-          ) : (
-            <img
-              src={src}
-              alt={tab.title}
-              draggable={false}
-              onClick={() => {
-                if (didDragRef.current) {
-                  didDragRef.current = false;
-                  return;
-                }
-                setZoomMode((m) => (m === 'fit' ? 'actual' : 'fit'));
-                setZoomScale(1);
-              }}
-              onLoad={(e) =>
-                setDimensions({
-                  w: e.currentTarget.naturalWidth,
-                  h: e.currentTarget.naturalHeight,
-                })
-              }
-              onError={() => setLoadError(true)}
-              style={
-                zoomMode === 'actual' && dimensions
-                  ? {
-                      width: Math.round(dimensions.w * zoomScale),
-                      height: Math.round(dimensions.h * zoomScale),
-                    }
-                  : undefined
-              }
-              className={cn(
-                'rounded-md border border-border bg-primary shadow-md transition-transform',
-                zoomMode === 'fit'
-                  ? 'max-h-full max-w-full cursor-zoom-in object-contain'
-                  : cn(
-                      'max-h-none max-w-none shrink-0',
-                      isPanning ? 'cursor-grabbing' : 'cursor-grab'
-                    )
-              )}
-            />
-          )}
-        </div>
-      </div>
+        }
+      />
     </div>
   );
 }

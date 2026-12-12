@@ -12,6 +12,7 @@ import {
   StopIcon,
 } from '@phosphor-icons/react';
 import type { NineRouterState, NineRouterStatus } from 'shared/types';
+import { AnimatedTabs } from '@vibe/ui/components/AnimatedTabs';
 import { Button } from '@vibe/ui/components/Button';
 import { nineRouterApi } from '@/shared/lib/api';
 import { useUserSystem } from '@/shared/hooks/useUserSystem';
@@ -568,32 +569,32 @@ export function RouterPage() {
         )}
 
         <nav className="flex gap-1">
-          {(['dashboard', 'combos', 'routing', 'logs'] as const).map((id) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setTab(id)}
-              className={cn(
-                'rounded-sm px-3 py-1 text-sm',
-                tab === id
-                  ? 'bg-secondary font-medium text-high'
-                  : 'text-low hover:text-normal'
-              )}
-            >
-              {TAB_LABELS[id]}
-              {id === 'routing' && settings?.route_agents && (
-                <span
-                  className="ml-1.5 inline-block size-1.5 rounded-full bg-success align-middle"
-                  aria-label={t('settings.router.routing.on')}
-                />
-              )}
-              {id === 'combos' && status && status.combos.length > 0 && (
-                <span className="ml-1.5 text-xs text-low tabular-nums">
-                  {status.combos.length}
-                </span>
-              )}
-            </button>
-          ))}
+          <AnimatedTabs
+            activeId={tab}
+            onSelect={(id) => setTab(id as Tab)}
+            items={(['dashboard', 'combos', 'routing', 'logs'] as const).map(
+              (id) => ({
+                id,
+                label: (
+                  <>
+                    <span>{TAB_LABELS[id]}</span>
+                    {id === 'routing' && settings?.route_agents && (
+                      <span
+                        className="inline-block size-1.5 rounded-full bg-success"
+                        aria-label={t('settings.router.routing.on')}
+                      />
+                    )}
+                    {id === 'combos' && status && status.combos.length > 0 && (
+                      <span className="text-xs text-low tabular-nums">
+                        {status.combos.length}
+                      </span>
+                    )}
+                  </>
+                ),
+              })
+            )}
+            tabClassName="px-3 py-1 text-sm"
+          />
         </nav>
       </header>
 

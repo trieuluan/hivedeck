@@ -12,6 +12,8 @@ import {
   PushPinIcon,
   TagIcon,
 } from '@phosphor-icons/react';
+import { BorderBeam } from '@vibe/ui/components/BorderBeam';
+import { LighthouseBeam } from '@vibe/ui/components/LighthouseBeam';
 import { BaseCodingAgent } from 'shared/types';
 import { cn } from '@/shared/lib/utils';
 import { projectsApi, repoApi, workspacesApi } from '@/shared/lib/api';
@@ -134,38 +136,45 @@ function NeedsYouStrip({
 
   if (inReview.length === 0 && !captainBlocked) return null;
   return (
-    <section
-      aria-label={t('captain.needsYou')}
-      className="flex flex-col gap-1 border-b border-border bg-warning/5 px-base py-half animate-in fade-in-0 slide-in-from-top-1 duration-200 motion-reduce:animate-none"
+    <BorderBeam
+      active={captainBlocked || inReview.length > 0}
+      tone="warning"
+      className="mx-2 my-1.5"
+      innerClassName="bg-secondary"
     >
-      <p className="text-xs font-medium text-warning">
-        {t('captain.needsYou')}
-      </p>
-      {captainBlocked && (
-        <p className="text-xs text-normal">{t('captain.waitingApproval')}</p>
-      )}
-      {inReview.slice(0, 3).map((issue) => (
-        <button
-          key={issue.id}
-          type="button"
-          onClick={() => appNavigation.goToProjectIssue(projectId, issue.id)}
-          className="group flex min-w-0 items-center gap-1.5 rounded-sm px-1 py-0.5 -mx-1 text-left text-xs text-normal hover:bg-secondary"
-        >
-          <span className="shrink-0 font-ibm-plex-mono text-low">
-            {issue.simple_id}
-          </span>
-          <span className="truncate">{issue.title}</span>
-          <span className="ml-auto shrink-0 text-low group-hover:text-normal">
-            {t('captain.review')} →
-          </span>
-        </button>
-      ))}
-      {inReview.length > 3 && (
-        <p className="text-xs text-low">
-          {t('captain.moreInReview', { count: inReview.length - 3 })}
+      <section
+        aria-label={t('captain.needsYou')}
+        className="flex flex-col gap-1 bg-warning/5 px-base py-half animate-in fade-in-0 slide-in-from-top-1 duration-200 motion-reduce:animate-none"
+      >
+        <p className="text-xs font-medium text-warning">
+          {t('captain.needsYou')}
         </p>
-      )}
-    </section>
+        {captainBlocked && (
+          <p className="text-xs text-normal">{t('captain.waitingApproval')}</p>
+        )}
+        {inReview.slice(0, 3).map((issue) => (
+          <button
+            key={issue.id}
+            type="button"
+            onClick={() => appNavigation.goToProjectIssue(projectId, issue.id)}
+            className="group flex min-w-0 items-center gap-1.5 rounded-sm px-1 py-0.5 -mx-1 text-left text-xs text-normal hover:bg-secondary"
+          >
+            <span className="shrink-0 font-ibm-plex-mono text-low">
+              {issue.simple_id}
+            </span>
+            <span className="truncate">{issue.title}</span>
+            <span className="ml-auto shrink-0 text-low group-hover:text-normal">
+              {t('captain.review')} →
+            </span>
+          </button>
+        ))}
+        {inReview.length > 3 && (
+          <p className="text-xs text-low">
+            {t('captain.moreInReview', { count: inReview.length - 3 })}
+          </p>
+        )}
+      </section>
+    </BorderBeam>
   );
 }
 
@@ -381,9 +390,12 @@ export function ProjectCaptainColumn({
           onClick={() => onModeChange('slideup')}
           className="flex min-w-0 flex-1 items-center gap-2 text-left"
         >
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brand/15 text-brand ring-1 ring-brand/25">
+          <LighthouseBeam
+            active={Boolean(status?.active)}
+            className="h-7 w-7 shrink-0 rounded-lg bg-brand/15 text-brand ring-1 ring-brand/25"
+          >
             <LighthouseIcon className="size-4" weight="duotone" />
-          </div>
+          </LighthouseBeam>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
               <span className="truncate text-xs font-semibold text-high">
@@ -483,9 +495,12 @@ export function ProjectCaptainColumn({
             <DotsSixVerticalIcon className="size-3.5" weight="bold" />
           </div>
         )}
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand/15 text-brand ring-1 ring-brand/25">
+        <LighthouseBeam
+          active={Boolean(status?.active)}
+          className="h-8 w-8 shrink-0 rounded-lg bg-brand/15 text-brand ring-1 ring-brand/25"
+        >
           <LighthouseIcon className="size-icon-base" weight="duotone" />
-        </div>
+        </LighthouseBeam>
         <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold text-high">
             {t('captain.title')}

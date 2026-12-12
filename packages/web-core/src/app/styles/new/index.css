@@ -22,7 +22,10 @@ html {
 [data-desktop-drag-region] textarea,
 [data-desktop-drag-region] select,
 [data-desktop-drag-region] [role='button'],
-[data-desktop-drag-region] [data-no-drag] {
+[data-desktop-drag-region] [data-no-drag],
+[data-no-drag],
+[data-no-drag] *,
+[role='dialog'] {
   -webkit-app-region: no-drag;
 }
 
@@ -959,5 +962,177 @@ body.dnd-dragging * {
   .hd-todo-ring-arc,
   .hd-todo-collapse {
     transition-duration: 80ms !important;
+  }
+}
+
+@keyframes sen-beam-sweep {
+  0% {
+    transform: rotate(-30deg);
+    opacity: 0.4;
+  }
+  50% {
+    transform: rotate(30deg);
+    opacity: 0.9;
+  }
+  100% {
+    transform: rotate(-30deg);
+    opacity: 0.4;
+  }
+}
+
+@keyframes sen-border-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes sen-pulse-bar {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scaleY(0.55);
+  }
+  50% {
+    opacity: 1;
+    transform: scaleY(1);
+  }
+}
+
+@keyframes sen-beam-dash {
+  to {
+    stroke-dashoffset: -48;
+  }
+}
+
+@keyframes sen-stamp-pop {
+  0% {
+    transform: scale(1.6) rotate(-14deg);
+    opacity: 0;
+  }
+  65% {
+    transform: scale(0.95) rotate(-7deg);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1) rotate(-8deg);
+    opacity: 0.92;
+  }
+}
+
+@keyframes sen-digit-roll {
+  0% {
+    transform: translateY(40%);
+    opacity: 0.25;
+  }
+  100% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes sen-spark-fly {
+  0% {
+    transform: translate(-50%, -50%) rotate(var(--ang)) translateY(0) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-50%, -50%) rotate(var(--ang)) translateY(-20px)
+      scale(0.3);
+    opacity: 0;
+  }
+}
+
+@keyframes sen-check-draw {
+  from {
+    stroke-dasharray: 24;
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dasharray: 24;
+    stroke-dashoffset: 0;
+  }
+}
+
+.sen-beam-sweep {
+  animation: sen-beam-sweep 3s ease-in-out infinite;
+  transform-origin: 50% 85%;
+}
+
+.sen-border-beam {
+  position: relative;
+  overflow: hidden;
+}
+
+.sen-border-beam::before {
+  content: '';
+  position: absolute;
+  inset: -140%;
+  background: conic-gradient(
+    from 0deg,
+    transparent 72%,
+    hsl(var(--warning, 38 92% 50%)) 88%,
+    transparent 100%
+  );
+  animation: sen-border-spin 3.4s linear infinite;
+  pointer-events: none;
+}
+
+.sen-border-beam-brand::before {
+  background: conic-gradient(
+    from 0deg,
+    transparent 72%,
+    hsl(var(--brand)) 88%,
+    transparent 100%
+  );
+}
+
+.sen-border-beam-inner {
+  position: relative;
+  z-index: 1;
+}
+
+.sen-bar-1 {
+  animation: sen-pulse-bar 1.1s ease-in-out infinite 0s;
+}
+.sen-bar-2 {
+  animation: sen-pulse-bar 1.1s ease-in-out infinite 0.18s;
+}
+.sen-bar-3 {
+  animation: sen-pulse-bar 1.1s ease-in-out infinite 0.36s;
+}
+
+.sen-beam-flow {
+  stroke-dasharray: 8 16;
+  animation: sen-beam-dash 1.2s linear infinite;
+}
+
+.sen-stamp {
+  animation: sen-stamp-pop 0.32s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.sen-digit {
+  animation: sen-digit-roll 0.24s ease-out;
+}
+
+.sen-spark {
+  animation: sen-spark-fly 0.45s ease-out forwards;
+}
+
+.sen-check-draw {
+  animation: sen-check-draw 0.24s ease-out forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sen-beam-sweep,
+  .sen-border-beam::before,
+  .sen-bar-1,
+  .sen-bar-2,
+  .sen-bar-3,
+  .sen-beam-flow,
+  .sen-stamp,
+  .sen-digit,
+  .sen-spark,
+  .sen-check-draw {
+    animation: none !important;
   }
 }

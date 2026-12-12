@@ -16,6 +16,7 @@ import {
   WarningIcon,
   XIcon,
 } from '@phosphor-icons/react';
+import { ClickSpark } from '@vibe/ui/components/ClickSpark';
 import {
   memoriesApi,
   type ApproveMemoryProposalRequest,
@@ -734,24 +735,26 @@ export function ProjectMemoriesPage() {
                           >
                             Approve (On-demand)
                           </button>
-                          <button
-                            type="button"
-                            disabled={approveMutation.isPending}
-                            onClick={() =>
-                              approveMutation.mutate({
-                                id: proposal.id,
-                                overrides: {
-                                  inject_mode: 'always',
-                                  ...(isEditing && proposalDraft
-                                    ? proposalDraft
-                                    : {}),
-                                },
-                              })
-                            }
-                            className="rounded bg-brand px-2.5 py-1 text-[11px] font-medium text-white hover:opacity-90 cursor-pointer"
-                          >
-                            Approve (Always)
-                          </button>
+                          <ClickSpark>
+                            <button
+                              type="button"
+                              disabled={approveMutation.isPending}
+                              onClick={() =>
+                                approveMutation.mutate({
+                                  id: proposal.id,
+                                  overrides: {
+                                    inject_mode: 'always',
+                                    ...(isEditing && proposalDraft
+                                      ? proposalDraft
+                                      : {}),
+                                  },
+                                })
+                              }
+                              className="rounded bg-brand px-2.5 py-1 text-[11px] font-medium text-white hover:opacity-90 cursor-pointer"
+                            >
+                              Approve (Always)
+                            </button>
+                          </ClickSpark>
                           <button
                             type="button"
                             disabled={deleteMutation.isPending}

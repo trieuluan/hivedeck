@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   BrainIcon,
   CaretRightIcon,
@@ -12,6 +12,7 @@ import {
   XCircleIcon,
 } from '@phosphor-icons/react';
 import { cn } from '../lib/cn';
+import { NumberFlow } from './NumberFlow';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -31,6 +32,7 @@ import {
 export interface SidebarProjectCardsProps {
   projects: readonly SidebarProject[];
   activeProjectId: string | null;
+  workspaceProjectId?: string | null;
   activeProjectMemoriesId?: string | null;
   workspaces: OutlinerWorkspace[];
   archivedWorkspaces?: OutlinerWorkspace[];
@@ -40,6 +42,7 @@ export interface SidebarProjectCardsProps {
   loadingTasksProjectIds?: ReadonlySet<string>;
   workspaceByIssueId?: ReadonlyMap<string, OutlinerWorkspace>;
   captainByProject?: ReadonlyMap<string, CaptainState>;
+  captainWorkspaceByProject?: ReadonlyMap<string, string>;
   activeIssueId?: string | null;
   isLoading?: boolean;
   onSelectWorkspace: (id: string) => void;
@@ -59,6 +62,7 @@ export interface SidebarProjectCardsProps {
 export function SidebarProjectCards({
   projects,
   activeProjectId,
+  workspaceProjectId,
   workspaces,
   archivedWorkspaces = [],
   membership,
@@ -67,6 +71,7 @@ export function SidebarProjectCards({
   loadingTasksProjectIds,
   workspaceByIssueId,
   captainByProject,
+  captainWorkspaceByProject,
   activeIssueId,
   isLoading,
   onSelectWorkspace,
@@ -80,9 +85,24 @@ export function SidebarProjectCards({
   activeProjectMemoriesId,
 }: SidebarProjectCardsProps) {
   const [expandedProjects, setExpandedProjects] = useState<Set<string>>(
-    () => new Set(activeProjectId ? [activeProjectId] : [])
+    () =>
+      new Set(
+        [activeProjectId, workspaceProjectId].filter((id): id is string =>
+          Boolean(id)
+        )
+      )
   );
   const [standaloneOpen, setStandaloneOpen] = useState(false);
+
+  useEffect(() => {
+    if (!workspaceProjectId) return;
+    setExpandedProjects((prev) => {
+      if (prev.has(workspaceProjectId)) return prev;
+      const next = new Set(prev);
+      next.add(workspaceProjectId);
+      return next;
+    });
+  }, [workspaceProjectId]);
 
   const rootProjects = useMemo(
     () =>
@@ -123,12 +143,20 @@ export function SidebarProjectCards({
       {rootProjects.map((project) => {
         const isActive =
           project.id === activeProjectId ||
-          project.id === activeProjectMemoriesId;
+          project.id === activeProjectMemoriesId ||
+          project.id === workspaceProjectId;
         const isMemoryActive = project.id === activeProjectMemoriesId;
         const activeMemCount = project.activeMemoryCount ?? 0;
         const pendingMemCount = project.pendingMemoryProposalsCount ?? 0;
-        const isExpanded = isActive || expandedProjects.has(project.id);
+        const isExpanded =
+          project.id === activeProjectId ||
+          project.id === activeProjectMemoriesId ||
+          expandedProjects.has(project.id);
         const captain = captainByProject?.get(project.id);
+        const captainWorkspaceId = captainWorkspaceByProject?.get(project.id);
+        const isCaptainActive = Boolean(
+          captainWorkspaceId && captainWorkspaceId === activeWorkspaceId
+        );
         const captainStatus =
           captain === 'running'
             ? {
@@ -322,10 +350,22 @@ export function SidebarProjectCards({
               <span>Captain:</span>
               <button
                 type="button"
-                onClick={() => onOpenProjectPage?.(project.id)}
+                onClick={() => {
+                  if (captainWorkspaceId) {
+                    onSelectWorkspace(captainWorkspaceId);
+                  } else {
+                    onOpenProjectPage?.(project.id);
+                  }
+                }}
+                title={
+                  captainWorkspaceId
+                    ? 'Mở Thuyền trưởng toàn màn hình'
+                    : 'Mở Board project'
+                }
                 className={cn(
                   'inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium transition-[transform,background-color,color] duration-150 active:scale-95 motion-reduce:transition-none',
-                  captainStatus.pillClass
+                  captainStatus.pillClass,
+                  isCaptainActive && 'ring-1 ring-brand/70'
                 )}
               >
                 <span
@@ -352,12 +392,12 @@ export function SidebarProjectCards({
                   <span>Bộ nhớ</span>
                   {activeMemCount > 0 && (
                     <span className="font-ibm-plex-mono text-[10px]">
-                      {activeMemCount}
+                      <NumberFlow value={activeMemCount} />
                     </span>
                   )}
                   {pendingMemCount > 0 && (
                     <span className="rounded bg-amber-500/20 px-1 font-ibm-plex-mono text-[10px] text-amber-300">
-                      +{pendingMemCount}
+                      +<NumberFlow value={pendingMemCount} />
                     </span>
                   )}
                 </button>

@@ -15,7 +15,7 @@ import { useSyncErrorContext } from '@/shared/hooks/useSyncErrorContext';
 import { useDesktopFullscreen } from '@/shared/hooks/useDesktopFullscreen';
 import { useDesktopHistoryNavigation } from '@/shared/hooks/useDesktopHistoryNavigation';
 import { useWorkspaceContext } from '@/shared/hooks/useWorkspaceContext';
-import { useWorkspacesContext } from '@/shared/hooks/useWorkspacesContext';
+import { useWorkspaceProjectContext } from '@/shared/hooks/useWorkspaceProjectContext';
 import { useShape } from '@/shared/integrations/electric/hooks';
 import { getModifierKey, isDesktopMac } from '@/shared/lib/platform';
 import { getProjectDestination } from '@/shared/lib/routes/appNavigation';
@@ -59,7 +59,6 @@ export function DesktopTitlebarContainer({
   const { t } = useTranslation();
   const { executeAction } = useActions();
   const { workspace: selectedWorkspace, isCreateMode } = useWorkspaceContext();
-  const { workspaces } = useWorkspacesContext();
   const syncErrorContext = useSyncErrorContext();
   const appNavigation = useAppNavigation();
   const destination = useCurrentAppDestination();
@@ -78,13 +77,11 @@ export function DesktopTitlebarContainer({
   const isOnProjectSubRoute =
     projectDestination !== null && projectDestination.kind !== 'project';
 
-  const linkedRemoteWorkspace = useMemo(() => {
-    if (!selectedWorkspace?.id) return null;
-    return (
-      workspaces.find((w) => w.local_workspace_id === selectedWorkspace.id) ??
-      null
-    );
-  }, [workspaces, selectedWorkspace?.id]);
+  const {
+    projectId: resolvedWorkspaceProjectId,
+    linkedIssueId,
+    isCaptainWorkspace,
+  } = useWorkspaceProjectContext(isCreateMode ? null : selectedWorkspace?.id);
 
   const actionCtx = useActionVisibilityContext();
 
@@ -119,8 +116,7 @@ export function DesktopTitlebarContainer({
     [actionCtx, handleExecuteAction]
   );
 
-  const linkedProjectId = linkedRemoteWorkspace?.project_id ?? null;
-  const linkedIssueId = linkedRemoteWorkspace?.issue_id ?? null;
+  const linkedProjectId = resolvedWorkspaceProjectId;
   const shouldResolveWorkspaceBreadcrumbs =
     !isOnProjectPage && !isCreateMode && !!linkedProjectId;
   const shouldResolveIssueBreadcrumb =
@@ -184,8 +180,9 @@ export function DesktopTitlebarContainer({
         }
       }
 
-      const workspaceLabel =
-        selectedWorkspace?.name || selectedWorkspace?.branch || '';
+      const workspaceLabel = isCaptainWorkspace
+        ? t('common:captain.title', { defaultValue: 'Thuyền trưởng' })
+        : selectedWorkspace?.name || selectedWorkspace?.branch || '';
       if (workspaceLabel) {
         items.push({ label: workspaceLabel });
       }
@@ -228,6 +225,7 @@ export function DesktopTitlebarContainer({
     projectIssues,
     selectedWorkspace?.name,
     selectedWorkspace?.branch,
+    isCaptainWorkspace,
     location.pathname,
     appNavigation,
     t,
@@ -268,10 +266,11 @@ export function DesktopTitlebarContainer({
       leftSlot={
         !breadcrumbs &&
         !isWaitingForBreadcrumbData &&
-        linkedRemoteWorkspace?.issue_id ? (
+        linkedProjectId &&
+        linkedIssueId ? (
           <RemoteIssueLink
-            projectId={linkedRemoteWorkspace.project_id}
-            issueId={linkedRemoteWorkspace.issue_id}
+            projectId={linkedProjectId}
+            issueId={linkedIssueId}
           />
         ) : null
       }

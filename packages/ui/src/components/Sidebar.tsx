@@ -20,6 +20,8 @@ interface SidebarProps {
   projects: readonly SidebarProject[];
   /** Project id whose destination the user is currently on, if any. */
   activeProjectId: string | null;
+  /** Project id owning the currently open workspace (Captain or Crew), if any. */
+  workspaceProjectId?: string | null;
   /** Active (non-archived) workspaces, fed into each project's tree. */
   workspaces: OutlinerWorkspace[];
   /** Archived workspaces. */
@@ -33,6 +35,8 @@ interface SidebarProps {
   workspaceByIssueId?: ReadonlyMap<string, OutlinerWorkspace>;
   /** project id → its captain's state (captain row). */
   captainByProject?: ReadonlyMap<string, CaptainState>;
+  /** project id → its captain workspace id. */
+  captainWorkspaceByProject?: ReadonlyMap<string, string>;
   /** local_workspace_id → set of project ids (for tree grouping). */
   membership: WorkspaceProjectMembership;
   /** Workspace id whose destination the user is currently on, if any. */
@@ -93,6 +97,7 @@ interface SidebarProps {
 export function Sidebar({
   projects,
   activeProjectId,
+  workspaceProjectId,
   activeProjectMemoriesId,
   workspaces,
   archivedWorkspaces = [],
@@ -121,6 +126,7 @@ export function Sidebar({
   onMarkSeen,
   workspaceByIssueId,
   captainByProject,
+  captainWorkspaceByProject,
 }: SidebarProps) {
   const { t } = useTranslation('common');
   const titleId = useId();
@@ -182,6 +188,7 @@ export function Sidebar({
         <SidebarProjectCards
           projects={projects}
           activeProjectId={activeProjectId}
+          workspaceProjectId={workspaceProjectId}
           activeProjectMemoriesId={activeProjectMemoriesId}
           workspaces={workspaces}
           archivedWorkspaces={archivedWorkspaces}
@@ -190,6 +197,7 @@ export function Sidebar({
           tasksByProject={tasksByProject}
           workspaceByIssueId={workspaceByIssueId}
           captainByProject={captainByProject}
+          captainWorkspaceByProject={captainWorkspaceByProject}
           loadingTasksProjectIds={loadingTasksProjectIds}
           activeIssueId={activeIssueId}
           isLoading={isLoadingProjects || isLoadingWorkspaces}

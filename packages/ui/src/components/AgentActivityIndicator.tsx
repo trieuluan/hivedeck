@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { WarningIcon } from '@phosphor-icons/react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../lib/cn';
+import { ThinkingIndicator } from './ThinkingIndicator';
 
 export const AGENT_STALE_AFTER_MS = 10 * 60 * 1000;
 
@@ -74,6 +75,7 @@ export function AgentActivityIndicator({
         <span aria-hidden="true" className="opacity-50">
           ·
         </span>
+        {!stale && <ThinkingIndicator />}
         <span className="font-ibm-plex-mono tabular-nums">{elapsed}</span>
         {stale && (
           <span role="status" className="flex shrink-0 items-center gap-1">

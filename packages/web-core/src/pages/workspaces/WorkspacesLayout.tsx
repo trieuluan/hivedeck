@@ -33,6 +33,7 @@ import { WorkspaceArtifactsContainer } from './WorkspaceArtifactsContainer';
 import { ChangesPanelContainer } from './ChangesPanelContainer';
 import { CreateChatBoxContainer } from '@/shared/components/CreateChatBoxContainer';
 import { PreviewBrowserContainer } from './PreviewBrowserContainer';
+import { ProjectCrewSwitcherContainer } from './ProjectCrewSwitcherContainer';
 import { useDesktopShell } from '@/shared/components/ui-new/containers/DesktopShellContext';
 
 import {
@@ -150,9 +151,7 @@ export function WorkspacesLayout() {
     const targetWorkspaceId = selectedWorkspace.id;
 
     const onKeyDown = (e: KeyboardEvent) => {
-      const mod = isMac()
-        ? e.metaKey && !e.ctrlKey
-        : e.ctrlKey && !e.metaKey;
+      const mod = isMac() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
       if (
         !mod ||
         e.shiftKey ||
@@ -228,29 +227,37 @@ export function WorkspacesLayout() {
                 global sidebar now (ADR-007). */}
             <div
               className={cn(
-                'flex-1 min-h-0 overflow-hidden',
+                'flex flex-1 flex-col min-h-0 overflow-hidden',
                 mobileTab !== 'chat' && 'hidden'
               )}
             >
-              {isCreateMode ? (
-                <CreateChatBoxContainer
-                  onWorkspaceCreated={handleWorkspaceCreated}
-                />
-              ) : (
-                <WorkspacesMainContainer
-                  ref={mainContainerRef}
-                  selectedWorkspace={selectedWorkspace ?? null}
-                  selectedSession={selectedSession}
-                  selectedSessionId={selectedSessionId}
-                  sessions={sessions}
-                  repos={repos}
-                  onSelectSession={selectSession}
-                  isLoading={isLoading}
-                  isSessionsLoading={isSessionsLoading}
-                  isNewSessionMode={isNewSessionMode}
-                  onStartNewSession={startNewSession}
+              {!isCreateMode && (
+                <ProjectCrewSwitcherContainer
+                  workspaceId={workspaceId}
+                  isCreateMode={isCreateMode}
                 />
               )}
+              <div className="flex-1 min-h-0 overflow-hidden">
+                {isCreateMode ? (
+                  <CreateChatBoxContainer
+                    onWorkspaceCreated={handleWorkspaceCreated}
+                  />
+                ) : (
+                  <WorkspacesMainContainer
+                    ref={mainContainerRef}
+                    selectedWorkspace={selectedWorkspace ?? null}
+                    selectedSession={selectedSession}
+                    selectedSessionId={selectedSessionId}
+                    sessions={sessions}
+                    repos={repos}
+                    onSelectSession={selectSession}
+                    isLoading={isLoading}
+                    isSessionsLoading={isSessionsLoading}
+                    isNewSessionMode={isNewSessionMode}
+                    onStartNewSession={startNewSession}
+                  />
+                )}
+              </div>
             </div>
 
             {/* Changes tab */}
@@ -348,7 +355,8 @@ export function WorkspacesLayout() {
 
   const isRightPanelVisible =
     rightMainPanelMode !== null && !isCreateMode && Boolean(selectedWorkspace);
-  const effectiveLeftMainVisible = isLeftMainPanelVisible || !isRightPanelVisible;
+  const effectiveLeftMainVisible =
+    isLeftMainPanelVisible || !isRightPanelVisible;
 
   const mainContent = (
     <ReviewProvider workspaceId={selectedWorkspace?.id}>
@@ -366,7 +374,15 @@ export function WorkspacesLayout() {
                 minSize="20%"
                 className="flex flex-col min-w-0 h-full overflow-hidden"
               >
-                {desktopShell?.ownsCenterHeader ? desktopShell.centerHeader : null}
+                {desktopShell?.ownsCenterHeader
+                  ? desktopShell.centerHeader
+                  : null}
+                {!isCreateMode && (
+                  <ProjectCrewSwitcherContainer
+                    workspaceId={workspaceId}
+                    isCreateMode={isCreateMode}
+                  />
+                )}
                 <div className="flex-1 min-h-0 overflow-hidden">
                   {isCreateMode ? (
                     <CreateChatBoxContainer
@@ -401,18 +417,18 @@ export function WorkspacesLayout() {
             {isRightPanelVisible &&
               selectedWorkspace &&
               rightMainPanelMode !== null && (
-              <Panel
-                id="right-main"
-                minSize="25%"
-                className="min-w-0 h-full overflow-hidden"
-              >
-                <AuxiliaryPaneContainer
-                  workspace={selectedWorkspace}
-                  repos={repos}
-                  activeMode={rightMainPanelMode}
-                />
-              </Panel>
-            )}
+                <Panel
+                  id="right-main"
+                  minSize="25%"
+                  className="min-w-0 h-full overflow-hidden"
+                >
+                  <AuxiliaryPaneContainer
+                    workspace={selectedWorkspace}
+                    repos={repos}
+                    activeMode={rightMainPanelMode}
+                  />
+                </Panel>
+              )}
           </Group>
         </div>
       </ChangesViewProvider>

@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { File as CodeFileViewer } from '@pierre/diffs/react';
+import { InteractiveImageViewer } from '@vibe/ui/components/InteractiveImageViewer';
 import {
   ArrowSquareOutIcon,
   CaretLeftIcon,
@@ -16,8 +17,6 @@ import {
   ImageIcon,
   ListIcon,
   MagnifyingGlassIcon,
-  MagnifyingGlassMinusIcon,
-  MagnifyingGlassPlusIcon,
   SquaresFourIcon,
   TrashIcon,
   VideoCameraIcon,
@@ -783,8 +782,6 @@ export function ArtifactLightbox({
 }) {
   const [content, setContent] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState('');
-  const [zoomMode, setZoomMode] = useState<'fit' | 'actual'>('fit');
-  const [zoomScale, setZoomScale] = useState(1);
   const [prettyJson, setPrettyJson] = useState(true);
   const [copied, setCopied] = useState(false);
   const [dimensions, setDimensions] = useState<{
@@ -814,8 +811,6 @@ export function ArtifactLightbox({
   }, [kind, content, current, isJsonLike, prettyJson]);
 
   useEffect(() => {
-    setZoomMode('fit');
-    setZoomScale(1);
     setCopied(false);
     setDimensions(null);
     setContent(null);
@@ -929,11 +924,13 @@ export function ArtifactLightbox({
         role="dialog"
         aria-modal="true"
         aria-label={current.name}
+        data-no-drag=""
         className="fixed inset-0 z-50 flex flex-col bg-zinc-950/95 select-none"
         onClick={() => setSelected(null)}
       >
         {/* Top floating bar */}
         <header
+          data-no-drag=""
           className={cn(
             'flex shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-zinc-950/80 py-2.5',
             showMacTrafficLightClearance ? 'pl-[80px] pr-4' : 'px-4'
@@ -1026,98 +1023,29 @@ export function ArtifactLightbox({
                   )}
                 </button>
               )}
-            {kind === 'image' && (
+            {kind !== 'image' && (
               <>
-                <div className="inline-flex items-center rounded-lg border border-white/10 bg-white/5 p-0.5 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setZoomMode('fit');
-                      setZoomScale(1);
-                    }}
-                    className={cn(
-                      'rounded-md px-2 py-1 font-medium transition-colors',
-                      zoomMode === 'fit'
-                        ? 'bg-brand text-white'
-                        : 'text-zinc-300 hover:text-white'
-                    )}
-                  >
-                    Vừa khung
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setZoomMode('actual');
-                      setZoomScale(1);
-                    }}
-                    className={cn(
-                      'rounded-md px-2 py-1 font-medium transition-colors',
-                      zoomMode === 'actual' && zoomScale === 1
-                        ? 'bg-brand text-white'
-                        : 'text-zinc-300 hover:text-white'
-                    )}
-                  >
-                    1:1
-                  </button>
-                </div>
-
-                <div className="hidden items-center gap-0.5 rounded-lg border border-white/10 bg-white/5 p-0.5 sm:inline-flex">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setZoomMode('actual');
-                      setZoomScale((s) =>
-                        Math.max(0.25, Number((s - 0.25).toFixed(2)))
-                      );
-                    }}
-                    className="rounded-md p-1.5 text-zinc-300 hover:bg-white/10 hover:text-white"
-                    aria-label="Thu nhỏ"
-                    title="Thu nhỏ (-)"
-                  >
-                    <MagnifyingGlassMinusIcon className="size-3.5" />
-                  </button>
-                  <span className="min-w-[44px] text-center text-[11px] text-zinc-300 tabular-nums">
-                    {zoomMode === 'fit'
-                      ? 'Fit'
-                      : `${Math.round(zoomScale * 100)}%`}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setZoomMode('actual');
-                      setZoomScale((s) =>
-                        Math.min(3, Number((s + 0.25).toFixed(2)))
-                      );
-                    }}
-                    className="rounded-md p-1.5 text-zinc-300 hover:bg-white/10 hover:text-white"
-                    aria-label="Phóng to"
-                    title="Phóng to (+)"
-                  >
-                    <MagnifyingGlassPlusIcon className="size-3.5" />
-                  </button>
-                </div>
+                <a
+                  href={fileUrl(issueId, current.path)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="rounded-lg border border-white/10 bg-white/5 p-2 text-zinc-300 transition-colors hover:bg-white/10 hover:text-white"
+                  aria-label="Mở tab mới"
+                  title="Mở ở tab mới"
+                >
+                  <ArrowSquareOutIcon className="size-4" />
+                </a>
+                <a
+                  href={fileUrl(issueId, current.path)}
+                  download={current.name}
+                  className="rounded-lg border border-white/10 bg-white/5 p-2 text-zinc-300 transition-colors hover:bg-white/10 hover:text-white"
+                  aria-label="Tải xuống"
+                  title="Tải xuống"
+                >
+                  <DownloadSimpleIcon className="size-4" />
+                </a>
               </>
             )}
-
-            <a
-              href={fileUrl(issueId, current.path)}
-              target="_blank"
-              rel="noreferrer"
-              className="rounded-lg border border-white/10 bg-white/5 p-2 text-zinc-300 transition-colors hover:bg-white/10 hover:text-white"
-              aria-label="Mở tab mới"
-              title="Mở ở tab mới"
-            >
-              <ArrowSquareOutIcon className="size-4" />
-            </a>
-            <a
-              href={fileUrl(issueId, current.path)}
-              download={current.name}
-              className="rounded-lg border border-white/10 bg-white/5 p-2 text-zinc-300 transition-colors hover:bg-white/10 hover:text-white"
-              aria-label="Tải xuống"
-              title="Tải xuống"
-            >
-              <DownloadSimpleIcon className="size-4" />
-            </a>
             <button
               type="button"
               onClick={() => setSelected(null)}
@@ -1131,14 +1059,7 @@ export function ArtifactLightbox({
         </header>
 
         {/* Main image viewport */}
-        <div
-          className={cn(
-            'relative flex min-h-0 min-w-0 flex-1 overflow-auto',
-            kind === 'image' && zoomMode === 'actual'
-              ? 'p-0'
-              : 'items-center justify-center p-4 sm:p-6'
-          )}
-        >
+        <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
           {navigableFiles.length > 1 && (
             <button
               type="button"
@@ -1159,44 +1080,37 @@ export function ArtifactLightbox({
           )}
 
           {kind === 'image' && (
-            <div
-              className={cn(
-                zoomMode === 'actual'
-                  ? 'm-auto flex shrink-0 items-center justify-center p-4 sm:p-6'
-                  : 'flex h-full w-full items-center justify-center'
-              )}
-            >
-              <img
-                src={fileUrl(issueId, current.path)}
-                alt={current.name}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setZoomMode((m) => (m === 'fit' ? 'actual' : 'fit'));
-                  setZoomScale(1);
-                }}
-                onLoad={(e) =>
-                  setDimensions({
-                    w: e.currentTarget.naturalWidth,
-                    h: e.currentTarget.naturalHeight,
-                  })
-                }
-                style={
-                  zoomMode === 'actual' && dimensions
-                    ? {
-                        width: Math.round(dimensions.w * zoomScale),
-                        height: Math.round(dimensions.h * zoomScale),
-                      }
-                    : undefined
-                }
-                onError={() => setPreviewError('Không thể tải bản xem trước.')}
-                className={cn(
-                  'rounded-lg shadow-2xl transition-transform',
-                  zoomMode === 'fit'
-                    ? 'max-h-full max-w-full cursor-zoom-in object-contain'
-                    : 'max-h-none max-w-none shrink-0 cursor-zoom-out'
-                )}
-              />
-            </div>
+            <InteractiveImageViewer
+              src={fileUrl(issueId, current.path)}
+              alt={current.name}
+              toolbarLayout="bottom-floating"
+              theme="dark"
+              onDimensionsChange={setDimensions}
+              onError={() => setPreviewError('Không thể tải bản xem trước.')}
+              rightControls={
+                <div className="flex items-center gap-1">
+                  <a
+                    href={fileUrl(issueId, current.path)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="rounded-md border border-white/10 bg-white/5 p-1.5 text-zinc-300 transition-colors hover:bg-white/10 hover:text-white"
+                    aria-label="Mở tab mới"
+                    title="Mở ở tab mới"
+                  >
+                    <ArrowSquareOutIcon className="size-3.5" />
+                  </a>
+                  <a
+                    href={fileUrl(issueId, current.path)}
+                    download={current.name}
+                    className="rounded-md border border-white/10 bg-white/5 p-1.5 text-zinc-300 transition-colors hover:bg-white/10 hover:text-white"
+                    aria-label="Tải xuống"
+                    title="Tải xuống"
+                  >
+                    <DownloadSimpleIcon className="size-3.5" />
+                  </a>
+                </div>
+              }
+            />
           )}
           {kind === 'video' && (
             <video

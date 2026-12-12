@@ -13,6 +13,7 @@ import {
 } from '@/shared/lib/api';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { useWorkspacesContext } from '@/shared/hooks/useWorkspacesContext';
+import { useWorkspaceProjectContext } from '@/shared/hooks/useWorkspaceProjectContext';
 import { orchestratorStatusKey } from '@/shared/dialogs/orchestrator/SpawnOrchestratorDialog';
 import type { CaptainState } from '@vibe/ui/components/outliner/types';
 import { setTitleBadge } from '@/shared/hooks/usePageTitle';
@@ -625,6 +626,8 @@ export function SharedAppLayout() {
     archivedWorkspaces,
     isWorkspacesListLoading,
   } = useWorkspaceContext();
+  const { projectId: workspaceProjectId } =
+    useWorkspaceProjectContext(workspaceId);
 
   const sidebarProjects = useMemo(
     () =>
@@ -729,14 +732,16 @@ export function SharedAppLayout() {
       refetchInterval: 10_000,
     })),
   });
-  const captainByProject = useMemo(() => {
+  const { captainByProject, captainWorkspaceByProject } = useMemo(() => {
     const captains = new Map(
       captainOutlinerWorkspaces.map((ws) => [ws.id, ws] as const)
     );
     const map = new Map<string, CaptainState>();
+    const wsMap = new Map<string, string>();
     orderedProjects.forEach((project, index) => {
       const status = captainStatuses[index]?.data;
       if (!status?.workspace_id) return;
+      wsMap.set(project.id, status.workspace_id);
       const ws = captains.get(status.workspace_id);
       map.set(
         project.id,
@@ -751,7 +756,7 @@ export function SharedAppLayout() {
                 : 'watching'
       );
     });
-    return map;
+    return { captainByProject: map, captainWorkspaceByProject: wsMap };
   }, [orderedProjects, captainStatuses, captainOutlinerWorkspaces]);
 
   // "(3) …" in the browser tab while things wait on you.
@@ -860,6 +865,7 @@ export function SharedAppLayout() {
       <Sidebar
         projects={sidebarProjects}
         activeProjectId={activeProjectId}
+        workspaceProjectId={workspaceProjectId}
         activeProjectPromptId={activeProjectPromptId}
         activeProjectMemoriesId={activeProjectMemoriesId}
         activeWorkspaceId={workspaceId ?? null}
@@ -870,6 +876,7 @@ export function SharedAppLayout() {
         workspaces={outlinerWorkspaces}
         workspaceByIssueId={workspaceByIssueId}
         captainByProject={captainByProject}
+        captainWorkspaceByProject={captainWorkspaceByProject}
         attentionOnlyWorkspaces={captainOutlinerWorkspaces}
         onMarkSeen={handleMarkSeen}
         archivedWorkspaces={outlinerArchivedWorkspaces}
@@ -1103,6 +1110,7 @@ export function SharedAppLayout() {
                           <Sidebar
                             projects={sidebarProjects}
                             activeProjectId={activeProjectId}
+                            workspaceProjectId={workspaceProjectId}
                             activeProjectPromptId={activeProjectPromptId}
                             activeProjectMemoriesId={activeProjectMemoriesId}
                             activeWorkspaceId={workspaceId ?? null}
@@ -1113,6 +1121,9 @@ export function SharedAppLayout() {
                             workspaces={outlinerWorkspaces}
                             workspaceByIssueId={workspaceByIssueId}
                             captainByProject={captainByProject}
+                            captainWorkspaceByProject={
+                              captainWorkspaceByProject
+                            }
                             attentionOnlyWorkspaces={captainOutlinerWorkspaces}
                             onMarkSeen={handleMarkSeen}
                             archivedWorkspaces={outlinerArchivedWorkspaces}

@@ -17,6 +17,7 @@ import {
   type BarBucketMeta,
 } from '../lib/buckets';
 import { cn } from '../lib/cn';
+import { NumberFlow } from './NumberFlow';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -169,7 +170,7 @@ function BucketButton({
           <span className="truncate">{shortLabel}</span>
           {showBadge && (
             <span className="rounded bg-primary/80 px-1 text-[10px] tabular-nums text-normal">
-              {count}
+              <NumberFlow value={count} />
             </span>
           )}
         </button>

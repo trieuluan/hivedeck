@@ -21,6 +21,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@vibe/ui/components/Select';
+import { RailwayStepper } from '@vibe/ui/components/RailwayStepper';
 import { cn } from '@/shared/lib/utils';
 
 export interface PipelineSelection {
@@ -435,6 +436,13 @@ export function PipelineProgress({
             })
           : t('cardPipeline.progressNotStarted', { total })}
       </p>
+      {stages.length > 1 && (
+        <RailwayStepper
+          stages={stages.map((s) => s.label)}
+          activeIndex={clamped !== null ? Math.max(0, clamped - 1) : 0}
+          className="py-1"
+        />
+      )}
       <ol className="flex flex-col gap-half">
         {stages.map((stage) => {
           const state: 'done' | 'current' | 'pending' =
